@@ -1,0 +1,1482 @@
+import * as THREE from 'three';
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+import { Nav } from './nav.js';
+import { createSection } from './section.js';
+import { createAsmMove } from './asmmove.js';
+import { Overlay, STYLE, lineMaterial, disposeLineMat, setLineResolution, segGeometry, glowMaterial, glowTick } from './selection.js';
+import { icon } from './icons.js';
+
+// ---------------------------------------------------------------- helpers
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const api = async (path, opt = {}) => {
+  const r = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opt,
+    body: opt.body && typeof opt.body !== 'string' ? JSON.stringify(opt.body) : opt.body });
+  const ct = r.headers.get('content-type') || '';
+  const data = ct.includes('json') && r.status !== 204 ? await r.json() : null;
+  if (!r.ok) { if (r.status === 401) window.CladAccount?.onUnauth(); const e = new Error(data?.detail || data?.error || r.statusText); e.data = data; e.status = r.status; throw e; }
+  return data;
+};
+const fmt = (n, d = 2) => (+n).toFixed(d).replace(/\.?0+$/, '');
+const ago = t => { const s = Date.now() / 1000 - t; return s < 60 ? 'just now' : s < 3600 ? `${Math.floor(s / 60)}m ago` : s < 86400 ? `${Math.floor(s / 3600)}h ago` : new Date(t * 1000).toLocaleDateString(); };
+
+const HINT_PART = 'Click selects · Shift+click adds · 5: whole part · middle-drag rotates · wheel zooms · Space: views · ? help';
+const HINT_ASM = 'Click selects · 5: whole part · drag a part to move it · T: triad · Ctrl+Z undo · middle-drag rotates · double-click opens the part · ? help';
+const COL = { base: new THREE.Color(0xcfc8bf), hover: new THREE.Color(0xf0e9e0), sel: new THREE.Color(0xf4a27c),
+  comment: new THREE.Color(0xff6b3d), check: new THREE.Color(0xdc2626) };
+
+// ---------------------------------------------------------------- state
+const S = {
+  view: 'asm', part: null, selInst: null, asm: null, check: null, psig: '',
+  project: null, versionId: null, version: null, mesh: null, comments: [],
+  mode: 'face', selection: [], hover: null, focusComment: null, highlightCheck: null,
+  section: { on: false },
+  showEdges: true, followLatest: true, lastSig: '', measure: false, dims: false, pres: null,
+};
+
+// ---------------------------------------------------------------- three.js setup
+const canvas = $('#c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+renderer.localClippingEnabled = true;
+const scene = new THREE.Scene();
+const dark = true;   // dark-only UI
+scene.background = new THREE.Color(dark ? 0x0b0d10 : 0xeef0f3);
+THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
+const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 100000);
+camera.up.set(0, 0, 1);
+const controls = new Nav(camera, canvas, $('#viewport'), {
+  active: () => S.view === 'part' || S.view === 'asm',
+  surfacePoint: ev => surfaceHit(ev),
+  pivotPoint: ev => { const p = !S.mesh && S.view !== 'asm' ? null : pickMeasure(ev); if (!p?.point) return null; const v = new THREE.Vector3(...p.point); const r = p.inst && instRec(p.inst); if (r) v.add(r.ofs); return v; },
+  leftBusy: ev => S.view === 'asm' && !!hitInstance(ev) || section.busy() || (asmMove?.busy() ?? false),
+  selectedFace: () => selectedFaceInfo(),
+  toast: (m, err) => toast(m, err !== false),
+});
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8a847d, 1.6));
+const keyLight = new THREE.DirectionalLight(0xffffff, 1.6);
+camera.add(keyLight); keyLight.position.set(1, 2, 3); scene.add(camera);
+
+const clipPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0);
+const world = new THREE.Group(); scene.add(world);
+let partMesh, capMesh, edgeLines, vertPoints, grid, markerGroup = new THREE.Group();
+scene.add(markerGroup);
+const overlay = new Overlay(markerGroup, () => S.section.on ? [clipPlane] : []);
+const rimMats = new Set();
+let faceOfTri = null, vertRange = [], bbox = new THREE.Box3(), diag = 100;
+
+function resize() {
+  const vp = $('#viewport'); const w = vp.clientWidth, h = vp.clientHeight;
+  if (!w || !h) return;
+  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); setLineResolution(w, h);
+}
+new ResizeObserver(resize).observe($('#viewport'));
+
+function dotTex() {
+  if (dotTex.t) return dotTex.t;
+  const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.beginPath(); x.arc(32, 32, 30, 0, 7); x.fill();
+  return dotTex.t = new THREE.CanvasTexture(c);
+}
+function clearWorld() {
+  for (const o of [...world.children]) { world.remove(o); o.geometry?.dispose(); if (o === edgeLines) disposeLineMat(o.material); }
+  overlay.clear();
+  clearMeasures(); clearDims();
+}
+
+function buildScene(mesh, report) {
+  clearWorld();
+  const pos = new Float32Array(mesh.positions), idx = new Uint32Array(mesh.indices);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setIndex(new THREE.BufferAttribute(idx, 1));
+  geo.computeVertexNormals();
+  const colors = new Float32Array(pos.length);
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  // triangle -> face, face -> vertex range
+  faceOfTri = new Int32Array(idx.length / 3);
+  vertRange = mesh.faceRanges.map(([start, count], fid) => {
+    let lo = Infinity, hi = -1;
+    for (let t = start; t < start + count; t++) {
+      faceOfTri[t] = fid;
+      for (let k = 0; k < 3; k++) { const v = idx[t * 3 + k]; if (v < lo) lo = v; if (v > hi) hi = v; }
+    }
+    return [lo, hi];
+  });
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.05, roughness: 0.65,
+    clippingPlanes: [], side: THREE.FrontSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+  partMesh = new THREE.Mesh(geo, mat); world.add(partMesh);
+  // inside of the part, visible only through a section cut ("cap")
+  capMesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xe0564a, side: THREE.BackSide, clippingPlanes: [] }));
+  capMesh.visible = false; world.add(capMesh);
+
+  // edges (screen-space width, 1 px) and vertices (round dots, only in vertex mode)
+  const seg = [];
+  for (const e of mesh.edges) for (let i = 0; i < e.points.length - 1; i++) seg.push(...e.points[i], ...e.points[i + 1]);
+  edgeLines = new LineSegments2(segGeometry(new Float32Array(seg)), lineMaterial(dark ? 0x0b0d10 : 0x2b303a, 1, { clippingPlanes: [] }));
+  edgeLines.raycast = () => {}; edgeLines.visible = S.showEdges; world.add(edgeLines);
+  const vg = new THREE.BufferGeometry();
+  vg.setAttribute('position', new THREE.Float32BufferAttribute(mesh.vertices.flatMap(v => v.pos), 3));
+  vertPoints = new THREE.Points(vg, new THREE.PointsMaterial({ color: 0x1f2937, size: 6, sizeAttenuation: false, clippingPlanes: [], alphaTest: 0.5, transparent: true, map: dotTex() }));
+  vertPoints.visible = S.mode === 'vertex'; world.add(vertPoints);
+
+  geo.computeBoundingBox(); bbox.copy(geo.boundingBox); diag = bbox.getSize(new THREE.Vector3()).length() || 100;
+  controls.setBounds(bbox.getCenter(new THREE.Vector3()), diag);
+  applySection(); paint(); if (S.dims) rebuildDims();
+  hlSync();
+}
+
+function axesAt(p, L) {
+  const g = new THREE.Group();
+  [[1, 0, 0, 0xe11d48], [0, 1, 0, 0x16a34a], [0, 0, 1, 0x2563eb]].forEach(([x, y, z, c]) => {
+    g.add(new THREE.ArrowHelper(new THREE.Vector3(x, y, z), p.clone(), L, c, L * 0.2, L * 0.1));
+  });
+  return g;
+}
+
+// ---------------------------------------------------------------- colors / highlights
+function setFaceColor(colors, fid, col) {
+  const [lo, hi] = vertRange[fid] || [0, -1];
+  for (let v = lo; v <= hi; v++) col.toArray(colors, v * 3);
+}
+function paint() {
+  if (S.view === 'asm') return paintAsm();
+  if (!partMesh) return;
+  const attr = partMesh.geometry.attributes.color, colors = attr.array;
+  if (!partMesh.userData.base) { for (let f = 0; f < vertRange.length; f++) setFaceColor(colors, f, COL.base); partMesh.userData.base = true; attr.needsUpdate = true; }
+  overlayDraw(S.mesh && { geo: partMesh.geometry, mesh: S.mesh }, null);
+}
+// selection / hover / comment / check visuals: translucent face fill + outline, Line2 edges, dots
+function overlayDraw(t0, toTarget) {
+  overlay.clear();
+  const fc = (S.edit || S.focusComment) && S.comments.find(c => c.id === (S.edit || S.focusComment));      // the comment in the edit tray wins
+  const tgt = s => toTarget ? toTarget(s) : t0 && { t: t0, m: null };
+  const go = (s, style) => { const x = tgt(s); if (x) overlay.draw(toTarget ? { ...s, local: s.local ?? s.point } : s, x.t, style, x.m); };
+  const fsels = S.edit === fc?.id && window.CladEditTray?.sels() || fc?.selections;      // the tray's live selection list while editing
+  if (fc && fc.match !== 'lost') fsels.forEach(s => { if (s.kind !== 'section') go(toTarget ? { ...s, inst: s.instance ?? fc.instance_id, local: s.point } : s, STYLE.comment); });
+  if (S.highlightCheck) S.highlightCheck.forEach(a => go(a, STYLE.check));
+  if (S.hover && !S.selection.some(s => s.kind === S.hover.kind && s.id === S.hover.id && s.inst === S.hover.inst)) go(S.hover, STYLE.hover);
+  S.selection.forEach(s => s.kind !== 'section' && go(s, STYLE.sel));
+}
+
+// ---------------------------------------------------------------- picking
+const ray = new THREE.Raycaster();
+const ndc = new THREE.Vector2();
+function toNdc(ev) {
+  const r = canvas.getBoundingClientRect();
+  ndc.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
+  return [ev.clientX - r.left, ev.clientY - r.top, r];
+}
+function project(p, rect) {
+  const v = new THREE.Vector3(...p).project(camera);
+  return [(v.x + 1) / 2 * rect.width, (1 - v.y) / 2 * rect.height, v.z];
+}
+const occRay2 = new THREE.Raycaster();
+function visibleFromCamera(p, objs) {      // is the world point p seen from the camera (not behind other surfaces)?
+  const dir = p.clone().sub(camera.position), dist = dir.length();
+  occRay2.set(camera.position, dir.normalize()); occRay2.far = dist;
+  const h = occRay2.intersectObjects(objs, false).find(x => visibleBySection(x.point.toArray()));
+  return !h || h.distance > dist - diag * 0.004 - dist * 0.003;
+}
+function visibleBySection(p) { return !S.section.on || clipPlane.distanceToPoint(new THREE.Vector3(...p)) >= -1e-6; }
+
+function pick(ev, mode = S.mode, tol) {
+  if (S.view === 'asm') return pickAsm(ev, mode, tol);
+  if (!partMesh) return null;
+  const [mx, my, rect] = toNdc(ev);
+  ray.setFromCamera(ndc, camera);
+  const hits = ray.intersectObject(partMesh, false).filter(h => visibleBySection(h.point.toArray()));
+  const hit = hits[0];
+  if (mode === 'part') return hit ? { kind: 'part' } : null;
+  if (mode === 'face' || mode === 'point') {
+    if (!hit) return null;
+    const fid = faceOfTri[hit.faceIndex];
+    if (mode === 'face') return { kind: 'face', id: fid, point: hit.point.toArray().map(v => +v.toFixed(4)) };
+    const n = hit.face.normal.clone().transformDirection(partMesh.matrixWorld);
+    return { kind: 'point', id: fid, point: hit.point.toArray().map(v => +v.toFixed(4)), pointNormal: n.toArray().map(v => +v.toFixed(4)) };
+  }
+  const objs = [partMesh], seen = p => visibleFromCamera(new THREE.Vector3(...p), objs);
+  if (mode === 'vertex') {
+    const cand = [], lim = tol ?? 12;
+    for (const v of S.mesh.vertices) {
+      if (!visibleBySection(v.pos)) continue;
+      const [x, y, z] = project(v.pos, rect); if (z > 1) continue;
+      const d = Math.hypot(x - mx, y - my); if (d < lim) cand.push([d, v]);
+    }
+    cand.sort((a, b) => a[0] - b[0]);
+    const best = cand.slice(0, 8).find(c => seen(c[1].pos))?.[1];
+    return best && { kind: 'vertex', id: best.id, point: best.pos };
+  }
+  if (mode === 'edge') {
+    const cand = [], lim = tol ?? 9;
+    for (const e of S.mesh.edges) {
+      for (let i = 0; i < e.points.length - 1; i++) {
+        const a = e.points[i], b = e.points[i + 1];
+        if (!visibleBySection(a) && !visibleBySection(b)) continue;
+        const [ax, ay, az] = project(a, rect), [bx, by, bz] = project(b, rect); if (az > 1 || bz > 1) continue;
+        const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
+        const t = L2 ? Math.max(0, Math.min(1, ((mx - ax) * dx + (my - ay) * dy) / L2)) : 0;
+        const d = Math.hypot(ax + t * dx - mx, ay + t * dy - my);
+        if (d < lim) cand.push([d, e, a.map((v, k) => v + t * (b[k] - v))]);
+      }
+    }
+    cand.sort((x, y) => x[0] - y[0]);
+    const seenIds = new Set(); let c = null;
+    for (const x of cand) { if (seenIds.has(x[1].id)) continue; seenIds.add(x[1].id); if (seenIds.size > 8) break; if (seen(x[2])) { c = x; break; } }
+    return c && { kind: 'edge', id: c[1].id, ...(tol != null && { point: c[2].map(v => +v.toFixed(4)) }) };
+  }
+  return null;
+}
+
+const pickMeasure = ev => pick(ev, 'vertex', 10) || pick(ev, 'edge', 8) || pick(ev, 'face');
+// world point of the surface under the cursor (zoom to cursor), honouring the section cut
+function surfaceHit(ev) {
+  toNdc(ev); ray.setFromCamera(ndc, camera);
+  const objs = S.view === 'asm' ? asmRecs.filter(r => r.group.visible).map(r => r.mesh3) : (partMesh ? [partMesh] : []);
+  const h = ray.intersectObjects(objs, false).find(x => visibleBySection(x.point.toArray()));
+  return h ? h.point.clone() : null;
+}
+function hitInstance(ev) {
+  if (S.view !== 'asm') return null;
+  toNdc(ev); ray.setFromCamera(ndc, camera);
+  const h = ray.intersectObjects(asmRecs.filter(r => r.group.visible).map(r => r.mesh3), false).find(x => visibleBySection(x.point.toArray()));
+  return h ? { inst: h.object.userData.inst, point: h.point.clone() } : null;
+}
+// the selected planar face in world coordinates (Ctrl+8, section "align to face")
+function selectedFaceInfo() {
+  const s = [...S.selection].reverse().find(x => x.kind === 'face' || x.kind === 'point');
+  if (!s) return null;
+  const m = meshOf(s), f = m?.faces?.[s.id]; if (!f || !f.normal) return null;
+  if (f.type && f.type !== 'PLANE') return null;
+  const r = s.inst ? instRec(s.inst) : null;
+  const c = new THREE.Vector3(...f.center), n = new THREE.Vector3(...f.normal);
+  if (r) { c.applyMatrix4(r.group.matrixWorld); n.transformDirection(r.group.matrixWorld); }
+  return { center: c, normal: n.normalize() };
+}
+function describe(s) {
+  if (s.kind === 'part') {      // whole part / instance (live selection: inst; stored on a comment: part, partName, instance, instanceName)
+    const iid = s.inst ?? s.instance, i = iid != null ? instOf(iid) : null;
+    const nm = s.partName || i?.part_name || S.part?.name || s.part || '?', inm = i?.name || s.instanceName;
+    return `Part: ${nm}${iid != null ? ` (instance ${inm || '#' + iid})` : ''}`;
+  }
+  const m = meshOf(s);
+  if (s.inst && m && s.kind !== 'section') return `#${s.inst} ${instOf(s.inst)?.name || ''}: ${describe({ ...s, inst: null, _m: m })}`;
+  if (s.kind === 'face' || s.kind === 'point') {
+    const f = m.faces[s.id]; if (!f) return '?';
+    const hole = f.concave && f.full ? ' hole' : '';
+    const r = f.radius != null ? ` ${hole ? 'Ø' + fmt(2 * f.radius) : 'r ' + fmt(f.radius)}` : '';
+    const base = `${f.type.toLowerCase()}${hole}${r} · ${fmt(f.area, 1)} mm²`;
+    return s.kind === 'point' ? `point (${s.point.map(v => fmt(v, 1)).join(', ')}) on ${base}` : `face #${s.id} ${base}`;
+  }
+  if (s.kind === 'edge') { const e = m.edges[s.id]; return `edge #${s.id} ${e.type.toLowerCase()}${e.radius != null ? ' r ' + fmt(e.radius) : ''} · ${fmt(e.length)} mm`; }
+  if (s.kind === 'vertex') { const v = m.vertices[s.id]; return `vertex (${v.pos.map(x => fmt(x, 1)).join(', ')})`; }
+  if (s.kind === 'section') return section.describe(s);
+  return s.kind;
+}
+
+let downAt = null;
+let gizmoDown = false;
+canvas.addEventListener('pointerdown', ev => { downAt = [ev.clientX, ev.clientY]; gizmoDown = section.busy() || (asmMove?.busy() ?? false); }, true);
+canvas.addEventListener('pointerup', ev => {
+  if (S.view !== 'part' && S.view !== 'asm') return;
+  if (!downAt || Math.hypot(ev.clientX - downAt[0], ev.clientY - downAt[1]) > 4 || ev.button !== 0) return;
+  if (gizmoDown) return;
+  if (S.measure) { measureClick(pickMeasure(ev)); return; }
+  const p = pick(ev);
+  if (window.CladEditTray?.pick(p)) return;         // the edit tray is open and adding: the pick goes to the edited comment (contract 14)
+  if (S.view === 'asm') {       // a comment belongs to one instance: picking on another one starts a new selection
+    if (p) selectInst(p.inst, true);
+    const multiPart = ev.shiftKey && p?.kind === 'part' && S.selection.every(s => s.kind === 'part' || s.kind === 'section');
+    if (p && !multiPart && S.selection.some(s => s.inst && s.inst !== p.inst)) S.selection = S.selection.filter(s => s.kind === 'section');
+  }
+  const same = s => s.kind === p?.kind && s.id === p?.id && s.inst === p?.inst && (p.kind !== 'point' || s.point?.join() === p.point?.join());
+  if (!p) { if (!ev.shiftKey) S.selection = S.selection.filter(s => s.kind === 'section'); }
+  else if (ev.shiftKey) { S.selection = S.selection.some(same) ? S.selection.filter(s => !same(s)) : [...S.selection, p]; }
+  else S.selection = [...S.selection.filter(s => s.kind === 'section'), p];
+  S.focusComment = null; S.highlightCheck = null;
+  renderChips(); paint(); renderComments();
+});
+let hoverRaf = 0;
+canvas.addEventListener('pointermove', ev => {
+  if (S.view !== 'part' && S.view !== 'asm') return;
+  if (ev.buttons) { $('#tip').hidden = true; return; }
+  if (section.busy() || (asmMove?.busy() ?? false)) { if (S.hover) { S.hover = null; paint(); } $('#tip').hidden = true; return; }
+  cancelAnimationFrame(hoverRaf);
+  hoverRaf = requestAnimationFrame(() => {
+    const p = S.measure ? pickMeasure(ev) : pick(ev);
+    const changed = (p?.kind !== S.hover?.kind) || (p?.id !== S.hover?.id) || (p?.inst !== S.hover?.inst);
+    S.hover = p;
+    const tip = $('#tip');
+    if (p) { tip.hidden = false; tip.textContent = describe(p); const [x, y] = toNdc(ev); tip.style.left = x + 14 + 'px'; tip.style.top = y + 14 + 'px'; }
+    else tip.hidden = true;
+    if (changed) paint();
+  });
+});
+canvas.addEventListener('pointerleave', () => { S.hover = null; $('#tip').hidden = true; paint(); });
+
+function setMode(m) {
+  S.mode = m; $$('#modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
+  if (vertPoints) vertPoints.visible = m === 'vertex';
+}
+$$('#modes button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
+
+// ---------------------------------------------------------------- section
+// The plane itself lives in section.js (gizmo in the viewport); here the clipping planes are applied to the materials.
+const section = createSection({ scene, camera, canvas, viewport: $('#viewport'), clipPlane, nav: controls,
+  getBBox: () => bbox, faceInfo: () => selectedFaceInfo(), toast: (m, err) => toast(m, err !== false),
+  apply: () => applySection(), attach: () => { S.selection = [...S.selection.filter(s => s.kind !== 'section'), sectionSel()]; renderChips(); toast('Section plane attached to the next comment', false); } });
+function applySection() {
+  if (!partMesh && S.view !== 'asm') return;
+  const sec = S.section, planes = sec.on ? [clipPlane] : [];
+  if (S.view === 'asm') {
+    for (const r of asmRecs) for (const o of [r.mesh3, r.cap, r.edges]) { o.material.clippingPlanes = planes; o.material.needsUpdate = true; r.cap.visible = sec.on; }
+  } else {
+    [partMesh, capMesh, edgeLines, vertPoints].forEach(o => { if (o?.material) { o.material.clippingPlanes = planes; o.material.needsUpdate = true; } });
+    partMesh.material.side = THREE.FrontSide;
+    capMesh.visible = sec.on;
+  }
+  for (const m of rimMats) { m.clippingPlanes = planes; m.needsUpdate = true; }
+  for (const m of overlay.items) if (m.material) { m.material.clippingPlanes = planes; m.material.needsUpdate = true; }
+  // keep an attached section selection in sync
+  const i = S.selection.findIndex(s => s.kind === 'section');
+  if (i >= 0) { S.selection[i] = sectionSel(); renderChips(); }
+}
+const sectionSel = () => section.selection();
+function setSection(on) {
+  S.section.on = on; $('#secbtn').classList.toggle('on', on); section.setOn(on);
+  if (!on) { S.selection = S.selection.filter(s => s.kind !== 'section'); renderChips(); }
+  applySection(); paint();
+}
+$('#secbtn').onclick = () => setSection(!S.section.on);
+
+// ---------------------------------------------------------------- views
+function setView(name, animate = false) {
+  controls.setBounds(bbox.getCenter(new THREE.Vector3()), diag);
+  if (name === 'fit') return controls.fit(animate);
+  controls.setView(name, { animate });
+}
+$$('[data-view]').forEach(b => b.onclick = () => setView(b.dataset.view, true));
+$('#edgebtn').onclick = () => { S.showEdges = !S.showEdges; $('#edgebtn').classList.toggle('on', S.showEdges); if (edgeLines) edgeLines.visible = S.showEdges; for (const r of asmRecs) r.edges.visible = S.showEdges; };
+
+addEventListener('keydown', ev => {
+  if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  const k = ev.key.toLowerCase();
+  if (k === '1') setMode('face'); else if (k === '2' || k === 'e') setMode('edge'); else if (k === '3' || k === 'v') setMode('vertex');
+  else if (k === '4' || k === 'p') setMode('point'); else if (k === '5') setMode('part'); else if (k === 's') $('#secbtn').click();
+  else if (k === 'm') setMeasure(!S.measure);
+  else if (k === 'escape') { clearMeasures(); S.selection = []; S.focusComment = null; S.highlightCheck = null; renderChips(); paint(); renderComments(); }
+});
+
+// ---------------------------------------------------------------- pins
+function anchorPoint(sel) {
+  for (const s of sel) {
+    if (s.point) return s.point;
+    if (s.kind === 'part') { const c = bbox.getCenter(new THREE.Vector3()); return [c.x, c.y, bbox.max.z]; }
+    if (s.kind === 'face') return S.mesh.faces[s.id]?.center;
+    if (s.kind === 'edge') { const e = S.mesh.edges[s.id]; if (e) return e.points[Math.floor(e.points.length / 2)]; }
+    if (s.kind === 'vertex') return S.mesh.vertices[s.id]?.pos;
+    if (s.kind === 'section') return s.origin.map((v, k) => k === { X: 0, Y: 1, Z: 2 }[s.axis] ? v : bbox.getCenter(new THREE.Vector3()).getComponent(k));
+  }
+  return null;
+}
+function updatePins() {
+  const box = $('#pins'), asm = S.view === 'asm';
+  if (!(asm || (S.mesh && S.view === 'part'))) { box.innerHTML = ''; return; }
+  const rect = canvas.getBoundingClientRect();
+  const want = visibleComments().filter(c => asm ? c.world_point && instOf(c.instance_id)?.visible : c.selections.length && c.match !== 'lost' && c.match !== 'not-yet');
+  const have = new Map([...box.children].map(el => [+el.dataset.id, el]));
+  for (const c of want) {
+    const p = asm ? c.world_point : anchorPoint(c.selections); if (!p) continue;
+    let el = have.get(c.id);
+    if (!el) { el = document.createElement('div'); el.dataset.id = c.id; el.onclick = () => clickComment(c.id); box.appendChild(el); }
+    have.delete(c.id);
+    el.className = `pin ${c.status}${S.focusComment === c.id || S.edit === c.id ? ' focus' : ''}`; el.textContent = c.id;
+    const [x, y, z] = project(p, rect);
+    el.style.display = z > 1 || !visibleBySection(p) ? 'none' : ''; el.style.left = x + 'px'; el.style.top = y + 'px';
+    el.classList.toggle('behind', occludedPin(c.id, p));
+  }
+  for (const el of have.values()) el.remove();
+}
+
+// pins behind the part are dimmed; occlusion is re-tested at most every 250 ms per pin
+const pinOcc = new Map();
+const occRay = new THREE.Raycaster();
+function occludedPin(id, p) {
+  const now = performance.now(), cached = pinOcc.get(id);
+  if (S.view === 'asm') return false;
+  if (cached && now - cached.t < 250) return cached.v;
+  const target = new THREE.Vector3(...p), dir = target.clone().sub(camera.position);
+  const dist = dir.length(); occRay.set(camera.position, dir.normalize());
+  const hit = occRay.intersectObject(partMesh, false).find(h => visibleBySection(h.point.toArray()));
+  const v = !!hit && hit.distance < dist - diag * 0.01;
+  pinOcc.set(id, { t: now, v }); return v;
+}
+
+function loop() {
+  requestAnimationFrame(loop);
+  controls.update(); hlPulse(); section.tick(); renderer.render(scene, camera); updatePins(); updateLabels();
+}
+
+// ---------------------------------------------------------------- comments UI
+function renderChips() {
+  updateAttach();
+  const box = $('#selchips');
+  if (!S.selection.length) { box.innerHTML = '<span class="mute">Nothing selected: comment applies to the whole part</span>'; return; }
+  box.innerHTML = S.selection.map((s, i) => `<span class="chip">${esc(describe(s))}<b data-i="${i}" title="Remove">${icon('x')}</b></span>`).join('');
+  box.querySelectorAll('b').forEach(b => b.onclick = () => { S.selection.splice(+b.dataset.i, 1); renderChips(); paint(); });
+}
+function visibleComments() {
+  return S.comments.filter(c => c.status === 'draft' || c.status === 'open');     // only open comments (plus Edits-tray drafts) are listed and pinned
+}
+const selTexts = c => c.match === 'lost' ? c.description : c.selections.map(s => s.kind === 'part' || S.mesh && (s.id == null || s.kind === 'section' || (s.kind === 'edge' ? S.mesh.edges[s.id] : s.kind === 'vertex' ? S.mesh.vertices[s.id] : S.mesh.faces[s.id])) ? describe(s) : s.kind);
+function renderComments() {
+  window.CladEdits?.render();           // edits.js: the Edits panel (drafts, progress, history)
+  window.CladEditTray?.sync();          // edittray.js: the comment being edited
+}
+// clicking a comment of the user's own (open or draft) opens it in the edit tray; Claude's comments only toggle focus
+function clickComment(id) {
+  const c = S.comments.find(x => x.id === id);
+  if (c && c.author === 'user' && (c.status === 'open' || c.status === 'draft') && window.CladEditTray) {
+    if (window.CladEditTray.open(id) === false) return;          // refused (unsaved text in another comment)
+    if (S.focusComment !== id) focusComment(id);
+  } else focusComment(id);
+}
+function focusComment(id) {
+  S.focusComment = S.focusComment === id ? null : id; S.highlightCheck = null;
+  const c = S.comments.find(x => x.id === id);
+  if (S.focusComment && c?.instance_id && S.view === 'asm') selectInst(c.instance_id, true);
+  if (S.focusComment && c?.camera && (S.view !== 'asm' || c.instance_id)) {
+    controls.set(new THREE.Vector3(...c.camera.position), new THREE.Vector3(...c.camera.target), c.camera.up ? new THREE.Vector3(...c.camera.up) : new THREE.Vector3(0, 0, 1));
+  }
+  if (S.focusComment && c) {
+    const sec = c.selections.find(s => s.kind === 'section');
+    if (sec) { S.section.on = true; $('#secbtn').classList.add('on'); section.setFromSel(sec); applySection(); }
+  }
+  paint(); renderComments();
+}
+
+// ---- images on comments (contract 10): attach button, paste, drop, snip (C) while the comment composer is open
+const CIMG = { max: 6, bytes: 5 * 1024 * 1024, types: ['image/png', 'image/jpeg', 'image/webp', 'image/gif'], list: [] };   // list = data URLs
+const imgError = (f, n) => !CIMG.types.includes(f.type) ? `${f.name || 'Image'}: only PNG, JPEG, WebP and GIF images`
+  : f.size > CIMG.bytes ? `${f.name || 'Image'} is larger than 5 MB` : n >= CIMG.max ? `At most ${CIMG.max} images` : null;
+const fileToUrl = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(f); });
+function thumbsHtml(urls, rm) {
+  return urls.map((u, i) => `<span class="thumb"><img src="${esc(u)}" alt="attached image"${rm ? '' : ' class="zoom"'}>${rm ? `<button type="button" data-rm="${i}" title="Remove">${icon('x')}</button>` : ''}</span>`).join('');
+}
+function zoomable(root) {
+  root.querySelectorAll('.thumb img').forEach(i => i.onclick = () => { $('#lightbox img').src = i.src; $('#lightbox').hidden = false; });
+}
+function renderCImgs() {
+  const w = $('#cimgs'); w.hidden = !CIMG.list.length;
+  w.innerHTML = thumbsHtml(CIMG.list, true);
+  w.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { CIMG.list.splice(+b.dataset.rm, 1); renderCImgs(); });
+  zoomable(w);
+}
+async function addCommentFiles(files) {
+  const ok = [];
+  for (const f of files) {
+    const err = imgError(f, CIMG.list.length + ok.length);
+    if (err) { toast(err, true); if (/At most/.test(err)) break; continue; }
+    ok.push(f);
+  }
+  for (const f of ok) { try { CIMG.list.push(await fileToUrl(f)); } catch { toast('Could not read the image', true); } }
+  renderCImgs();
+}
+// the comment composer counts as open when the Comments tab is showing and a selection / text / image / focus is there
+const composerOpen = () => !!S.project && !$('#proj').hidden && !$('#tab-comments').hidden &&
+  !!(S.selection.length || $('#ctext').value.trim() || CIMG.list.length || document.activeElement === $('#ctext'));
+function addCommentImages(files) {         // snip.js: true = the images went to the comment composer (or the open edit tray)
+  if (window.CladEditTray?.isOpen() && document.activeElement !== $('#ctext')) { window.CladEditTray.addFiles([...files]); return true; }
+  if (!composerOpen()) return false;
+  addCommentFiles([...files]); return true;
+}
+$('#cattach').onclick = () => $('#cfile').click();
+$('#cfile').onchange = e => { addCommentFiles([...e.target.files]); e.target.value = ''; };
+const pastedImgs = e => [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith('image/'));
+$('#ctext').addEventListener('paste', e => { const im = pastedImgs(e); if (im.length) { e.preventDefault(); addCommentFiles(im); } });
+$('#composer').addEventListener('dragover', e => { if ([...(e.dataTransfer?.types || [])].includes('Files')) e.preventDefault(); });
+$('#composer').addEventListener('drop', e => { const im = [...e.dataTransfer.files].filter(f => f.type.startsWith('image/')); if (im.length) { e.preventDefault(); addCommentFiles(im); } });
+
+// a selection as the server wants it: assembly picks send part-local points, a whole part names its instance
+function selOut(s, asm) {
+  const { geom, inst, local, _m, ...rest } = s;
+  if (s.kind === 'part') return { kind: 'part', ...(inst != null && { instance: inst }) };
+  return asm && s.point ? { ...rest, point: local || rest.point } : rest;
+}
+// pin position of a whole instance: the centre of its bbox, at the top
+const topCentre = i => i?.bbox ? [(i.bbox.min[0] + i.bbox.max[0]) / 2, (i.bbox.min[1] + i.bbox.max[1]) / 2, i.bbox.max[2]] : null;
+async function postComment(now) {        // default: a draft in the Edits tray; now === true: draft + send just this one
+  now = now === true;
+  const text = $('#ctext').value.trim();
+  const asm = S.view === 'asm', ai = asm ? instOf(S.selection.find(s => s.inst)?.inst ?? S.selInst) : null;
+  if (!text || (asm ? !ai?.version_id : !S.versionId)) {
+    if (!text && CIMG.list.length) toast('Add a few words to the comment', true);
+    if (asm && text && !ai) toast('Select a face on an instance (or pick an instance in the list) to comment on it', true);
+    return;
+  }
+  $('#cpost').disabled = true;
+  try {
+    S.hover = null; paint(); renderer.render(scene, camera);
+    const snapshot = renderer.domElement.toDataURL('image/png');
+    // in the assembly the picked points are world coordinates: send part-local ones, and the world point on the side
+    const sels = S.selection.filter(s => !asm || s.kind !== 'section').map(s => selOut(s, asm));
+    const wp = asm ? (S.selection.find(s => s.inst && s.point)?.point || topCentre(ai)) : null;
+    const made = await api(asm ? `/api/projects/${S.project.slug}/comments` : `${partApi()}/comments`, { method: 'POST', body: {
+      version_id: asm ? ai.version_id : S.versionId, text, selections: sels, snapshot, draft: true, images: CIMG.list,
+      ...(asm && { instance_id: ai.id, world_point: wp }),
+      camera: { position: camera.position.toArray(), target: controls.target.toArray(), up: camera.up.toArray() } } });
+    $('#ctext').value = ''; S.selection = []; CIMG.list = []; renderCImgs(); renderChips(); paint();
+    if (now) await api(`/api/projects/${S.project.slug}/batches/send`, { method: 'POST', body: { comment_ids: [made.id] } });
+    await loadComments(true);
+    if (now) pollChat();
+    else toast('Added to edits');
+  } catch (e) { alert('Could not post comment: ' + e.message); }
+  $('#cpost').disabled = false;
+}
+$('#cpost').onclick = () => postComment();
+$('#cnow').onclick = () => { if (window.CladEdits?.blocked()) return toast('Claude is still working on the previous batch. Add it to the edits and send when it is done', true); postComment(true); };
+$('#ctext').onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) postComment(); };
+
+// ---------------------------------------------------------------- left panel
+const kfmt = n => n == null ? '–' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'k' : String(n);
+const hasTok = t => !!t && t.total > 0;
+const tokTip = (t, label) => t ? `${label}: input ${t.in ?? 0} · output ${t.out ?? 0} · cache read ${t.cache_read ?? 0} · cache write ${t.cache_write ?? 0} (total ${t.total ?? 0})` : '';
+function renderVersions() {
+  const vs = S.part.versions;
+  $('#versions').innerHTML = vs.length ? [...vs].reverse().map(v => `
+    <li class="${v.id === S.versionId ? 'on' : ''}" data-id="${v.id}"><span>v${v.num}</span>
+      <span class="vmsg" title="${esc(v.message)}">${esc(v.message) || '<span class="mute">no message</span>'}</span>
+      ${hasTok(v.tokens) ? `<span class="vtok" title="${esc(tokTip(v.tokens, 'v' + v.num))}">${kfmt(v.tokens.total)}</span>` : ''}<span class="mute">${ago(v.created)}</span></li>`).join('') : '<li class="mute">No versions yet</li>';
+  $$('#versions li[data-id]').forEach(li => li.onclick = () => { const v = +li.dataset.id;
+    S.followLatest = v === vs.at(-1).id; go(S.project.slug, vs.find(x => x.id === v).num); });
+}
+function renderPart() {
+  const st = S.version.stats || {}, sz = st.size_mm || [];
+  $('#stats').innerHTML = [
+    ['Size', sz.length ? sz.map(v => fmt(v, 1)).join(' × ') + ' mm' : '–'], ['Volume', fmt((st.volume_mm3 || 0) / 1000, 2) + ' cm³'],
+    ['Est. mass', `${fmt(st.mass_g || 0, 1)} g ${esc(S.project.printer.material || '')}`],
+    ['Faces / edges', `${st.faces} / ${st.edges}`],
+    ...(st.library ? [['Library', st.library.map(u => `${u.slug} r${u.rev}`).join(', ')]] : [])].map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('');
+  window.CladLibrary?.partExtras(S.part, S.project);      // library parts: read-only note + "Update to revision N"
+  const labels = { 'part.stl': 'STL', 'part.3mf': '3MF', 'part.step': 'STEP' };
+  $('#downloads').innerHTML = S.version.files.filter(f => labels[f]).map(f => `<a href="/api/versions/${S.versionId}/files/${f}">${labels[f]}</a>`).join('');
+  const tt = hasTok(S.version.tokens) ? S.version.tokens : null, tp = hasTok(S.part.tokens_total) ? S.part.tokens_total : null;
+  $('#tokrow').hidden = !(tt || tp);
+  if (tt || tp) {
+    $('#tokval').textContent = [tt && `${kfmt(tt.total)} this version`, tp && `${kfmt(tp.total)} total`].filter(Boolean).join(' · ');
+    $('#tokval').title = tokTip(tt, 'This version') + (tp ? '\n' + tokTip(tp, 'All versions') : '');
+  }
+}
+$('#banner').onclick = () => { S.followLatest = true; go(S.project.slug, S.part.versions.at(-1).num); };
+
+// ---------------------------------------------------------------- loading & routing
+async function loadComments(force) {
+  if (!S.project) return;
+  if (!S.part && S.view !== 'asm') return;
+  const [list0, drafts] = await Promise.all(['status=open', 'status=draft'].map(q => api(S.view === 'asm' ? `/api/projects/${S.project.slug}/comments?all=1${q && '&' + q}`
+    : `${partApi()}/comments?${[S.versionId ? 'version=' + S.versionId : '', q].filter(Boolean).join('&')}`)));
+  const list = [...list0, ...drafts];         // drafts (Edits tray) get pins too
+  const sig = JSON.stringify(list);
+  if (!force && sig === S.lastSig) return;
+  S.lastSig = sig; S.comments = list; renderComments(); paint();
+}
+
+async function go(slug, num) {
+  location.hash = `#/${slug}/part/${S.part.slug}` + (num ? `/v${num}` : '');
+}
+const partApi = () => `/api/projects/${S.project.slug}/parts/${S.part.slug}`;
+
+async function route() {
+  if (window.CladAccount?.handleRoute()) return;     // login / signup / settings pages (login.js)
+  if (window.CladLibrary?.handleRoute()) return;     // component library pages (library.js)
+  const seg = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
+  const slug = seg[0];
+  if (!slug) return showHome();
+  $('#home').hidden = true; $('#proj').hidden = false; resize();
+  const sameProject = S.project?.slug === slug;
+  try { S.project = await api(`/api/projects/${slug}`); } catch { return showHome(); }
+  if (!sameProject) { S.part = null; S.selInst = null; S.asm = null; S.versionId = null; S.mesh = null; S.check = null; S.selection = []; }
+  pollChat();
+  const kind = seg[1];
+  const legacyV = kind && /^v\d+$/.test(kind) ? kind : null;
+  if (kind === 'part' || legacyV) {
+    const ps = S.project.parts.find(x => x.slug === seg[2]) || S.project.parts[0];
+    if (ps) return showPart(ps, kind === 'part' ? seg[3] : legacyV, sameProject);
+  }
+  // default: the assembly when the project has one (or several parts), else the only part
+  const hasAsm = S.project.assembly.instances.length > 0 || S.project.parts.length > 1;
+  if (kind !== 'assembly' && !hasAsm && S.project.parts.length === 1) return showPart(S.project.parts[0], null, sameProject);
+  showAsm(sameProject);
+}
+
+const hasAssembly = () => S.project.assembly.instances.length > 0 || S.project.parts.length > 1;
+function setCrumb(partName) {
+  const p = S.project;
+  $('#crumb').innerHTML = `/ <a href="#/${esc(p.slug)}">${esc(p.name)}</a>` +
+    (partName ? (hasAssembly() ? ` › <a href="#/${esc(p.slug)}/assembly">Assembly</a>` : '') + ` › <b>${esc(partName)}</b>` : ' › <b>Assembly</b>');
+}
+
+async function showPart(ps, vparam, sameProject) {
+  if (S.view === 'asm') { S.selection = []; S.focusComment = null; S.hover = null; S.comments = []; S.lastSig = ''; clearMeasures(); }
+  S.view = 'part'; document.body.classList.remove('asm');
+  $('#lp-part').hidden = false; $('#lp-asm').hidden = true; $('#asmbar').hidden = true; $('#toolbar').hidden = false;
+  $('#pins').style.display = ''; $('#dims').style.display = '';
+  world.visible = true; markerGroup.visible = true; dimScene.visible = true; asmGroup.visible = false; asmDeco.visible = false;
+  $('#tab-comments').hidden = C.tab !== 'comments'; $('[data-tab=comments]').hidden = false;
+  $('#hint').textContent = HINT_PART;
+  const samePart = S.part?.slug === ps.slug && sameProject;
+  S.part = await api(`/api/projects/${S.project.slug}/parts/${ps.slug}`);
+  setCrumb(S.part.name);
+  const vs = S.part.versions;
+  if (!vs.length) {
+    S.versionId = null; S.mesh = null; clearWorld(); renderVersions(); $('#buildinfo').textContent = '';
+    $('#stats').innerHTML = `<span class="mute">Nothing built yet: Claude builds with <code>clad build ${esc(S.project.slug)} part.py --part ${esc(S.part.slug)}</code>.</span>`;
+    $('#downloads').innerHTML = ''; $('#tokrow').hidden = true; S.comments = []; renderComments(); return;
+  }
+  const want = vparam ? vs.find(x => x.num === +vparam.slice(1)) : vs.at(-1);
+  const ver = want || vs.at(-1);
+  S.followLatest = ver.id === vs.at(-1).id;
+  if (ver.id !== S.versionId || !samePart) {
+    const keepCam = samePart && S.mesh;
+    S.versionId = ver.id;
+    const [meta, mesh] = await Promise.all([api(`/api/versions/${ver.id}`), api(`/api/versions/${ver.id}/mesh`)]);
+    S.version = meta; S.mesh = mesh; S.selection = []; S.hover = null; S.highlightCheck = null; S.focusComment = null;
+    buildScene(mesh, meta.report); renderChips();
+    if (!keepCam) { setView('iso'); if (S.section.on) { section.forget(); section.setOn(true); } }
+    maybeThumb(ver.id);
+  }
+  $('#buildinfo').textContent = '';
+  $('#banner').hidden = true;
+  renderVersions(); renderPart(); await loadComments(true);
+}
+
+async function showHome() {
+  S.view = 'home'; S.part = null; document.body.classList.remove('asm');
+  $('#proj').hidden = true; $('#home').hidden = false; $('#crumb').textContent = ''; $('#buildinfo').textContent = '';
+  S.project = null; S.versionId = null; renderPresence(); loadHome();
+}
+async function loadHome() {
+  let ps; try { ps = await api('/api/projects'); } catch { return; }
+  if ($('#home').hidden) return;
+  ps.sort((a, b) => (b.last_activity || 0) - (a.last_activity || 0));
+  $('#projlist').innerHTML = ps.length ? ps.map(p => {
+    const np = (p.parts || []).length, last = p.last_activity || p.versions.at(-1)?.created;
+    return `<a class="card proj" href="#/${p.slug}"><div class="th">${p.thumbnail ? `<img src="${esc(p.thumbnail)}" alt="" loading="lazy">` : icon('box')}</div>
+      <div class="bd"><b>${esc(p.name)}</b>${p.description ? `<div class="ds">${esc(p.description)}</div>` : ''}
+      <span class="mute">${np} part${np === 1 ? '' : 's'}</span><br>
+      <span class="mute">${last ? 'updated ' + ago(last) : 'empty'}</span></div></a>`;
+  }).join('') : '<p class="mute">No projects yet. Create one below, or Claude runs <code>clad new "Name"</code>.</p>';
+}
+$('#newproj').onsubmit = async e => {
+  e.preventDefault(); const p = await api('/api/projects', { method: 'POST', body: { name: $('#newname').value, description: $('#newdesc').value } });
+  $('#newname').value = ''; $('#newdesc').value = ''; go(p.slug);
+};
+
+// ---------------------------------------------------------------- presence
+async function pollPresence() {
+  try { S.pres = await api('/api/presence'); } catch { S.pres = null; }
+  updateStatus(); renderPresence();
+  if (!$('#home').hidden) loadHome();
+}
+function renderPresence() {
+  if (window.CladAccount?.builtin()) return window.CladAccount.paint();   // built-in Claude: own status (newproject.js)
+  const p = S.pres, seen = p?.last_seen != null ? ago(Date.now() / 1000 - (p.seconds_ago ?? 0)) : null;
+  const st = p?.connected ? 'on' : p?.last_seen ? 'idle' : 'off';
+  const title = { on: 'Claude connected', idle: 'Claude idle', off: 'Not connected' }[st];
+  const sub = st === 'on' ? [p.activity, p.waiting ? 'listening for messages' : ''].filter(Boolean).join(' · ')
+    : st === 'idle' ? `last seen ${seen}` : 'Open Claude Code on the VM and ask it to watch Clad (it runs <code>clad wait</code>)';
+  const pill = $('#pill'); pill.className = `pill ${st}`;
+  pill.lastElementChild.textContent = st === 'on' ? (p.activity ? `Claude: ${p.activity.slice(0, 40)}` : 'Claude connected') : st === 'idle' ? `Claude idle · ${seen}` : 'Not connected';
+  const c = $('#presence'); c.className = `pcard ${st}`;
+  c.lastElementChild.innerHTML = `<b>${st === 'idle' ? `Claude idle: last seen ${esc(seen)}` : title}</b><div class="mute">${st === 'on' ? esc(sub) : st === 'idle' ? '' : sub}</div>`;
+  window.CladLive?.paintPill();          // live.js: 4-state pill (not connected / listening / working / building)
+}
+setInterval(pollPresence, 5000); pollPresence();
+
+// ---------------------------------------------------------------- chat
+const C = { queued: new Set(), slug: null, last: 0, ok: true, unread: 0, tab: 'chat', questions: new Map(), answers: new Map() };   // questions: id -> message; answers: question id -> answer message
+function setTab(t) {
+  C.tab = t; $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  $('#tab-chat').hidden = t !== 'chat'; $('#tab-comments').hidden = t !== 'comments';
+  if (t === 'chat') { C.unread = 0; renderUnread(); const m = $('#msgs'); m.scrollTop = m.scrollHeight; }
+}
+$$('#tabs button').forEach(b => b.onclick = () => setTab(b.dataset.tab));
+function renderUnread() { const u = $('#unread'); u.hidden = !C.unread; u.textContent = C.unread; }
+function updateStatus() {
+  if (window.CladAccount?.builtin()) return window.CladAccount.paint();
+  const p = S.pres, el = $('#cstatus');
+  if (C.ok && p?.connected && ['work', 'build'].includes(el.dataset.st)) { $('#cwarn').hidden = true; clearQueued(); return; }   // live.js shows the build stage
+  el.textContent = !C.ok ? 'Chat is unavailable right now' : openQuestion() ? 'Claude asked a question' : !p?.connected ? 'Claude is not connected: messages will wait until it checks in'
+    : p.activity ? `Claude is working: ${p.activity}` : p.waiting ? 'Claude is listening' : 'Claude is connected';
+  $('#cwarn').hidden = !!p?.connected || !C.ok;
+  if (p?.connected) clearQueued();
+}
+function clearQueued() { C.queued.clear(); $$('#msgs .q').forEach(q => q.remove()); }
+function updateAttach() {
+  const n = S.selection.filter(s => s.kind !== 'section').length; $('#attachrow').hidden = !n; $('#attachlbl').textContent = `Attach selection (${n})`;
+}
+const clock = t => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+// ---- questions from Claude (asks.py): a card with option buttons; answered cards show the chosen answer
+const openQuestion = () => { let q = null; for (const m of C.questions.values()) if (!C.answers.has(m.id) && (!q || m.id > q.id)) q = m; return q; };
+function questionHtml(m) {
+  const ans = C.answers.get(m.id) || (m.answer_id ? { id: m.answer_id, text: m.answer } : null);
+  const opts = (m.options || []).map(o => `<button type="button" class="qopt" data-q="${m.id}" data-o="${esc(o)}"${ans ? ' disabled' : ''}>${esc(o)}</button>`).join('');
+  return `<div class="msg claude qcard${ans ? ' answered' : ' open'}" data-id="${m.id}" data-qid="${m.id}"><div class="qhd">${icon('help')}<span>Claude asks</span></div>
+    <div class="mt">${esc(m.text)}</div>
+    ${m.comment_id ? `<button type="button" class="qabout" data-c="${m.comment_id}">about edit #${m.comment_id}</button>` : ''}${m.ask_part ? `<span class="chip qpart">${esc(m.ask_part)}</span>` : ''}
+    ${opts ? `<div class="qopts">${opts}</div>` : ''}
+    <div class="qstate">${ans ? `${icon('check')}<span>Answered: ${esc(ans.text)}</span>` : '<span>waiting for your answer</span>'}</div>
+    <span class="tm">claude · ${clock(m.created)}</span></div>`;
+}
+function bindQuestion(el) {
+  el.dataset.b = 1;
+  el.querySelectorAll('.qopt').forEach(b => b.onclick = () => answerQuestion(+b.dataset.q, b.dataset.o));
+  el.querySelectorAll('.qabout').forEach(b => b.onclick = () => { const id = +b.dataset.c; if (S.focusComment !== id) focusComment(id); });
+}
+function refreshQuestions() {      // re-render the cards whose answered state changed; the status line follows the open question
+  $$('#msgs .qcard').forEach(el => {
+    const m = C.questions.get(+el.dataset.qid); if (!m) return;
+    if (el.classList.contains('answered') !== C.answers.has(m.id)) {
+      const t = document.createElement('div'); t.innerHTML = questionHtml(m); const n = t.firstElementChild; el.replaceWith(n); bindQuestion(n);
+    }
+  });
+}
+async function answerQuestion(qid, text) {
+  const btns = () => $$(`#msgs .qcard[data-qid="${qid}"] .qopt`);
+  btns().forEach(b => b.disabled = true);
+  try {
+    const m = await api(`/api/projects/${S.project.slug}/messages`, { method: 'POST', body: { text, author: 'user', reply_to: qid, selections: [] } });
+    if (!S.pres?.connected && !window.CladAccount?.builtin()) C.queued.add(m.id);
+    addMsgs([m], false); C.ok = true; updateStatus();
+  } catch (e) { btns().forEach(b => b.disabled = false); alert('Could not send answer: ' + e.message); }
+}
+function msgHtml(m) {
+  if (m.kind === 'question') return questionHtml(m);
+  if (m.batch_id && window.CladEdits) return window.CladEdits.cardHtml(m, clock(m.created));   // edits.js: batch card
+  const chips = (m.description || []).map(d => `<span class="chip">${esc(d)}</span>`).join('');
+  return `<div class="msg ${esc(m.author)}" data-id="${m.id}"><div class="mt">${esc(m.text)}</div>${chips ? `<div class="chips">${chips}</div>` : ''}
+    ${m.snapshot ? `<img src="${esc(m.snapshot)}" alt="snapshot" loading="lazy">` : ''}${(m.images || []).map(u => `<img src="${esc(u)}" alt="attachment" loading="lazy">`).join('')}<span class="tm">${m.author === 'system' ? '' : esc(m.author) + ' · '}${clock(m.created)}${m.version_num ? ' · v' + m.version_num : ''}${C.queued.has(m.id) ? '<span class="q" title="Waiting for Claude to check in">queued</span>' : ''}</span></div>`;
+}
+function addMsgs(list, first) {
+  const fresh = list.filter(m => m.id > C.last); if (!fresh.length) return;
+  for (const m of fresh) { if (m.kind === 'question') C.questions.set(m.id, m); if (m.reply_to && m.author === 'user') C.answers.set(m.reply_to, m); }
+  const box = $('#msgs'), near = first || box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  box.insertAdjacentHTML('beforeend', fresh.map(msgHtml).join(''));
+  box.querySelectorAll('.qcard:not([data-b])').forEach(bindQuestion);
+  refreshQuestions(); updateStatus();
+  box.querySelectorAll('.msg img:not([data-z])').forEach(i => { i.dataset.z = 1; i.onclick = () => { $('#lightbox img').src = i.src; $('#lightbox').hidden = false; }; });
+  C.last = Math.max(C.last, ...fresh.map(m => m.id));
+  if (!first && fresh.some(m => m.author !== 'user') && C.tab !== 'chat') { C.unread += fresh.filter(m => m.author !== 'user').length; renderUnread(); }
+  if (fresh.some(m => m.author !== 'user')) clearQueued();
+  if (first) box.scrollTop = box.scrollHeight;
+  if (!first && fresh.some(m => m.author === 'system' && /built/i.test(m.text))) pollProject();
+}
+$('#lightbox').onclick = () => { $('#lightbox').hidden = true; };
+async function pollChat() {
+  if (!S.project) return;
+  const slug = S.project.slug; let first = false;
+  if (C.slug !== slug) { Object.assign(C, { slug, last: 0, unread: 0 }); C.questions.clear(); C.answers.clear(); $('#msgs').innerHTML = ''; renderUnread(); first = true; }
+  try { const list = await api(`/api/projects/${slug}/messages?after=${C.last}`); if (C.slug === slug) { C.ok = true; addMsgs(list, first || C.last === 0); } }
+  catch { C.ok = false; }
+  updateStatus();
+}
+let liveTickC = 0;      // with the live event stream (live.js) up, polling is only a slow safety net
+setInterval(() => { if (!document.hidden && !(window.CladLive?.ok && ++liveTickC % 10)) pollChat(); }, 2500);
+async function sendMsg() {
+  const text = $('#mtext').value.trim(); if (!text || !S.project) return;
+  $('#msend').disabled = true;
+  try {
+    const body = { text, author: 'user', version_id: S.view === 'part' ? S.versionId : null, selections: [], snapshot: null };
+    const asm = S.view === 'asm', ai = asm ? instOf(S.selection.find(s => s.inst)?.inst) : null;
+    const att = (S.view === 'part' || (asm && ai?.version_id)) && S.selection.some(s => s.kind !== 'section') && $('#attach').checked;
+    if (att && asm) body.version_id = ai.version_id;
+    if (att) {
+      S.hover = null; paint(); renderer.render(scene, camera);
+      body.snapshot = renderer.domElement.toDataURL('image/png');
+      body.selections = S.selection.filter(s => !asm || s.kind !== 'section').map(s => selOut(s, asm));
+    }
+    const imgs = window.CladAccount?.takeImages() || [];
+    const m = imgs.length ? await CladAccount.postMultipart(`/api/projects/${S.project.slug}/messages`, body, imgs)
+      : await api(`/api/projects/${S.project.slug}/messages`, { method: 'POST', body });
+    $('#mtext').value = ''; if (att) { S.selection = []; renderChips(); paint(); }
+    if (!S.pres?.connected && !window.CladAccount?.builtin()) C.queued.add(m.id);
+    addMsgs([m], false); C.ok = true; updateStatus();
+  } catch (e) { alert('Could not send message: ' + e.message); }
+  $('#msend').disabled = false;
+}
+$('#msend').onclick = sendMsg;
+$('#mtext').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMsg(); } };
+
+// ---------------------------------------------------------------- thumbnails
+const thumbSent = new Set();
+function maybeThumb(vid) {
+  const t = S.part?.thumbnail;
+  if (thumbSent.has(vid) || (t && t.includes(`/versions/${vid}/`)) || !partMesh) return;
+  thumbSent.add(vid);
+  let data;
+  const pr = renderer.getPixelRatio(), pos = camera.position.clone(), tg = controls.target.clone(), cq = camera.quaternion.clone(), cup = camera.up.clone();
+  const hide = [markerGroup, dimScene, ...rimObjs()]; hide.forEach(o => o.visible = false);
+  try {
+    renderer.setPixelRatio(1); renderer.setSize(400, 300, false); camera.aspect = 4 / 3; camera.updateProjectionMatrix();
+    section.setOn(false); setView('iso'); renderer.render(scene, camera); data = canvas.toDataURL('image/png'); if (S.section.on) section.setOn(true);
+  } finally {
+    hide.forEach(o => o.visible = true); renderer.setPixelRatio(pr); resize();
+    camera.position.copy(pos); controls.target.copy(tg); camera.quaternion.copy(cq); camera.up.copy(cup); camera.updateMatrixWorld();
+  }
+  api(`/api/versions/${vid}/thumbnail`, { method: 'POST', body: { image: data } }).catch(() => {});
+}
+
+// ---------------------------------------------------------------- measuring
+const dimScene = new THREE.Group(); scene.add(dimScene);
+const dimItems = [];                       // {pos, el}: HTML labels following 3D points
+const M = { picks: [], cur: [], old: [], text: '' };
+let dimDraws = [];
+function mkLabel(pos, text, cls) {
+  const el = document.createElement('div'); el.className = 'dl3 ' + cls; el.textContent = text; $('#dims').appendChild(el);
+  const it = { pos, el }; dimItems.push(it); return it;
+}
+function dimLine(a, b, text, { color = 0xf4a27c, cls = '' } = {}) {
+  const g = new THREE.Group(), A = new THREE.Vector3(...a), B = new THREE.Vector3(...b);
+  const mk = m => new m({ color, depthTest: false, transparent: true });
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([A, B]), mk(THREE.LineBasicMaterial)); line.renderOrder = 11; g.add(line);
+  for (const P of [A, B]) { const sp = new THREE.Mesh(new THREE.SphereGeometry(diag * 0.005, 12, 8), mk(THREE.MeshBasicMaterial)); sp.position.copy(P); sp.renderOrder = 11; g.add(sp); }
+  dimScene.add(g);
+  return { group: g, label: mkLabel(A.clone().add(B).multiplyScalar(0.5), text, cls) };
+}
+function dotAt(p) {
+  const sp = new THREE.Mesh(new THREE.SphereGeometry(diag * 0.006, 12, 8), new THREE.MeshBasicMaterial({ color: 0xf4a27c, depthTest: false, transparent: true }));
+  sp.position.set(...p); sp.renderOrder = 11; const g = new THREE.Group(); g.add(sp); dimScene.add(g); return { group: g };
+}
+function disposeDraw(d) {
+  dimScene.remove(d.group); d.group.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); });
+  if (d.label) { d.label.el.remove(); dimItems.splice(dimItems.indexOf(d.label), 1); }
+}
+function updateLabels() {
+  if (!dimItems.length) return;
+  const rect = canvas.getBoundingClientRect();
+  for (const it of dimItems) {
+    const [x, y, z] = project(it.pos.toArray(), rect);
+    it.el.style.display = z > 1 ? 'none' : ''; it.el.style.left = x + 'px'; it.el.style.top = y + 'px';
+  }
+}
+function fade(items) { for (const d of items) { d.group.traverse(o => { if (o.material) o.material.opacity = 0.3; }); d.label?.el.classList.add('faint'); } }
+function newMeasure() {
+  if (M.cur.length) { fade(M.cur); M.old.push(M.cur); while (M.old.length > 5) M.old.shift().forEach(disposeDraw); }
+  M.cur = []; M.picks = []; M.text = '';
+}
+function clearMeasures() {
+  [...M.old, M.cur].forEach(a => a.forEach(disposeDraw)); M.old = []; M.cur = []; M.picks = []; M.text = '';
+  $('#measpanel').hidden = true;
+}
+function clearDims() { dimDraws.forEach(disposeDraw); dimDraws = []; }
+function rebuildDims() {
+  clearDims(); if (!S.dims || (!S.mesh && S.view !== 'asm')) return;
+  const { min, max } = bbox, o = diag * 0.04, sz = bbox.getSize(new THREE.Vector3());
+  dimDraws = [
+    dimLine([min.x, min.y - o, min.z], [max.x, min.y - o, min.z], `X ${fmt(sz.x)} mm`, { color: 0xe11d48, cls: 'dim' }),
+    dimLine([max.x + o, min.y, min.z], [max.x + o, max.y, min.z], `Y ${fmt(sz.y)} mm`, { color: 0x16a34a, cls: 'dim' }),
+    dimLine([min.x - o, min.y - o, min.z], [min.x - o, min.y - o, max.z], `Z ${fmt(sz.z)} mm`, { color: 0x2563eb, cls: 'dim' })];
+}
+$('#dimbtn').onclick = () => { S.dims = !S.dims; $('#dimbtn').classList.toggle('on', S.dims); rebuildDims(); };
+function setMeasure(on) {
+  S.measure = on; $('#measbtn').classList.toggle('on', on); canvas.style.cursor = on ? 'crosshair' : '';
+  if (!on) clearMeasures(); else if (M.text) $('#measpanel').hidden = false;
+  S.hover = null; paint();
+  $('#hint').textContent = on ? 'Measure: click a vertex, edge or face, then a second one · 3rd click starts over · Esc clears' : HINT_PART;
+}
+$('#measbtn').onclick = () => setMeasure(!S.measure);
+// While measuring, a click on anything but the model (empty viewport, any other page element) turns measure off (and clears it).
+// Kept: the measure button, the readout panel, and orbit/pan drags (moved > 4 px).
+{
+  let md = null;
+  document.addEventListener('pointerdown', ev => { md = S.measure && ev.button === 0 ? [ev.clientX, ev.clientY, ev.target, section.busy() || (asmMove?.busy() ?? false)] : null; }, true);
+  document.addEventListener('pointerup', ev => {
+    if (!md || !S.measure) { md = null; return; }
+    const [x, y, tg, gz] = md; md = null;
+    if (ev.button !== 0 || Math.hypot(ev.clientX - x, ev.clientY - y) > 4) return;
+    if (tg.closest?.('#measbtn, #measpanel, .secchip')) return;
+    if (tg === canvas) {
+      if (S.view !== 'part' && S.view !== 'asm') return;
+      if (gz) return;
+      const p = pickMeasure(ev);
+      if (p) return;                      // geometry: the canvas handler measures it
+    }
+    setMeasure(false);
+  }, true);
+}
+const pname = p => `${p.inst ? '#' + p.inst + ' ' : ''}${p.kind} #${p.id}`;
+function ptOf(p) { return p.point || (p.kind === 'vertex' ? meshOf(p).vertices[p.id]?.pos : null); }
+function props(p) {
+  const out = [], MM = meshOf(p);
+  if (p.kind === 'face') { const f = MM.faces[p.id]; if (!f) return out;
+    out.push(['Type', f.type.toLowerCase()], ['Area', fmt(f.area, 2) + ' mm²']);
+    if (f.radius != null) out.push([f.type === 'CYLINDER' ? 'Cyl. radius' : 'Radius', fmt(f.radius) + ' mm'], ['Diameter', fmt(2 * f.radius) + ' mm']); }
+  else if (p.kind === 'edge') { const e = MM.edges[p.id]; if (!e) return out;
+    out.push(['Type', e.type.toLowerCase()], ['Length', fmt(e.length) + ' mm']);
+    if (e.radius != null) out.push(['Radius', fmt(e.radius) + ' mm'], ['Diameter', fmt(2 * e.radius) + ' mm']); }
+  else { const v = MM.vertices[p.id]; if (v) out.push(['Position', v.pos.map(x => fmt(x)).join(', ')]); }
+  return out;
+}
+function showPanel(title, html, text) {
+  M.text = text; const el = $('#measpanel'); el.hidden = false;
+  el.innerHTML = `<b>${esc(title)}</b>${html}<div class="acts"><button data-a="copy">Copy</button><button data-a="add">Add to message</button></div>`;
+  el.querySelector('[data-a=copy]').onclick = e => copyText(M.text, e.target);
+  el.querySelector('[data-a=add]').onclick = () => {
+    const t = $('#mtext'); t.value = (t.value ? t.value.replace(/\s*$/, '\n') : '') + M.text; setTab('chat'); t.focus();
+  };
+}
+async function copyText(t, btn) {
+  try { await navigator.clipboard.writeText(t); } catch {
+    const ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); } catch {} ta.remove();
+  }
+  if (btn) { btn.textContent = 'Copied'; setTimeout(() => btn.textContent = 'Copy', 1200); }
+}
+const kvHtml = rows => `<div class="kv">${rows.map(([k, v]) => `<span>${esc(k)}</span><span>${esc(v)}</span>`).join('')}</div>`;
+async function measureClick(p) {
+  if (!p || (!S.mesh && S.view !== 'asm')) return;
+  if (M.picks.length >= 2) newMeasure();
+  // clicking the same entity again as the second pick does nothing (distance 0 is meaningless)
+  if (M.picks.length === 1 && M.picks[0].kind === p.kind && M.picks[0].id === p.id && M.picks[0].inst === p.inst && p.kind !== 'point') return;
+  const picks = M.picks; picks.push(p);
+  const pt = ptOf(p); if (pt) M.cur.push(dotAt(pt));
+  if (picks.length === 1) {
+    const rows = props(p);
+    return showPanel(pname(p), kvHtml(rows) + '<div class="mute" style="margin-top:6px">Click a second entity to measure</div>',
+      `${pname(p)}: ${rows.map(([k, v]) => `${k.toLowerCase()} ${v}`).join(', ')}`);
+  }
+  const [a, b] = picks, asm = S.view === 'asm', selOf = q => ({ kind: q.kind, id: q.id, ...(asm && { instance: q.inst, ...(q.kind === 'point' && { point: q.point }) }) });
+  showPanel('Measuring…', '', '');
+  let r = null;
+  try { r = await api(asm ? `/api/projects/${S.project.slug}/assembly/measure` : `/api/versions/${S.versionId}/measure`, { method: 'POST', body: { a: selOf(a), b: selOf(b) } }); } catch {}
+  if (M.picks !== picks) return;
+  let d, pa, pb, delta, angle = null, par = null, exact = !!r && r.distance != null;
+  if (exact) { d = r.distance; pa = r.point_a; pb = r.point_b; delta = r.delta; angle = r.angle_deg; par = r.parallel; }
+  else { pa = ptOf(a); pb = ptOf(b); if (!pa || !pb) return showPanel('Measure failed', '', ''); delta = pb.map((v, k) => v - pa[k]); d = Math.hypot(...delta); }
+  M.cur.push(dimLine(pa, pb, (exact ? '' : '≈ ') + fmt(d) + ' mm'));
+  const rows = [['Distance', fmt(d, 2) + ' mm' + (exact ? '' : ' (approx)')], ['ΔX', fmt(delta[0], 2)], ['ΔY', fmt(delta[1], 2)], ['ΔZ', fmt(delta[2], 2)]];
+  if (angle != null) rows.push(['Angle', fmt(angle, 1) + '°']);
+  if (par != null) rows.push(['Parallel', par ? 'yes' : 'no']);
+  showPanel(`${pname(a)} ↔ ${pname(b)}`, kvHtml(rows) + (exact ? '' : '<div class="mute">approx: point to point, server measure unavailable</div>'),
+    `Distance ${pname(a)} ↔ ${pname(b)}: ${d.toFixed(2)} mm${exact ? '' : ' (approx)'}${angle != null ? `, angle ${fmt(angle, 1)}°` : ''}`);
+}
+
+// poll for new versions (Claude builds), imports, plate changes and comment changes
+async function pollProject() {
+  if (!S.project || $('#proj').hidden || xformBusy) return;
+  try {
+    const p = await api(`/api/projects/${S.project.slug}`);
+    if (S.view === 'part') {
+      const mine = p.parts.find(x => x.slug === S.part?.slug);
+      S.project = p;
+      if (mine && S.part && (mine.latest?.id ?? 0) !== (S.part.versions.at(-1)?.id ?? 0)) {
+        const fresh = await api(`/api/projects/${p.slug}/parts/${mine.slug}`);
+        S.part = fresh; renderVersions();
+        if (S.followLatest || !S.versionId) go(p.slug, fresh.versions.at(-1).num);
+        else { $('#banner').hidden = false; $('#banner').textContent = `v${fresh.versions.at(-1).num} is available: click to view`; }
+      }
+      await loadComments(false);
+    } else {
+      const sig = asmSig(p);
+      S.project = p;
+      if (sig !== S.psig) renderAsm();
+      await loadComments(false);
+    }
+  } catch {}
+}
+let liveTickP = 0;
+setInterval(() => { if (!document.hidden && !(window.CladLive?.ok && ++liveTickP % 10)) pollProject(); }, 3000);
+
+// ---------------------------------------------------------------- assembly (section filled in below)
+// One assembly per project: instances of parts with a transform. The viewer renders every visible instance with its
+// 4x4 matrix; picks carry the instance id. Picked points are kept in true world coordinates .
+const asmGroup = new THREE.Group(), asmDeco = new THREE.Group(); scene.add(asmGroup, asmDeco);
+asmGroup.visible = false;
+const asmRecs = [];                          // {inst, vid, group, mesh3, cap, edges, geo, mesh, faceOfTri, vertRange, base, M, ofs}
+const AGEO = new Map();
+const PALETTE = [0x9fb4d0, 0xa8c9a0, 0xd8b98a, 0xc59fc0, 0x93c9c4, 0xd6a3a3];
+let asmTok = 0, xformBusy = false, checkBox = null;
+const colorOf = part => PALETTE[Math.max(0, S.project.parts.findIndex(x => x.id === part?.id)) % PALETTE.length];   // by position: parts.idx can repeat
+const navigate = h => { if (location.hash === h) route(); else location.hash = h; };
+const instRec = id => asmRecs.find(r => r.inst.id === id);
+const instOf = id => (id == null ? null : S.project?.assembly.instances.find(i => i.id === id) || null);
+const meshOf = s => s._m || (s.inst ? instRec(s.inst)?.mesh : S.mesh);
+const M4 = m => new THREE.Matrix4().set(...m.flat());
+const hex = c => '#' + c.toString(16).padStart(6, '0');
+const asmSig = p => JSON.stringify([p.assembly.instances.map(i => [i.id, i.name, i.part, i.version_id, i.visible, i.status, ...i.at, ...i.rot]),
+  p.parts.map(x => [x.id, x.name, x.group, x.status, x.latest?.id, x.instances, !!x.thumbnail])]);
+const unionBBox = list => {
+  const bs = list.map(i => i.bbox).filter(Boolean);
+  return bs.length ? { min: [0, 1, 2].map(k => Math.min(...bs.map(b => b.min[k]))), max: [0, 1, 2].map(k => Math.max(...bs.map(b => b.max[k]))) } : null;
+};
+
+function loadAsmGeo(vid) {
+  if (!AGEO.has(vid)) AGEO.set(vid, api(`/api/versions/${vid}/mesh`).then(mesh => {
+    const pos = new THREE.BufferAttribute(new Float32Array(mesh.positions), 3), idx = new THREE.BufferAttribute(new Uint32Array(mesh.indices), 1);
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', pos); geo.setIndex(idx); geo.computeVertexNormals();
+    const faceOfTri = new Int32Array(idx.count / 3);
+    const vertRange = mesh.faceRanges.map(([start, count], fid) => {
+      let lo = Infinity, hi = -1;
+      for (let t = start; t < start + count; t++) {
+        faceOfTri[t] = fid;
+        for (let k = 0; k < 3; k++) { const v = idx.array[t * 3 + k]; if (v < lo) lo = v; if (v > hi) hi = v; }
+      }
+      return [lo, hi];
+    });
+    const seg = [];
+    for (const e of mesh.edges) for (let i = 0; i < e.points.length - 1; i++) seg.push(...e.points[i], ...e.points[i + 1]);
+    const edge = new THREE.BufferGeometry(); edge.setAttribute('position', new THREE.Float32BufferAttribute(seg, 3));
+    return { mesh, geo, pos, idx, nor: geo.attributes.normal, edge, edge2: segGeometry(new Float32Array(seg)), faceOfTri, vertRange };
+  }));
+  return AGEO.get(vid);
+}
+
+function makeRec(inst, g, part) {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', g.pos); geo.setAttribute('normal', g.nor); geo.setIndex(g.idx);
+  geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.pos.count * 3), 3));
+  const mesh3 = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.05, roughness: 0.65, clippingPlanes: [],
+    polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, emissive: 0x000000 }));
+  const cap = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xe0564a, side: THREE.BackSide, clippingPlanes: [] })); cap.visible = false;
+  const edges = new LineSegments2(g.edge2, lineMaterial(dark ? 0x0b0d10 : 0x2b303a, 1, { clippingPlanes: [] }));
+  edges.raycast = () => {}; edges.visible = S.showEdges;
+  const group = new THREE.Group(); group.matrixAutoUpdate = false; group.add(mesh3, cap, edges); asmGroup.add(group);
+  mesh3.userData.inst = inst.id;
+  const rec = { inst, vid: inst.version_id, group, mesh3, cap, edges, geo, mesh: g.mesh, faceOfTri: g.faceOfTri, vertRange: g.vertRange,
+    base: new THREE.Color(colorOf(part)), M: new THREE.Matrix4(), ofs: new THREE.Vector3() };
+  asmRecs.push(rec); return rec;
+}
+function removeRec(r) { asmGroup.remove(r.group); r.geo.dispose(); r.mesh3.material.dispose(); r.cap.material.dispose(); disposeLineMat(r.edges.material); asmRecs.splice(asmRecs.indexOf(r), 1); }
+
+// ---- 3D highlight of the part Claude is working on: a soft fresnel rim light (accent colour, ~1.6 s breathing, steady under
+// reduced motion) drawn as an additive shell over the surface. Instances carry it in their group, so it follows the
+// instance matrix, the section clipping and version reloads.
+const hl = { part: null, objs: [] };
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const rimObjs = () => hl.objs;
+function hlClear() { for (const o of hl.objs) { o.parent?.remove(o); rimMats.delete(o.material); o.material.dispose(); } hl.objs = []; }
+function hlAttach(parent, geo) {
+  const m = glowMaterial(S.section.on ? [clipPlane] : []); rimMats.add(m);
+  const rim = new THREE.Mesh(geo, m); rim.renderOrder = 2; rim.raycast = () => {}; rim.userData.hl = true;
+  parent.add(rim); hl.objs.push(rim);
+}
+function hlSync() {
+  hlClear();
+  const slug = hl.part; if (!slug) return;
+  if (S.view === 'asm') { for (const r of asmRecs) if (r.inst.part === slug) hlAttach(r.group, r.geo); }
+  else if (S.view === 'part' && partMesh && S.part?.slug === slug) hlAttach(world, partMesh.geometry);
+}
+function setWork(slug) { slug = slug || null; if (slug === hl.part) return; hl.part = slug; hlSync(); }
+function hlPulse() { if (hl.objs.length) glowTick(reduceMotion.matches); }
+
+function placeAll() {
+  for (const r of asmRecs) {
+    r.M = M4(r.inst.matrix); r.ofs = new THREE.Vector3();
+    r.group.matrix.copy(r.M).premultiply(new THREE.Matrix4().makeTranslation(r.ofs.x, r.ofs.y, r.ofs.z));
+    r.group.matrixWorldNeedsUpdate = true; r.group.visible = !!r.inst.visible;
+  }
+  asmGroup.updateMatrixWorld(true);
+}
+
+function asmDecor() {
+  for (const o of [...asmDeco.children]) { if (o === checkBox) continue; asmDeco.remove(o); o.geometry?.dispose(); o.children?.forEach?.(c => c.geometry?.dispose()); }
+  const vis = S.project.assembly.instances.filter(i => i.visible);
+  const box = unionBBox(vis.length ? vis : S.project.assembly.instances) || S.project.assembly.bbox;
+  if (!box) { bbox.set(new THREE.Vector3(-50, -50, 0), new THREE.Vector3(50, 50, 50)); diag = 150; return; }
+  bbox.set(new THREE.Vector3(...box.min), new THREE.Vector3(...box.max)); diag = bbox.getSize(new THREE.Vector3()).length() || 100;
+  controls.setBounds(bbox.getCenter(new THREE.Vector3()), diag);
+}
+
+async function showAsm(sameProject) {
+  const was = S.view;
+  if (was === 'part') { clearWorld(); S.mesh = null; S.versionId = null; }
+  S.view = 'asm'; document.body.classList.add('asm'); S.part = null;
+  S.selection = []; S.hover = null; S.focusComment = null; S.comments = []; S.lastSig = '';
+  $('#lp-part').hidden = true; $('#lp-asm').hidden = false; $('#asmbar').hidden = false; $('#toolbar').hidden = false;
+  $('#pins').style.display = ''; $('#dims').style.display = '';
+  world.visible = false; markerGroup.visible = true; dimScene.visible = true; asmGroup.visible = true; asmDeco.visible = true;
+  $('[data-tab=comments]').hidden = false; $('#tab-comments').hidden = C.tab !== 'comments';
+  $('#banner').hidden = true; $('#measpanel').hidden = true;
+  $('#hint').textContent = HINT_ASM;
+  $('#buildinfo').textContent = '';
+  setCrumb(null); renderChips();
+  const newCam = S.camAsm !== S.project.slug; S.camAsm = S.project.slug;
+  if (S.selInst != null && !instOf(S.selInst)) S.selInst = null;
+  await renderAsm();
+  if (newCam || was === 'part') setView(newCam ? 'iso' : 'fit');
+  await loadComments(true);
+}
+
+async function renderAsm() {
+  const tok = ++asmTok, P = S.project, insts = P.assembly.instances;
+  S.psig = asmSig(P);
+  const need = insts.filter(i => i.version_id);
+  const geos = await Promise.all(need.map(i => loadAsmGeo(i.version_id)));
+  if (tok !== asmTok || S.view !== 'asm') return;
+  for (const r of [...asmRecs]) { const i = insts.find(x => x.id === r.inst.id); if (!i || i.version_id !== r.vid) removeRec(r); }
+  need.forEach((i, k) => {
+    const part = P.parts.find(x => x.id === i.part_id);
+    const r = instRec(i.id) || makeRec(i, geos[k], part);
+    r.inst = i; r.base.setHex(colorOf(part));
+  });
+  placeAll(); asmDecor(); applySection(); paint(); hlSync(); asmMove.placeTriad();
+  if (!document.activeElement?.closest?.('#xform')) renderXform();
+  renderPartsList(); renderAsmExport(); renderCheck();
+  if (S.dims) rebuildDims();
+  need.forEach((i, k) => { const part = P.parts.find(x => x.id === i.part_id); if (part && !part.thumbnail && part.latest?.id === i.version_id) plateThumb(part, geos[k]); });
+}
+
+// ---- painting
+function faceCol(r, fid, col) {
+  const [lo, hi] = r.vertRange[fid] || [0, -1], a = r.geo.attributes.color.array;
+  for (let v = lo; v <= hi; v++) col.toArray(a, v * 3);
+}
+function paintAsm() {
+  for (const r of asmRecs) {
+    const attr = r.geo.attributes.color, a = attr.array, id = r.inst.id;
+    const base = S.checkSel?.ids.includes(id) ? COL.check : r.base;
+    const key = base.getHex();
+    if (r.paintKey !== key) { for (let i = 0; i < a.length; i += 3) { a[i] = base.r; a[i + 1] = base.g; a[i + 2] = base.b; } attr.needsUpdate = true; r.paintKey = key; }
+    r.mesh3.material.emissive.setHex(id === S.selInst ? 0xf4a27c : 0x000000); r.mesh3.material.emissiveIntensity = 0.18;
+  }
+  overlayDraw(true, s => { const r = s.inst && instRec(s.inst); return r && { t: { geo: r.geo, mesh: r.mesh }, m: r.group.matrixWorld }; });
+}
+
+// ---- picking (faces/points by ray, edges/vertices by screen distance); points are returned in true world coordinates
+function pickAsm(ev, mode = S.mode, tol) {
+  const [mx, my, rect] = toNdc(ev);
+  ray.setFromCamera(ndc, camera);
+  const vis = asmRecs.filter(r => r.group.visible);
+  const hit = ray.intersectObjects(vis.map(r => r.mesh3), false).filter(h => visibleBySection(h.point.toArray()))[0];
+  const R = hit && instRec(hit.object.userData.inst);
+  const fix = (r, wp) => { const l = wp.clone().applyMatrix4(r.group.matrixWorld.clone().invert()); return [l.toArray().map(v => +v.toFixed(4)), l.clone().applyMatrix4(r.M).toArray().map(v => +v.toFixed(4))]; };
+  if (mode === 'part') return R ? { kind: 'part', inst: R.inst.id } : null;
+  if (mode === 'face' || mode === 'point') {
+    if (!R) return null;
+    const fid = R.faceOfTri[hit.faceIndex], [local, point] = fix(R, hit.point);
+    if (mode === 'face') return { kind: 'face', id: fid, inst: R.inst.id, point, local };
+    const n = hit.face.normal.clone().transformDirection(R.M);
+    return { kind: 'point', id: fid, inst: R.inst.id, point, local, pointNormal: n.toArray().map(v => +v.toFixed(4)) };
+  }
+  const objs = vis.map(r => r.mesh3), seen = p => visibleFromCamera(p, objs);
+  const cand = [], lim = tol ?? (mode === 'vertex' ? 12 : 9);
+  for (const r of vis) {
+    const W = r.group.matrixWorld, T = p => new THREE.Vector3(...p).applyMatrix4(W);
+    if (mode === 'vertex') {
+      for (const v of r.mesh.vertices) {
+        const w = T(v.pos); if (!visibleBySection(w.toArray())) continue;
+        const [x, y, z] = project(w.toArray(), rect); if (z > 1) continue;
+        const d = Math.hypot(x - mx, y - my); if (d < lim) cand.push({ d, best: v, rec: r, pt: v.pos, w });
+      }
+    } else if (mode === 'edge') {
+      for (const e of r.mesh.edges) for (let i = 0; i < e.points.length - 1; i++) {
+        const a = T(e.points[i]), b = T(e.points[i + 1]);
+        if (!visibleBySection(a.toArray()) && !visibleBySection(b.toArray())) continue;
+        const [ax, ay, az] = project(a.toArray(), rect), [bx, by, bz] = project(b.toArray(), rect); if (az > 1 || bz > 1) continue;
+        const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
+        const t = L2 ? Math.max(0, Math.min(1, ((mx - ax) * dx + (my - ay) * dy) / L2)) : 0;
+        const d = Math.hypot(ax + t * dx - mx, ay + t * dy - my);
+        if (d < lim) cand.push({ d, best: e, rec: r, pt: e.points[i].map((v, k) => v + t * (e.points[i + 1][k] - v)), w: a.clone().lerp(b, t) });
+      }
+    }
+  }
+  cand.sort((x, y) => x.d - y.d);
+  const res = cand.slice(0, 10).find(c => seen(c.w));
+  if (!res) return null;
+  const local = res.pt.map(v => +v.toFixed(4)), point = new THREE.Vector3(...res.pt).applyMatrix4(res.rec.M).toArray().map(v => +v.toFixed(4));
+  return mode === 'vertex' ? { kind: 'vertex', id: res.best.id, inst: res.rec.inst.id, point, local }
+    : { kind: 'edge', id: res.best.id, inst: res.rec.inst.id, ...(tol != null && { point, local }) };
+}
+
+// ---- selection, transform panel (instances are rows of the parts list)
+function selectInst(id, fromPick) { S.selInst = id ?? null; renderPartsList(); renderXform(); if (!fromPick) paint(); }
+const openInst = id => { const i = instOf(id); if (i) navigate(`#/${S.project.slug}/part/${i.part}`); };
+function renderXform() {}      // the transform panel was removed: move instances with the triad (T / right-click)
+const asmMove = createAsmMove({ scene, camera, canvas, viewport: $('#viewport'), nav: controls,
+  active: () => S.view === 'asm', measuring: () => S.measure, sectionBusy: () => section.busy(),
+  hitInstance: ev => hitInstance(ev), instOf: id => instOf(id), rec: id => instRec(id), selected: () => S.selInst,
+  selectInst: (id, p) => selectInst(id, p), patch: (id, body) => patchInst(id, body), open: id => openInst(id), remove: id => removeInst(id), toast: (m, err) => toast(m, err !== false),
+  hasMates: () => true, freeInfo: id => api(`/api/projects/${S.project.slug}/mates/free?instance=${id}`),
+  drive: (id, target) => driveInst({ instance: id, target }), driveValues: values => driveInst({ values }),
+  preview: (id, D, chain = []) => {
+    if (!D) return placeAll();
+    for (const k of [id, ...chain]) {
+      const r = instRec(k); if (!r) continue;
+      r.group.matrix.copy(r.M).premultiply(new THREE.Matrix4().makeTranslation(r.ofs.x, r.ofs.y, r.ofs.z)).premultiply(D); r.group.matrixWorldNeedsUpdate = true;
+    }
+  } });
+// Mate drive (instances positioned by mates, set by the agent): the server projects onto the free directions and clamps at the limits.
+async function driveInst(body) {
+  xformBusy = true;
+  try {
+    const r = await api(`/api/projects/${S.project.slug}/mates/drive`, { method: 'POST', body });
+    const list = S.project.assembly.instances;
+    for (const i of r.instances || []) { const k = list.findIndex(x => x.id === i.id); if (k >= 0) list[k] = i; }
+    S.project.assembly.bbox = unionBBox(list);
+    await renderAsm();
+    return r;
+  } catch (e) { toast(e.message, true); placeAll(); return null; }
+  finally { xformBusy = false; }
+}
+async function patchInst(id, body) {
+  xformBusy = true;
+  try {
+    const r = await api(`/api/projects/${S.project.slug}/assembly/instances/${id}`, { method: 'PATCH', body });
+    const list = S.project.assembly.instances, k = list.findIndex(x => x.id === id);
+    if (k >= 0) list[k] = r;
+    S.project.assembly.bbox = unionBBox(list);
+    await renderAsm();
+    if (!('visible' in body) || S.check) runCheck();
+  } catch (e) { toast(e.message, true); }
+  finally { xformBusy = false; }
+}
+async function removeInst(id) {
+  const i = instOf(id); if (!i) return;
+  try { await api(`/api/projects/${S.project.slug}/assembly/instances/${i.id}`, { method: 'DELETE' }); S.selInst = null; S.selection = []; await reloadProject(); }
+  catch (e) { toast(e.message, true); }
+};
+$('#isobtn').onclick = async () => {
+  if (S.selInst == null) return toast('Select an instance first', true);
+  xformBusy = true;
+  try {
+    await Promise.all(S.project.assembly.instances.map(i => (i.visible !== (i.id === S.selInst)) &&
+      api(`/api/projects/${S.project.slug}/assembly/instances/${i.id}`, { method: 'PATCH', body: { visible: i.id === S.selInst } })));
+  } catch (e) { toast(e.message, true); }
+  xformBusy = false; await reloadProject();
+};
+$('#showall').onclick = async () => {
+  xformBusy = true;
+  try { await Promise.all(S.project.assembly.instances.filter(i => !i.visible).map(i => api(`/api/projects/${S.project.slug}/assembly/instances/${i.id}`, { method: 'PATCH', body: { visible: true } }))); }
+  catch (e) { toast(e.message, true); }
+  xformBusy = false; await reloadProject();
+};
+async function reloadProject() { S.project = await api(`/api/projects/${S.project.slug}`); await renderAsm(); }
+
+// ---- export
+function renderAsmExport() {
+  const s = S.project.slug, has = S.project.assembly.instances.some(i => i.version_id);
+  $('#asmexport').innerHTML = has ? ['step', '3mf', 'stl'].map(k => `<a href="/api/projects/${s}/assembly/export.${k}">${k.toUpperCase()}</a>`).join('') : '<span class="mute">nothing built yet</span>';
+}
+
+// ---- interference check
+async function runCheck() {
+  const slug = S.project.slug;
+  let c; try { c = await api(`/api/projects/${slug}/assembly/check`); } catch (e) { $('#icheck').innerHTML = `<li class="mute">Check failed: ${esc(e.message)}</li>`; return; }
+  if (S.view !== 'asm' || S.project.slug !== slug) return;
+  S.check = c; S.checkSel = null; showCheckBox(null); renderCheck(); paint();
+}
+function showCheckBox(bb) {
+  if (checkBox) { asmDeco.remove(checkBox); checkBox.geometry.dispose(); checkBox = null; }
+  if (!bb) return;
+  const sz = bb.max.map((v, k) => Math.max(v - bb.min[k], 0.5));
+  checkBox = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(...sz)), new THREE.LineBasicMaterial({ color: 0xdc2626, depthTest: false }));
+  checkBox.position.set(...bb.min.map((v, k) => v + sz[k] / 2)); checkBox.renderOrder = 12; asmDeco.add(checkBox);
+}
+function renderCheck() {
+  const c = S.check; if (!c) return;
+  const items = [
+    ...c.failed.map(f => `<li data-f="${f.instance}"><span class="lvl error"></span><b>${esc(f.name)}</b>: ${esc(f.problem)}</li>`),
+    ...c.interferences.map((i, k) => `<li data-k="${k}" title="Click to highlight"><span class="lvl error"></span><b>${esc(i.a_name)}</b> × <b>${esc(i.b_name)}</b>: ${i.volume_mm3 == null ? 'overlap' : '~' + fmt(i.volume_mm3, 1) + ' mm³ overlap'}</li>`),
+    ...c.floating.map(f => `<li data-f="${f.instance}"><span class="lvl warn"></span><b>${esc(f.name)}</b> touches no other instance</li>`)];
+  $('#icheck').innerHTML = items.length ? items.join('') : '<li><span class="lvl ok"></span>No interference</li>';
+  $$('#icheck li[data-k]').forEach(li => li.onclick = () => {
+    const i = c.interferences[+li.dataset.k]; S.checkSel = { ids: [i.a, i.b] }; showCheckBox(i.bbox); selectInst(i.a); paint();
+  });
+  $$('#icheck li[data-f]').forEach(li => li.onclick = () => selectInst(+li.dataset.f));
+}
+$('#runcheck').onclick = runCheck;
+
+// ---- parts list
+let gLastSel = null;
+const pOpen = new Map();   // part slug -> user's expand/collapse choice (default: expanded)
+function renderPartsList() {
+  const p = S.project, insts = p.assembly.instances;
+  const row = (x, mine) => {
+    const one = mine.length === 1 ? mine[0] : null, multi = mine.length > 1;
+    const hasSel = mine.some(i => i.id === S.selInst);
+    const open = multi && (hasSel || (pOpen.has(x.slug) ? pOpen.get(x.slug) : true));
+    const cnt = mine.length ? `${mine.length}× in assembly` : 'not in assembly';
+    const head = `<div class="prow${one && one.id === S.selInst ? ' sel' : ''}${one && !one.visible ? ' hid' : ''}${multi ? ' multi' : ''}" data-slug="${esc(x.slug)}"${one ? ` data-id="${one.id}"` : ''} title="${one ? 'Click selects the instance, double-click opens the part' : multi ? 'Click expands or collapses the instances' : 'Not in the assembly yet: use + to add it'}">
+      <div class="pth">${x.thumbnail ? `<img src="${esc(x.thumbnail)}" alt="">` : icon('box')}</div>
+      <div class="pn" title="${esc(x.name)}">${multi ? `<span class="chev">${icon(open ? 'down' : 'right')}</span>` : ''}<span class="sw" style="background:${hex(colorOf(x))}"></span><span class="pt">${esc(x.name)}</span></div>
+      <div class="pm">${x.kind === 'library' ? '<span class="badge library" title="Placed from the component library">library</span>' : ''}${x.status !== 'ok' ? `<span class="badge ${x.status}">${x.status}</span>` : ''}${one && one.status !== 'ok' ? `<span class="badge ${one.status}">${one.status}</span>` : ''}<span>${cnt}</span>${hasTok(x.tokens_total) ? `<span title="${esc(tokTip(x.tokens_total, 'All versions'))}">${kfmt(x.tokens_total.total)} tokens</span>` : ''}</div>
+      <div class="pa">${one ? `<span class="eye" data-eye="${one.id}" title="Show / hide">${icon(one.visible ? 'eye' : 'eye-off')}</span>` : ''}${mine.length ? `<button class="ib" data-cmt="${esc(x.slug)}"${one ? ` data-cid="${one.id}"` : ''} title="Comment on this whole part (select it and open the comment box)" aria-label="Comment">${icon('pencil')}</button>` : ''}<button class="ib" data-add="${esc(x.slug)}" title="Add an instance of this part to the assembly" aria-label="Add instance">${icon('plus')}</button><button class="ib" data-open="${esc(x.slug)}" title="Open the part" aria-label="Open">${icon('open')}</button></div></div>`;
+    const kids = open ? `<ul class="ilist">${mine.map(i => `<li class="irow${i.id === S.selInst ? ' sel' : ''}${i.visible ? '' : ' hid'}" data-id="${i.id}" title="Click selects, double-click opens the part">
+        <span class="eye" data-eye="${i.id}" title="Show / hide">${icon(i.visible ? 'eye' : 'eye-off')}</span><span class="nm">${esc(i.name)}</span>${i.status !== 'ok' ? `<span class="badge ${i.status}">${i.status}</span>` : ''}<button class="ib" data-cmt="${esc(x.slug)}" data-cid="${i.id}" title="Comment on this whole instance" aria-label="Comment">${icon('pencil')}</button></li>`).join('')}</ul>` : '';
+    return `<div class="pgroup">${head}${kids}</div>`;
+  };
+  // groups are set by the agent (clad group / set_part_groups); the UI only shows them
+  const UNG = 'Ungrouped', gkey = `clad.groups.${p.slug}`;
+  let gopen = {}; try { gopen = JSON.parse(localStorage.getItem(gkey) || '{}') || {}; } catch {}
+  const gname = x => (x.group || '').trim() || UNG;
+  const byGroup = new Map();
+  p.parts.forEach(x => { const g = gname(x); if (!byGroup.has(g)) byGroup.set(g, []); byGroup.get(g).push(x); });
+  const names = [...byGroup.keys()].sort((a, b) => a === UNG ? 1 : b === UNG ? -1 : a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  if (S.selInst !== gLastSel) {                       // unfold the group of a newly selected instance
+    gLastSel = S.selInst;
+    const si = insts.find(i => i.id === S.selInst), sp = si && p.parts.find(x => x.id === si.part_id);
+    if (sp && gopen[gname(sp)] !== true) { gopen[gname(sp)] = true; localStorage.setItem(gkey, JSON.stringify(gopen)); }
+  }
+  const grow = g => {
+    const parts = byGroup.get(g), ids = parts.flatMap(x => insts.filter(i => i.part_id === x.id));
+    const open = gopen[g] === true, allVis = ids.length > 0 && ids.every(i => i.visible);
+    return `<div class="ggroup"><div class="grow${ids.length && ids.some(i => S.selection.some(c => c.kind === 'part' && c.inst === i.id)) ? ' sel' : ''}" data-grp="${esc(g)}" title="Click folds or unfolds, Ctrl+click selects every instance in the group">
+      <span class="chev">${icon(open ? 'down' : 'right')}</span><span class="gn">${esc(g)}</span><span class="gc">${parts.length}</span>
+      ${ids.length ? `<span class="eye" data-geye="${esc(g)}" title="Show / hide the whole group">${icon(allVis ? 'eye' : 'eye-off')}</span>` : ''}</div>
+      ${open ? `<div class="gbody">${parts.map(x => row(x, insts.filter(i => i.part_id === x.id))).join('')}</div>` : ''}</div>`;
+  };
+  $('#partslist').innerHTML = p.parts.length ? names.map(grow).join('')
+    : '<p class="mute">No parts yet. Drop a STEP file here, or let Claude build one.</p>';
+  $$('#partslist .grow').forEach(el => {
+    const g = el.dataset.grp;
+    el.onclick = e => {
+      if (e.target.closest('[data-geye]')) return;
+      if (e.ctrlKey || e.metaKey) {                    // select every instance of every part in the group
+        const ids = p.parts.filter(x => gname(x) === g).flatMap(x => insts.filter(i => i.part_id === x.id).map(i => i.id));
+        if (!ids.length) return;
+        S.selection = ids.map(id => ({ kind: 'part', inst: id })); S.focusComment = null; S.selInst = ids[0]; gLastSel = ids[0];
+        gopen[g] = true; localStorage.setItem(gkey, JSON.stringify(gopen));
+        setTab('comments'); renderPartsList(); renderXform(); renderChips(); paint(); renderComments(); $('#ctext').focus();
+        return;
+      }
+      gopen[g] = !(gopen[g] === true); localStorage.setItem(gkey, JSON.stringify(gopen)); renderPartsList();
+    };
+  });
+  $$('#partslist [data-geye]').forEach(el => el.onclick = async e => {
+    e.stopPropagation();
+    const g = el.dataset.geye, ids = p.parts.filter(x => gname(x) === g).flatMap(x => insts.filter(i => i.part_id === x.id));
+    const vis = !ids.every(i => i.visible); xformBusy = true;
+    try { await Promise.all(ids.filter(i => i.visible !== vis).map(i => api(`/api/projects/${p.slug}/assembly/instances/${i.id}`, { method: 'PATCH', body: { visible: vis } }))); }
+    catch (er) { toast(er.message, true); }
+    xformBusy = false; await reloadProject();
+  });
+  $$('#partslist [data-eye]').forEach(el => el.onclick = e => { e.stopPropagation(); const i = instOf(+el.dataset.eye); patchInst(i.id, { visible: !i.visible }); });
+  $$('#partslist [data-id]').forEach(el => {
+    const id = +el.dataset.id;
+    el.onclick = e => { if (!e.target.closest('[data-eye],button')) selectInst(id); };
+    el.ondblclick = e => { if (!e.target.closest('[data-eye],button')) openInst(id); };
+  });
+  $$('#partslist .prow.multi').forEach(el => el.onclick = e => {
+    if (e.target.closest('button')) return;
+    const cur = el.nextElementSibling?.classList.contains('ilist');
+    pOpen.set(el.dataset.slug, !cur); renderPartsList();
+  });
+  $$('#partslist [data-add]').forEach(b => b.onclick = async e => {
+    e.stopPropagation();
+    try { const i = await api(`/api/projects/${p.slug}/assembly/instances`, { method: 'POST', body: { part: b.dataset.add } }); S.selInst = i.id; await reloadProject(); }
+    catch (er) { toast(er.message, true); }
+  });
+  $$('#partslist [data-cmt]').forEach(b => b.onclick = e => {      // select the whole instance(s) and open the comment composer
+    e.stopPropagation();
+    const ids = b.dataset.cid ? [+b.dataset.cid] : insts.filter(i => i.part === b.dataset.cmt).map(i => i.id);
+    S.selection = ids.map(id => ({ kind: 'part', inst: id })); S.focusComment = null; S.selInst = ids[0];
+    setTab('comments'); renderPartsList(); renderXform(); renderChips(); paint(); renderComments(); $('#ctext').focus();
+  });
+  $$('#partslist [data-open]').forEach(b => b.onclick = e => { e.stopPropagation(); navigate(`#/${p.slug}/part/${b.dataset.open}`); });
+}
+$('#newpart').onclick = async () => {
+  const name = prompt('Name of the new part'); if (!name) return;
+  try { await api(`/api/projects/${S.project.slug}/parts`, { method: 'POST', body: { name } }); await reloadProject(); }
+  catch (e) { toast(e.message, true); }
+};
+$('#viewport').addEventListener('dblclick', ev => {
+  if (S.view !== 'asm') return;
+  const p = pickAsm(ev, 'face'); if (p) openInst(p.inst);
+});
+
+// thumbnails for parts nobody has opened yet (rendered once, offscreen)
+let tr = null, tscene, tcam;
+function plateThumb(part, g) {
+  const vid = part.latest.id; if (thumbSent.has(vid)) return; thumbSent.add(vid);
+  try {
+    if (!tr) {
+      tr = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true }); tr.setSize(400, 300, false);
+      tscene = new THREE.Scene(); tscene.background = new THREE.Color(dark ? 0x0b0d10 : 0xeef0f3);
+      tscene.add(new THREE.HemisphereLight(0xffffff, 0x8a847d, 1.6));
+      tcam = new THREE.PerspectiveCamera(35, 4 / 3, 0.1, 100000); tcam.up.set(0, 0, 1);
+      const l = new THREE.DirectionalLight(0xffffff, 1.6); l.position.set(1, 2, 3); tcam.add(l); tscene.add(tcam);
+    }
+    const m = new THREE.Mesh(g.geo, new THREE.MeshStandardMaterial({ color: 0xcfc8bf, roughness: 0.65 }));
+    const l = new THREE.LineSegments(g.edge, new THREE.LineBasicMaterial({ color: 0x2b303a }));
+    tscene.add(m, l); g.geo.computeBoundingBox();
+    const c = g.geo.boundingBox.getCenter(new THREE.Vector3()), d = g.geo.boundingBox.getSize(new THREE.Vector3()).length() || 50;
+    tcam.position.copy(c).addScaledVector(new THREE.Vector3(1, -1.2, 0.9).normalize(), d * 1.6); tcam.lookAt(c);
+    tr.render(tscene, tcam); const data = tr.domElement.toDataURL('image/png');
+    tscene.remove(m, l); m.material.dispose();
+    api(`/api/versions/${vid}/thumbnail`, { method: 'POST', body: { image: data } }).catch(() => {});
+  } catch {}
+}
+
+// ---------------------------------------------------------------- STEP import and drag & drop
+let toastT = 0;
+function toast(msg, err) {
+  const t = $('#toast'); t.textContent = msg; t.className = err ? '' : 'ok'; t.hidden = false;
+  clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, err ? 8000 : 4000);
+}
+function busy(msg) { $('#busy').hidden = !msg; if (msg) $('#busy span').textContent = msg; }
+const isStep = f => /\.(step|stp)$/i.test(f.name);
+const onHome = () => !S.project || !$('#home').hidden;
+// POST with upload progress (fetch has none): onPct(percent, loaded, total, uploadDone)
+function xhrPost(url, fd, onPct) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest(); x.open('POST', url);
+    x.upload.onprogress = e => { if (e.lengthComputable) onPct?.(Math.min(100, Math.round(e.loaded / e.total * 100)), e.loaded, e.total, false); };
+    x.upload.onload = () => onPct?.(100, 0, 0, true);
+    x.onload = () => {
+      let data = null; try { data = JSON.parse(x.responseText); } catch {}
+      if (x.status >= 200 && x.status < 300) resolve(data);
+      else reject(Object.assign(new Error(typeof data?.detail === 'string' ? data.detail : (x.statusText || `HTTP ${x.status}`)), { status: x.status }));
+    };
+    x.onerror = () => reject(new Error('network error')); x.onabort = () => reject(new Error('upload aborted'));
+    x.send(fd);
+  });
+}
+async function importFiles(files) {
+  const steps = [...files].filter(isStep);
+  if (!steps.length) return toast('Only .step and .stp files can be imported', true);
+  const home = onHome();
+  const what = steps.length === 1 ? steps[0].name : steps.length + ' files';
+  busy(`Uploading ${what}… 0%`);
+  try {
+    const fd = new FormData(); steps.forEach(f => fd.append('file', f));
+    const data = await xhrPost(home ? '/api/projects/import' : `/api/projects/${S.project.slug}/import`, fd, (pct, _l, _t, done) => {
+      if (!done) return busy(`Uploading ${what}… ${pct}%`);
+      // upload finished: on a project page the banner shows the server stages, elsewhere the overlay stays
+      if (!home && window.CladLive?.ok) busy(false); else busy(`Importing ${what}… (processing on the server)`);
+    });
+    toast(`Imported ${data.parts.length} part${data.parts.length === 1 ? '' : 's'}`);
+    if (home) navigate(`#/${data.project.slug}`);
+    else { S.project = data.project; navigate(`#/${data.project.slug}/assembly`); }
+  } catch (e) { toast('Import failed: ' + e.message, true); }
+  finally { busy(false); }
+}
+let dragDepth = 0;
+const hasFiles = ev => [...(ev.dataTransfer?.types || [])].includes('Files');
+function showDrop(on) {
+  $('#dropov').hidden = !on;
+  if (on) $('#dropov div').textContent = onHome() ? 'Drop STEP to create a new project' : `Drop STEP to add to ${S.project?.name || 'this project'}`;
+}
+// The page-wide STEP overlay. Elements with their own drop handling (dialogs and their drop boxes, the comment
+// composer, the edit tray, the chat box) get no overlay, and the overlay is always removed when a drag ends,
+// even when such an element stops the drop event before it reaches the window.
+const OWN_DROP = '.dlg, .dropzone, #composer, #edtray, #chatcomp';
+const ownsDrop = ev => !!document.querySelector('.dlg') || !!ev.target?.closest?.(OWN_DROP);
+let dropTimer = 0;
+function endDrag() { dragDepth = 0; clearTimeout(dropTimer); showDrop(false); }
+function armDropTimer() { clearTimeout(dropTimer); dropTimer = setTimeout(endDrag, 400); }   // dragover stops: drag left or ended
+addEventListener('dragenter', ev => { if (!hasFiles(ev)) return; ev.preventDefault(); dragDepth++; showDrop(!ownsDrop(ev)); armDropTimer(); });
+addEventListener('dragover', ev => { if (!hasFiles(ev)) return; ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy'; showDrop(!ownsDrop(ev)); armDropTimer(); });
+addEventListener('dragleave', ev => { if (!hasFiles(ev)) return; dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) endDrag(); });
+addEventListener('drop', endDrag, true);          // capture phase: runs even if a drop box calls stopPropagation
+addEventListener('dragend', endDrag, true);
+addEventListener('drop', ev => { if (!hasFiles(ev)) return; ev.preventDefault(); if (document.querySelector('.dlg')) return; importFiles(ev.dataTransfer.files); });
+for (const [btn, inp] of [['#importbtn', '#importfile'], ['#importplate', '#importfile2']]) {
+  $(btn).onclick = () => $(inp).click();
+  $(inp).onchange = e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) importFiles(f); };
+}
+
+addEventListener('hashchange', route);
+window.CladApp = { S, C, api, addCommentImages, imgError, fileToUrl, thumbsHtml, zoomable, pollProject, pollChat, toast, esc, ago, setWork, xhrPost, busy, loadComments, focusComment, repaint: () => { paint(); renderComments(); }, setTab, selTexts, clickComment, selOut, describe };   // for live.js (contract 6)
+route(); resize(); loop();
+window.CLAD = { renderer, paint, pick, S, hl, world, asmRecs, camera, nav: controls, section, asmMove, overlay, scene, setView, pickMeasure, instRec, toScreen: (x, y, z) => { const r = canvas.getBoundingClientRect(); const [px, py] = project([x, y, z], r); return [r.left + px, r.top + py]; } };

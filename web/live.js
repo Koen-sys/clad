@@ -1,0 +1,272 @@
+import { icon } from './icons.js';
+// Live activity (contract 6): work banner, presence pill, read receipts, typing indicator, "working on this",
+// auto-loaded versions with a toast and a part.py diff. Talks to app.js through window.CladApp and listens to
+// GET /api/projects/{ref}/events (Server-Sent Events); app.js falls back to its polling when `CladLive.ok` is false.
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const A = () => window.CladApp;
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const L = { slug: null, es: null, lastEvt: 0, state: null, got: 0, steps: [], seen: new Map(), shownResult: 0, doneT: 0, dismissed: 0, open: false, err: '' };
+const live = window.CladLive = {
+  get ok() { return !!L.es && L.es.readyState === 1 && Date.now() - L.lastEvt < 45000; },
+  get state() { return L.state; }, paintPill, connect: slug => connect(slug),
+};
+
+// ---------------------------------------------------------------- DOM
+const vp = $('#viewport');
+const wb = document.createElement('div');
+wb.id = 'workbanner'; wb.hidden = true;
+wb.innerHTML = `<div class="wb-main"><i class="cdot"></i><span class="wb-text"></span><span class="wb-part"></span><span class="wb-el"></span><b class="wb-x" title="Dismiss" hidden>${icon('x')}</b></div>
+  <div class="wb-seg" hidden><i></i><i></i><i></i><i></i><i></i></div><div class="wb-tl" hidden></div>`;
+vp.insertBefore(wb, $('#banner'));
+const typing = document.createElement('div');
+typing.className = 'msg typing'; typing.hidden = true;
+typing.innerHTML = '<span class="dots"><i></i><i></i><i></i></span><span class="tt"></span>';
+const toastEl = document.createElement('div');
+toastEl.id = 'livetoast'; toastEl.hidden = true; document.body.appendChild(toastEl);
+const diffEl = document.createElement('div');
+diffEl.id = 'diffpanel'; diffEl.hidden = true; document.body.appendChild(diffEl);
+
+// ---------------------------------------------------------------- helpers
+const isWork = s => s && (s.state === 'working' || s.state === 'building');
+const builtin = () => !!window.CladAccount?.builtin?.();
+const fmtEl = s => { s = Math.max(0, Math.floor(s)); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+const elapsed = () => { const s = L.state; return s && s.elapsed != null ? s.elapsed + (Date.now() - L.got) / 1000 : 0; };
+const clock = t => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+// ---------------------------------------------------------------- connection
+function connect(slug) {
+  if (L.es) { L.es.close(); L.es = null; }
+  Object.assign(L, { slug, state: null, steps: [], seen: new Map(), lastEvt: 0, shownResult: 0, dismissed: 0, open: false });
+  render();
+  if (!slug) return;
+  const es = new EventSource(`/api/projects/${encodeURIComponent(slug)}/events`);
+  L.es = es;
+  const on = (t, f) => es.addEventListener(t, e => { L.lastEvt = Date.now(); try { f(JSON.parse(e.data)); } catch (x) { console.warn('live', t, x); } });
+  es.onopen = () => { L.lastEvt = Date.now(); };
+  on('hello', d => { setState(d.state, true); L.steps = d.steps || []; fetchSeen(); render(); });
+  on('ping', () => {});
+  on('activity', d => {
+    if (d.step) {
+      if (d.step.active) L.steps.forEach(x => { x.active = false; });
+      const i = L.steps.findIndex(x => x.id === d.step.id);
+      if (i < 0) L.steps.push(d.step); else L.steps[i] = d.step;
+      L.steps = L.steps.slice(-30);
+    }
+    if (d.state) { setState(d.state); if (d.state.state === 'idle' || d.state.state === 'listening') L.steps.forEach(x => { x.active = false; }); }
+    render();
+  });
+  on('presence', d => { if (d.state) setState(d.state); render(); });
+  on('message', () => { A().pollChat().then(fetchSeen); });
+  on('receipt', () => fetchSeen());
+  on('comments', () => A().pollProject());
+  on('assembly', () => A().pollProject());
+  on('project', () => A().pollProject());
+  on('version', onVersion);
+}
+function setState(s, first) {
+  const prev = L.state;
+  L.state = s; L.got = Date.now();
+  if (s?.result && s.result.ts > L.shownResult) {
+    const age = s.now - s.result.ts;
+    if (first ? age < (s.result.ok ? 4 : 300) : true) { L.shownResult = s.result.ts; L.showResult = s.result; L.showAt = Date.now() - (first ? age * 1000 : 0); L.dismissed = 0; }
+    else L.shownResult = s.result.ts;
+  }
+  if (isWork(s)) { L.showResult = null; }
+  if (prev && prev.state !== s.state) setTimeout(updateChat, 0);
+  setTimeout(() => window.CladEdits?.live?.(), 0);          // the Edits panel shows per-edit working tags and the stuck notice
+}
+async function fetchSeen() {
+  if (!L.slug) return;
+  try {
+    const list = await A().api(`/api/projects/${L.slug}/messages?after=0`);
+    list.forEach(m => { if (m.seen_by_claude_at) L.seen.set(m.id, m.seen_by_claude_at); });
+    decorateChat();
+  } catch {}
+}
+
+// watch navigation: follow the open project
+setInterval(() => {
+  const slug = A()?.S.project?.slug || null;
+  if (slug !== L.slug && !builtin()) connect(slug);
+  else if (!slug && L.es) connect(null);
+}, 400);
+
+// ---------------------------------------------------------------- banner
+function render() {
+  paintPill(); paintBanner(); decorateAll(); updateChat();
+}
+setInterval(() => { if (L.state) { paintBannerTick(); } }, 250);
+
+function resultVisible() {
+  const r = L.showResult;
+  if (!r || L.dismissed === r.ts) return null;
+  if (r.ok) return Date.now() - L.showAt < 4000 ? r : null;
+  return r;
+}
+// A STEP import is started by the user: it has its own banner style and never counts as "Claude is working".
+function importVisible() {
+  const im = L.state?.import;
+  if (!im || builtin()) return null;
+  if (im.active) return im;
+  if (L.impDismissed === im.ts) return null;
+  if (im.ok) return (L.state.now - im.ts) * 1000 + (Date.now() - L.got) < 4000 ? im : null;
+  return im;
+}
+function paintBanner() {
+  const s = L.state, r0 = resultVisible();
+  const showWork = isWork(s) && !builtin();
+  const imp = showWork ? null : importVisible();
+  const showImp = !!imp && (imp.active || !r0);
+  const r = showImp ? null : r0;
+  const inProj = !!A()?.S.project && !$('#proj').hidden;
+  const show = inProj && (showWork || showImp || r);
+  wb.hidden = !show;
+  const Sx = A().S;
+  A().setWork(inProj && showWork && partMatches(s) ? (s.part || (Sx.view === 'part' ? Sx.part?.slug : null)) : null);
+  if (!show) { wb.classList.remove('open'); return; }
+  wb.className = (showWork ? (s.state === 'building' ? 'building' : 'working') : showImp ? (imp.active ? 'import' : imp.ok ? 'done' : 'failed') : r.ok ? 'done' : 'failed') + (L.open ? ' open' : '');
+  const txt = wb.querySelector('.wb-text'), part = wb.querySelector('.wb-part'), seg = wb.querySelector('.wb-seg'), x = wb.querySelector('.wb-x');
+  if (showImp) {
+    txt.textContent = imp.active ? `Importing ${imp.file}${imp.n ? ` · part ${imp.i} of ${imp.n}` : ''}` : imp.text;
+    part.textContent = imp.active ? `· ${imp.detail || imp.text.replace(/^Building part \d+ of \d+: /, '')}` : '';
+    seg.hidden = true; x.hidden = imp.active; L.curImp = imp;
+  } else if (showWork) {
+    txt.textContent = s.step || (s.state === 'building' ? 'Building…' : 'Working…');
+    part.textContent = s.part_name ? `· ${s.part_name}` : '';
+    seg.hidden = s.state !== 'building';
+    if (s.state === 'building') seg.querySelectorAll('i').forEach((e, i) => { e.className = i < s.stage_idx ? 'on' : i === s.stage_idx ? 'cur' : ''; });
+    x.hidden = true;
+  } else {
+    txt.textContent = r.ok ? `Done · ${r.text}` : r.text;
+    part.textContent = r.part_name ? `· ${r.part_name}` : '';
+    seg.hidden = true; x.hidden = r.ok;
+  }
+  paintBannerTick(); paintTimeline();
+}
+function paintBannerTick() {
+  const s = L.state;
+  if (wb.hidden && !resultVisible() && !importVisible()) return;
+  const el = wb.querySelector('.wb-el'), im = s?.import;
+  if (!isWork(s) && im && wb.classList.contains('import')) el.textContent = fmtEl(im.elapsed + (Date.now() - L.got) / 1000);
+  else if (!isWork(s) && im && !im.active && im.ok && !wb.hidden && !importVisible()) paintBanner();
+  else if (isWork(s)) el.textContent = fmtEl(elapsed());
+  else { const r = L.showResult; el.textContent = r?.seconds != null ? `${r.seconds}s` : ''; if (r?.ok && Date.now() - L.showAt >= 4000) paintBanner(); }
+}
+function partMatches(s) {
+  const S = A().S;
+  if (S.view === 'asm') return true;
+  return !s.part || !S.part || s.part === S.part.slug;
+}
+function paintTimeline() {
+  const tl = wb.querySelector('.wb-tl'); tl.hidden = !L.open;
+  if (!L.open) return;
+  const r = L.showResult;
+  const rows = L.steps.slice(-8).reverse().map(x => `<div class="${x.active ? 'act' : ''}"><span class="t">${clock(x.ts)}</span><span class="s">${esc(x.text)}</span><span class="c">${x.active ? '<i class="mini"></i>' : icon('check')}</span></div>`).join('');
+  tl.innerHTML = (r && !r.ok ? `<pre class="err">${esc(L.err || r.error)}</pre>` : '') + (rows || '<div class="mute">No steps yet</div>');
+}
+wb.querySelector('.wb-main').onclick = async e => {
+  if (e.target.classList.contains('wb-x') && L.curImp && wb.classList.contains('failed') && L.state?.import === L.curImp) { L.impDismissed = L.curImp.ts; return paintBanner(); }
+  if (e.target.classList.contains('wb-x')) { L.dismissed = L.showResult?.ts || 0; return paintBanner(); }
+  L.open = !L.open;
+  const r = L.showResult;
+  if (L.open && r && !r.ok && !L.err) {
+    try { const f = await A().api(`/api/projects/${L.slug}/parts/${r.part}/last_failed`); L.err = (f.error || f.log || '').trim().split('\n').slice(-12).join('\n'); } catch {}
+  }
+  paintBanner();
+};
+
+// ---------------------------------------------------------------- presence pill
+function paintPill() {
+  if (builtin()) return;
+  const pill = $('#pill'), p = A()?.S.pres, s = L.state;
+  const working = isWork(s) && A().S.project;
+  let cls, label, title;
+  if (working && s.state === 'building') {
+    cls = 'build'; label = `Claude: building${s.stage_idx >= 0 ? ` ${Math.min(s.stage_idx + 1, 5)}/5` : ''}`; title = s.step || 'Building';
+  } else if (working) {
+    cls = 'work'; label = 'Claude: working'; title = s.step || 'Working';
+  } else if (p?.connected) {
+    cls = 'on'; label = p.waiting ? 'Listening' : 'Claude connected'; title = p.waiting ? 'Claude is waiting for your messages' : 'Claude is connected';
+  } else { cls = 'off'; label = 'Not connected'; title = 'Not connected: open Claude Code on the VM and ask it to watch Clad'; }
+  pill.className = `pill ${cls}`; pill.title = title;
+  const cs = $('#cstatus'); if (cs) { cs.dataset.st = cls; if (cls === 'work' || cls === 'build') cs.textContent = `${label}${title ? ': ' + title : ''}`; }
+  const lbl = pill.lastElementChild; if (lbl.textContent !== label) lbl.textContent = label;
+}
+
+// ---------------------------------------------------------------- chat: receipts, typing indicator
+function decorateChat() {
+  if (builtin()) return;
+  $$('#msgs .msg.user[data-id]').forEach(m => {
+    const id = +m.dataset.id, seen = L.seen.get(id);
+    let r = m.querySelector('.rcpt');
+    if (!r) { r = document.createElement('span'); r.className = 'rcpt'; m.appendChild(r); }
+    const t = seen ? 'Seen by Claude ✓' : 'Sent';
+    if (r.textContent !== t) { r.textContent = t; r.classList.toggle('seen', !!seen); r.title = seen ? `Seen ${clock(seen)}` : 'Not read by Claude yet'; }
+  });
+}
+function updateChat() {
+  const box = $('#msgs'); if (!box) return;
+  const s = L.state, on = isWork(s) && !builtin() && !!A()?.S.project;
+  if (on) {
+    typing.querySelector('.tt').textContent = `Claude is ${s.state === 'building' ? 'building' : 'working'}…` + (s.step ? ` · ${s.step}` : '');
+    const near = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+    if (typing.parentNode !== box || box.lastElementChild !== typing) box.appendChild(typing);
+    const was = typing.hidden; typing.hidden = false;
+    if (was && near) box.scrollTop = box.scrollHeight;
+  } else typing.hidden = true;
+  decorateChat();
+}
+new MutationObserver(() => { const box = $('#msgs'); decorateChat(); if (!typing.hidden && box.lastElementChild !== typing) box.appendChild(typing); })
+  .observe($('#msgs'), { childList: true });
+
+// ---------------------------------------------------------------- comments, parts list, instance tree
+function workingParts() {
+  const s = L.state; if (!isWork(s) || builtin()) return new Set();
+  return new Set(s.part ? [s.part] : []);
+}
+function decorateAll() {
+  decorateLists(); decorateChat();
+}
+function decorateLists() {
+  const wp = workingParts(), S = A().S;
+  $$('#partslist .prow[data-slug]').forEach(el => {
+    const has = el.querySelector('.pwork'), want = wp.has(el.dataset.slug);
+    if (want && !has) { const i = document.createElement('i'); i.className = 'mini pwork'; i.title = 'Claude is working on this part'; el.querySelector('.pn')?.prepend(i); }
+    else if (!want && has) has.remove();
+  });
+}
+for (const sel of ['#partslist']) new MutationObserver(() => decorateAll()).observe($(sel), { childList: true });
+
+// ---------------------------------------------------------------- new version: auto-load, toast, diff
+async function onVersion(d) {
+  const S = A().S;
+  const partNow = S.part?.slug === d.part;
+  try { await A().pollProject(); } catch {}
+  showToast(d, partNow);
+}
+let toastT = 0;
+function showToast(d, inPart) {
+  const here = inPart || A().S.view === 'asm';
+  toastEl.innerHTML = `<span>${here ? `v${d.num} loaded` : `${esc(d.part_name || d.part)} v${d.num} built`}${d.message ? `: ${esc(d.message)}` : ''}</span>` +
+    (d.num > 1 ? '<button class="wc">What changed</button>' : '') + `<b class="tx">${icon('x')}</b>`;
+  toastEl.hidden = false;
+  toastEl.querySelector('.wc')?.addEventListener('click', () => { openDiff(d); });
+  toastEl.querySelector('.tx').onclick = () => { toastEl.hidden = true; };
+  clearTimeout(toastT); toastT = setTimeout(() => { toastEl.hidden = true; }, 14000);
+}
+async function openDiff(d) {
+  diffEl.hidden = false; diffEl.innerHTML = '<div class="dh"><b>Loading…</b></div>';
+  try {
+    const r = await A().api(`/api/projects/${L.slug}/parts/${d.part}/versions/${d.num}/diff?against=${d.num - 1}`);
+    const params = r.params.length ? `<div class="dp"><h4>Parameters</h4>${r.params.map(p =>
+      `<div><code>${esc(p.name)}</code> ${p.old == null ? '<span class="add">added</span>' : `<span class="del">${esc(p.old)}</span>`} → ${p.new == null ? '<span class="del">removed</span>' : `<span class="add">${esc(p.new)}</span>`}</div>`).join('')}</div>` : '';
+    const lines = (r.diff || '').split('\n').map(l => `<div class="${l.startsWith('+++') || l.startsWith('---') ? 'hd' : l.startsWith('@@') ? 'hk' : l.startsWith('+') ? 'add' : l.startsWith('-') ? 'del' : ''}">${esc(l) || '&nbsp;'}</div>`).join('');
+    diffEl.innerHTML = `<div class="dh"><b>${esc(r.part)}/part.py: v${r.from} → v${r.to}</b><span class="mute">+${r.added} −${r.removed}</span><span class="grow"></span><button class="dx" aria-label="Close">${icon('x')}</button></div>
+      ${params}<div class="dd">${r.diff ? lines : '<span class="mute">No changes in part.py</span>'}</div>`;
+  } catch (e) { diffEl.innerHTML = `<div class="dh"><b>Could not load the diff</b><span class="grow"></span><button class="dx" aria-label="Close">${icon('x')}</button></div><p class="mute">${esc(e.message)}</p>`; }
+  diffEl.querySelector('.dx').onclick = () => { diffEl.hidden = true; };
+}
+addEventListener('keydown', e => { if (e.key === 'Escape' && !diffEl.hidden) diffEl.hidden = true; });
+live.openDiff = openDiff;

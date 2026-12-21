@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0B0D10">
+<title>Clad simulation</title>
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<script src="/nopaste.js"></script>
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/polish.css">
+<link rel="stylesheet" href="/sim.css">
+<script type="importmap">{"imports":{"three":"/vendor/three.module.js","three/addons/":"/vendor/"}}</script>
+</head>
+<body class="simpage">
+<header id="top">
+  <a href="/" class="brand" title="Back to Clad"><img src="/logo.png" alt="">Clad</a>
+  <span id="crumb"></span>
+  <span class="spacer"></span>
+  <span id="savestate" class="mute"></span>
+  <span class="pill" id="solverpill" hidden><i></i><span></span></span>
+</header>
+
+<main id="sim">
+  <aside id="stree">
+    <section id="s-study">
+      <h3>Study</h3>
+      <input id="sname" maxlength="80" aria-label="Study name">
+      <div class="seg" id="stype" style="margin-top:8px"><button data-type="static" title="Stress and deflection under loads">Static</button><button data-type="modal" title="Natural frequencies and mode shapes (no loads)">Modal</button></div>
+      <div class="row" style="margin-top:8px;flex-wrap:wrap">
+        <button id="sdup" title="Copy this study with all its settings">Duplicate</button>
+        <button id="sdel" title="Delete this study and its results">Delete</button>
+      </div>
+    </section>
+    <section id="s-body"><div class="row"><h3 class="grow">Bodies</h3><span id="bodybtns" class="row"></span></div><div id="bodybox"></div></section>
+    <section id="s-contacts" hidden><div class="row"><h3 class="grow">Contacts</h3><span class="mute mini" id="contactnote"></span></div><div id="contactbox"></div></section>
+    <section id="s-fix"><div class="row"><h3 class="grow">Fixtures</h3><button id="addfix" title="Fix all degrees of freedom of some faces">+ Fixture</button></div><div id="fixlist" class="blist"></div><div id="freenote" class="mute mini" hidden></div></section>
+    <section id="s-load"><div class="row"><h3 class="grow">Loads</h3><button id="addforce">+ Force</button><button id="addpress">+ Pressure</button></div><div id="loadlist" class="blist"></div><div id="gravbox"></div><div id="loadnote" class="mute mini" hidden>Loads are ignored in a modal study.</div></section>
+    <section id="s-modal" hidden><h3>Modes</h3><div id="modalbox"></div></section>
+    <section id="s-mesh"><h3>Mesh</h3><div id="meshbox"></div></section>
+    <section id="s-runs"><h3>Runs</h3><div id="runlist" class="runlist"></div></section>
+  </aside>
+
+  <div id="scenter">
+    <div id="stoolbar">
+      <div class="seg" id="smodes">
+        <button data-mode="setup" class="on" title="Pick faces and set loads">Setup</button>
+        <button data-mode="results" title="Colour map, deformation, probe">Results</button>
+      </div>
+      <div class="seg" id="sresctl" hidden>
+        <select id="sfield" title="What to colour by"><option value="vm">von Mises</option><option value="disp">Displacement</option></select>
+        <label class="mute" id="sscalel" title="Exaggerate the deformation (static) or the vibration amplitude (modal)"><span id="sscalet">Deform</span> <input type="range" id="sscale" min="0" max="100" value="50"> <span id="sscalev"></span></label>
+        <button id="splay" hidden title="Play or pause the mode animation">Pause</button>
+        <label class="mute" id="sexpl" title="Move the bodies apart (works on the deformed result)">Explode <input type="range" id="sexplode" min="0" max="100" value="0"></label>
+        <button id="sghost" class="on" title="Show the undeformed edges as a faint outline">Outline</button>
+      </div>
+      <div class="seg">
+        <button data-view="iso">Iso</button><button data-view="top">Top</button><button data-view="front">Front</button>
+        <button data-view="right">Right</button><button data-view="fit">Fit</button>
+      </div>
+      <span class="spacer"></span>
+      <button id="runbtn" class="primary" title="Mesh and solve">Run</button>
+      <button id="cancelbtn" hidden>Cancel</button>
+      <button id="savebtn" title="Studies save automatically; this saves right now">Save</button>
+    </div>
+    <div id="sviewport">
+      <canvas id="sc"></canvas>
+      <div id="sbanner" hidden></div>
+      <div id="smarks"></div>
+      <div id="sprobe" hidden></div>
+      <div id="slegend" hidden><div class="lt"></div><canvas width="16" height="200"></canvas><div class="lb"></div></div>
+      <div id="shint" class="mute"></div>
+    </div>
+  </div>
+
+  <aside id="sright">
+    <section id="r-card"></section>
+    <section id="r-log" hidden><h3>Log</h3><pre id="logbox"></pre></section>
+  </aside>
+</main>
+<div id="login-ov" hidden><div><b>Login required</b><p>Log in to Clad, then open this simulation again.</p><a class="primary" href="/#/login" id="loginlink">Open the login page</a></div></div>
+<div id="toast" hidden></div>
+<script type="module" src="/sim.js"></script>
+</body>
+</html>

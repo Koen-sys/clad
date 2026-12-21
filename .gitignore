@@ -1,0 +1,19 @@
+# --- Personal data: stays local, never uploaded ---
+data/
+work/
+backup-*/
+backup-*.db
+*.db
+*.db.bak*
+secret.key
+service.token
+docs/screens/
+docs/COORDINATION.md
+
+# --- Environments / binaries / caches ---
+.venv/
+syslibs/
+tools/
+__pycache__/
+*.pyc
+.pytest_cache/

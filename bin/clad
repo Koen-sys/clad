@@ -1,0 +1,1142 @@
+#!/usr/bin/env python3
+"""clad - command-line access to the Clad server (for Claude and humans).
+
+  clad projects                              list projects
+  clad new NAME [-d DESC]                    create a project
+  clad delete PROJECT --yes                  delete a project (parts, versions, comments, chat, files). Cannot be undone
+  clad parts PROJECT                         list the parts (slug, kind, status, work dir)
+  clad group PROJECT GROUP PART...           put parts in a group of the parts tree ("" = ungroup); the user cannot regroup
+  clad part new PROJECT NAME                 add an empty script part (placeholder part.py in its work dir)
+  clad import PROJECT|- FILE.step... [--name N] [--no-split]   import STEP ('-' = new project); several solids
+                                             become parts + an assembly at their original STEP positions
+  clad asm PROJECT                           list the assembly's instances (transforms, world bboxes)
+  clad asm PROJECT add PART [--at x,y,z] [--rot rx,ry,rz] [--name N]   add an instance (next to the assembly by default)
+  clad asm PROJECT move INST [--at x,y,z] [--rot rx,ry,rz]   set an instance's position (mm) / rotation (deg, X then Y then Z)
+  clad asm PROJECT rm INST
+  clad asm PROJECT get > assembly.json       the whole assembly as JSON; edit it and send it back with:
+  clad asm PROJECT set assembly.json         [{"part": slug, "name"?, "at": [x,y,z], "rot": [rx,ry,rz], "visible"?}]
+  clad asm PROJECT check                     interference (volume), failed parts, floating instances (exit 1 on problems)
+  clad asm PROJECT export OUT.step|OUT.3mf|OUT.stl
+  clad asm PROJECT measure 2:face:5 3:face:1 exact distance between picks on instances, in world coordinates
+  clad sim list PROJECT                      simulation studies (type, bodies, last run: status, safety factor / first frequency)
+  clad sim new PROJECT [--name N] [--type static|modal] [--bodies assembly|inst:3,inst:4|part-slug] [--material all=PLA | inst:3=S235]
+        [--fix "inst:3 face:6"]... [--force "face:9 200N push|pull|-z|x,y,z"]... [--pressure "face:4 0.5MPa"]...
+        [--gravity ["inst:3" | "-z"]]... [--mesh coarse|medium|fine] [--size MM] [--modes 6] [--fmin HZ] [--fmax HZ]
+        [--from-comment N] [--tie] [--allow-interference] [--mate ID=free|locked|at_limit]...
+                                             create a whole study in ONE call. Targets: "inst:3 face:6", "face:6,9", "comment:5", "message:7"
+                                             (the faces the user pointed at); --from-comment N is the target of every --fix/--force/--pressure
+                                             that names none. Prints the resolved faces (type, area), a size estimate and problems.
+  clad sim set PROJECT STUDY [same options]  update a study (only the given parts change; --fix/--force replace all fixtures/loads)
+  clad sim show PROJECT STUDY                setup (bodies, materials, fixtures, loads, contacts, mesh) + last results summary
+  clad sim contacts PROJECT STUDY [--off ID,ID] [--on ID,ID] [--mate ID=free|locked|at_limit]...   the touching face pairs, their on/off state
+                                             and, for faces of mated parts, how the mate is treated (bonded, or a joint free to slide/rotate)
+                                             (--mate on new/set: per-study treatment of moving mates; free = default keeps the joint's free
+                                             directions free, locked/at_limit bond it like a fastened mate)
+  clad sim run PROJECT STUDY [--wait]        start a run (--wait: until it is done, then print the compact summary)
+  clad sim results PROJECT STUDY [--run N] [--detail] [--json]   the compact summary (~1,200 chars: max stress/displacement, safety
+                                             factor, top 3 hotspots as face:N on a body, quality note; modal: frequencies)
+                                             (STUDY = id or name). Hotspot -> `clad measure` the face -> edit part.py -> build -> run again
+  clad lib list [--folder F] | search Q [--folder F] | show SLUG | folders   the component library (folders), read-only
+  clad lib measure SLUG face:3 [face:7]                      exact measurement on a component (indices as in `lib show`)
+  clad lib add PROJECT SLUG [--at x,y,z] [--rot rx,ry,rz] [--name N]   add it to a project as a read-only part + instance
+  clad lib download SLUG out.step                            the component's STEP file (adding/editing components: UI only)
+  clad build PROJECT part.py [-m MSG] [-a 3,4]  build a new version (-a: comment ids it addresses)
+  clad comments PROJECT [-s open,addressed|all] [--json]   comments with geometry + snapshot paths
+
+Part-scoped commands (build, comments, status, report, source, failed, measure) take --part SLUG. Without it they
+use the project's only part (build: the part whose work-dir part.py was given) or list the parts and stop.
+  clad reply COMMENT_ID TEXT                 reply to a comment (as claude)
+  clad status COMMENT_ID open|addressed|resolved
+  clad status PROJECT                        versions and token use per part
+  clad report PROJECT [-v N]                 print checks for a version (default latest)
+  clad source PROJECT [-v N]                 print part.py of a version
+  clad failed PROJECT                        show the last failed build's error
+  clad url PROJECT                           print the viewer URL
+  clad batches PROJECT / clad batch PROJECT ID   edit batches and the state of each edit
+  clad inbox [PROJECT]                       unread chat messages + unseen comments (marks them read)
+  clad say PROJECT TEXT                      post a chat message as claude
+  clad wait [-p PROJECT] [-t SECONDS]        block until the user writes (exit 0 events, 2 timeout)
+  clad activity PROJECT TEXT [--part SLUG] [--comments 3,4] | --done   show a step of what claude is doing in the UI
+  clad measure PROJECT A [B] [-v N]          exact measurement: A/B = face:3 edge:7 vertex:2 point:x,y,z@face:3
+
+Env: CLAD_URL (default http://127.0.0.1:8801), CLAD_PUBLIC_URL (for printed links)
+"""
+import argparse
+import json
+import re
+import os
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+URL = os.environ.get("CLAD_URL", "http://127.0.0.1:8801").rstrip("/")
+
+
+class _Public:
+    """Base URL for printed links: CLAD_PUBLIC_URL, else the server's public_url (/healthz, fetched once), else CLAD_URL."""
+    _v = None
+
+    def _get(self):
+        if self._v is None:
+            v = os.environ.get("CLAD_PUBLIC_URL", "").strip()
+            if not v:
+                try:
+                    with urllib.request.urlopen(URL + "/healthz", timeout=3) as r:
+                        v = (json.loads(r.read()).get("public_url") or "").strip()
+                except Exception:
+                    v = ""
+            self._v = (v or URL).rstrip("/")
+        return self._v
+
+    def __str__(self):
+        return self._get()
+
+    __format__ = lambda self, spec: format(self._get(), spec)
+
+
+PUBLIC = _Public()
+
+
+def _service_token():
+    """The server's service token (CLAD_TOKEN, or the file in the data dir). Loopback also works without it."""
+    tok = os.environ.get("CLAD_TOKEN")
+    if tok:
+        return tok.strip()
+    try:
+        data = os.environ.get("CLAD_DATA") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
+        with open(os.path.join(data, "service.token")) as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
+def _headers(extra=None):
+    h = dict(extra or {})
+    h["X-Clad-Agent"] = "claude"          # the server derives live activity steps from the CLI's calls
+    tok = _service_token()
+    if tok:
+        h["Authorization"] = "Bearer " + tok
+    return h
+
+
+def call(method, path, body=None, timeout=300):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(URL + path, data=data, method=method,
+                                 headers=_headers({"Content-Type": "application/json"}))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read()
+            ct = r.headers.get("Content-Type", "")
+            return json.loads(raw) if "json" in ct and raw else raw.decode(errors="replace")
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode(errors="replace")
+        try:
+            return {"_status": e.code, **json.loads(raw)}
+        except json.JSONDecodeError:
+            return {"_status": e.code, "error": raw}
+    except urllib.error.URLError as e:
+        sys.exit(f"clad: cannot reach server at {URL} ({e.reason}). Is the clad service running?")
+
+
+def heartbeat(project=None, activity=None, clear=False):
+    """Tell the server Claude is connected. Errors are ignored."""
+    body = {"agent": "claude", "project": project, "activity": activity, "clear_activity": clear}
+    try:
+        req = urllib.request.Request(URL + "/api/presence", data=json.dumps(body).encode(), method="POST",
+                                     headers=_headers({"Content-Type": "application/json"}))
+        urllib.request.urlopen(req, timeout=5).read()
+    except Exception:
+        pass
+
+
+def die_on_error(r):
+    if isinstance(r, dict) and r.get("_status"):
+        msg = r.get("detail") or r.get("error") or r
+        sys.exit(f"clad: error {r['_status']}: {msg}")
+    return r
+
+
+def resolve_part(project, part=None, file=None):
+    """-> (api prefix, part dict or None). None part = project without parts (server creates the default one)."""
+    parts = die_on_error(call("GET", f"/api/projects/{project}/parts"))
+    if part:
+        pt = next((x for x in parts if x["slug"] == part or str(x["id"]) == part), None)
+        if not pt:
+            sys.exit(f"clad: no part {part!r}. Parts: " + ", ".join(x["slug"] for x in parts))
+    elif file and len(parts) > 1:
+        real = os.path.realpath(file)
+        pt = next((x for x in parts if os.path.realpath(os.path.join(x["work_dir"], "part.py")) == real), None)
+        if not pt:
+            sys.exit("clad: this project has several parts and the file is not one of their part.py. Use --part. Parts: "
+                     + ", ".join(f"{x['slug']} ({x['work_dir']}/part.py)" for x in parts))
+    elif len(parts) > 1:
+        sys.exit("clad: this project has several parts, pass --part SLUG. Parts:\n" + "\n".join(
+            f"  {x['slug']:24} {x['kind']:9} {x['status']:7} {x['work_dir']}" for x in parts))
+    else:
+        pt = parts[0] if parts else None
+    return (f"/api/projects/{project}/parts/{pt['slug']}" if pt else f"/api/projects/{project}"), pt
+
+
+def version_id(project, num, part=None):
+    prefix, pt = resolve_part(project, part)
+    p = die_on_error(call("GET", f"/api/projects/{project}"))
+    versions = die_on_error(call("GET", prefix + "/versions"))
+    if not versions:
+        sys.exit("clad: part has no versions yet")
+    v = versions[-1] if num is None else next((v for v in versions if v["num"] == num), None)
+    if not v:
+        sys.exit(f"clad: no version v{num}")
+    return p, v, pt
+
+
+ICON = {"ok": "✓", "warn": "!", "error": "✗", "info": "i"}
+
+
+def print_checks(checks):
+    for c in checks:
+        print(f"  [{ICON.get(c['level'], '?')}] {c['title']}" + (f": {c['detail']}" if c.get("detail") else ""))
+        for a in c.get("anchors", [])[:6]:
+            where = f"{a['kind']} #{a.get('id')}" + (f" at {a['point']}" if a.get("point") else "")
+            print(f"        - {where}: {a.get('note', '')}")
+
+
+def cmd_projects(a):
+    for p in die_on_error(call("GET", "/api/projects")):
+        c = p["comments"]
+        print(f"{p['slug']:30} {len(p.get('parts', [])):>2} part(s) {len(p.get('assembly', {}).get('instances', []))} instance(s) open:{c.get('open', 0)} addressed:{c.get('addressed', 0)} "
+              f"resolved:{c.get('resolved', 0)}  {p['name']}")
+
+
+def cmd_new(a):
+    p = die_on_error(call("POST", "/api/projects", {"name": a.name, "description": a.desc or ""}))
+    print(f"created {p['slug']}  ->  {PUBLIC}/#/{p['slug']}")
+
+
+def cmd_delete(a):
+    if not a.yes:
+        sys.exit(f"clad: refusing to delete {a.project!r} without --yes (this removes all its parts, versions, comments, "
+                 "chat and files and cannot be undone)")
+    die_on_error(call("DELETE", f"/api/projects/{a.project}"))
+    print(f"deleted {a.project}")
+
+
+def cmd_build(a):
+    src = open(a.file).read()
+    a.prefix, a.pt = resolve_part(a.project, a.part, a.file)
+    heartbeat(a.project, "Building…")
+    try:
+        _build(a, src)
+    finally:
+        heartbeat(a.project, clear=True)
+
+
+def _build(a, src):
+    addresses = [int(x) for x in a.addresses.split(",")] if a.addresses else []
+    r = call("POST", a.prefix + "/versions",
+             {"source": src, "message": a.message or "", "addresses": addresses})
+    if isinstance(r, dict) and not r.get("ok"):
+        print("BUILD FAILED\n" + (r.get("error") or r.get("detail") or str(r)), file=sys.stderr)
+        sys.exit(1)
+    st = r["stats"]
+    print(f"built v{r['version']['num']} in {r['seconds']}s  size {' x '.join(f'{v:g}' for v in st['size_mm'])} mm, "
+          f"{st['volume_mm3'] / 1000:.2f} cm³, ~{st['mass_g']} g, {st['faces']} faces")
+    print("checks:")
+    print_checks(r["checks"])
+    if r.get("anchors"):
+        moved = {k: v for k, v in r["anchors"].items() if v != "exact"}
+        print(f"comment anchors: {len(r['anchors'])} re-attached" +
+              (", " + ", ".join(f"#{k}:{v}" for k, v in moved.items()) if moved else ", all exact"))
+    print(f"view: {PUBLIC}/#/{a.project}/part/{r['part']}")
+
+
+def where_asm(c):
+    if not c.get("instance_id"):
+        return ""
+    wp = c.get("world_point")
+    return f" (in assembly, instance #{c['instance_id']} {c.get('instance_name') or ''}" + (f", world point {wp}" if wp else "") + ")"
+
+
+def cmd_comments(a):
+    status = None if a.status == "all" else (a.status or "open,addressed")
+    q = f"?status={status}" if status else ""
+    prefix, _ = resolve_part(a.project, a.part)
+    cs = die_on_error(call("GET", f"{prefix}/comments{q}"))
+    if a.json:
+        print(json.dumps(cs, indent=2))
+        return
+    if not cs:
+        print("no comments" + (f" with status {status}" if status else ""))
+        return
+    for c in cs:
+        flag = "" if c["match"] in ("exact",) else f"  [anchor: {c['match']}]"
+        print(f"#{c['id']} [{c['status']}] by {c['author']} on v{c['version_num']}{flag}{' (edited)' if c.get('edited') else ''}{where_asm(c)}")
+        for line in c["text"].splitlines():
+            print(f"    {line}")
+        for d in c["description"]:
+            print(f"    → {d}")
+        for s in c["selections"]:
+            if s.get("pointNormal"):
+                print(f"      point normal {s['pointNormal']}")
+        if c.get("snapshot_path"):
+            print(f"    snapshot: {c['snapshot_path']}")
+        for path in c.get("image_paths") or []:
+            print(f"    image: {path}")
+        if c.get("camera"):
+            cam = c["camera"]
+            print(f"    camera: from {[round(v, 1) for v in cam['position']]} looking at {[round(v, 1) for v in cam['target']]}")
+        for r in c["replies"]:
+            print(f"    ↳ {r['author']}: {r['text']}")
+        print()
+
+
+def cmd_reply(a):
+    die_on_error(call("POST", f"/api/comments/{a.id}/replies", {"text": a.text, "author": "claude"}))
+    print(f"replied to #{a.id}")
+
+
+def fmt_tokens(t):
+    if not t:
+        return "tokens: n/a"
+    k = lambda n: f"{n / 1000:.1f}k" if n >= 1000 else str(n)
+    return f"tokens: {k(t['total'])} (in {k(t['in'])}, out {k(t['out'])}, cache read {k(t['cache_read'])}, cache write {k(t['cache_write'])})"
+
+
+def cmd_status(a):
+    if not a.id.isdigit():              # clad status PROJECT: parts, versions and tokens
+        parts = die_on_error(call("GET", f"/api/projects/{a.id}/parts"))
+        for x in parts:
+            print(f"{x['slug']:24} {x['status']:7} {x['version_count']} version(s)  total {fmt_tokens(x.get('tokens_total'))}")
+            for v in die_on_error(call("GET", f"/api/projects/{a.id}/parts/{x['slug']}/versions")):
+                print(f"    v{v['num']:<3} {v['message'][:50]:50} {fmt_tokens(v.get('tokens'))}")
+        return
+    if a.status is None:
+        sys.exit("clad: usage: clad status COMMENT_ID open|addressed|resolved  |  clad status PROJECT")
+    die_on_error(call("PATCH", f"/api/comments/{int(a.id)}", {"status": a.status}))
+    print(f"#{a.id} -> {a.status}")
+
+
+def cmd_report(a):
+    p, v, pt = version_id(a.project, a.version, a.part)
+    meta = die_on_error(call("GET", f"/api/versions/{v['id']}"))
+    print(f"{p['name']}{' / ' + pt['slug'] if pt else ''} v{v['num']}: {v['message']}")
+    print(f"printer: {json.dumps(p['printer'])}")
+    print_checks(meta["report"]["checks"])
+
+
+def cmd_source(a):
+    p, v, pt = version_id(a.project, a.version, a.part)
+    if pt:
+        print(f"# part: {pt['slug']} ({pt['kind']}); work dir: {pt['work_dir']}  (edit {pt['work_dir']}/part.py)", file=sys.stderr)
+    sys.stdout.write(call("GET", f"/api/versions/{v['id']}/files/part.py"))
+
+
+def cmd_failed(a):
+    prefix, _ = resolve_part(a.project, a.part)
+    r = die_on_error(call("GET", prefix + "/last_failed"))
+    print(r.get("error") or r.get("log"))
+
+
+def show_msg(m):
+    if m.get("reply_to"):
+        q = (m.get("question_text") or "").replace("\n", " ")
+        print(f"[{m['project']}] {m['author']} answer to question #{m['reply_to']}: {m['text']}" + (f"\n    (question: {q})" if q else ""))
+        return
+    where = f" (v{m['version_num']}{' of ' + m['part'] if m.get('part') else ''})" if m.get("version_num") else ""
+    print(f"[{m['project']}] {m['author']} message #{m['id']}{where}: {m['text']}")
+    for d in m.get("description", []):
+        print(f"    → {d}")
+    if m.get("snapshot_path"):
+        print(f"    snapshot: {m['snapshot_path']}")
+    for path in m.get("image_paths") or []:
+        print(f"    image: {path}")
+
+
+def cmd_inbox(a):
+    projects = [a.project] if a.project else [p["slug"] for p in die_on_error(call("GET", "/api/projects"))
+                                              if p.get("assistant", "resident") == "resident"]
+    n = 0
+    for slug in projects:
+        msgs = [m for m in die_on_error(call("GET", f"/api/projects/{slug}/messages"))
+                if m["author"] in ("user", "system") and not m["read_by_claude"]]
+        for m in msgs:
+            show_msg({**m, "project": slug})
+            n += 1
+        if msgs:
+            call("POST", f"/api/projects/{slug}/messages/read", {"upto": max(m["id"] for m in msgs)})
+        cs = [c for c in die_on_error(call("GET", f"/api/projects/{slug}/comments?status=open&all=1"))
+              if c["author"] == "user" and not c.get("seen_by_claude")]
+        batches = {b["id"]: b for b in die_on_error(call("GET", f"/api/projects/{slug}/batches"))} if any(c.get("batch_id") for c in cs) else {}
+        shown = set()
+        for c in sorted(cs, key=lambda c: (c.get("batch_id") or 0, c["id"])):
+            bid = c.get("batch_id")
+            if bid and bid not in shown:
+                shown.add(bid)
+                b = batches.get(bid, {})
+                mine = [x for x in cs if x.get("batch_id") == bid]
+                print(f"[{slug}] Batch #{bid} ({b.get('total', len(mine))} edits" + (f", note: {b['note']}" if b.get("note") else "") + ")")
+            ind = "  " if bid else ""
+            print(f"{ind}[{slug}] comment #{c['id']} on {c.get('part') or ''} v{c['version_num']}{where_asm(c)} [anchor: {c['match']}]{' (edited)' if c.get('edited') else ''}: {c['text']}")
+            for d in c["description"]:
+                print(f"{ind}    → {d}")
+            if c.get("snapshot_path"):
+                print(f"{ind}    snapshot: {c['snapshot_path']}")
+            for path in c.get("image_paths") or []:
+                print(f"{ind}    image: {path}")
+            n += 1
+        for bid in shown:
+            mine = [x for x in cs if x.get("batch_id") == bid]
+            parts = sorted({x.get("part") or "" for x in mine})
+            print(f"  -> Batch #{bid}: address these together. Plan all {len(mine)} edits, change each part.py once and build each part once "
+                  f"with `-a` listing all its comment ids (all: {','.join(str(x['id']) for x in mine)}; parts: {', '.join(parts)}). "
+                  f"Ask about unclear ones with `clad ask --comment ID` and still do the others.")
+        if cs:
+            call("POST", "/api/comments/seen", {"ids": [c["id"] for c in cs]})
+    if not n:
+        print("inbox empty")
+
+
+def show_batch(b, detail=False):
+    note = f", note: {b['note']}" if b.get("note") else ""
+    print(f"Batch #{b['id']}: {b['done']}/{b['total']} addressed ({b['status']}){note}")
+    if detail:
+        for c in b.get("comments", []):
+            inst = f" (instance #{c['instance_id']} {c.get('instance_name') or ''})" if c.get("instance_id") else ""
+            print(f"  #{c['id']} [{c['status']}] {c.get('part') or ''}{inst}{' (edited)' if c.get('edited') else ''}: {c['text']}")
+            for d in c.get("description", []):
+                print(f"      → {d}")
+            if c.get("snapshot_path"):
+                print(f"      snapshot: {c['snapshot_path']}")
+            for path in c.get("image_paths") or []:
+                print(f"      image: {path}")
+
+
+def cmd_batches(a):
+    for b in die_on_error(call("GET", f"/api/projects/{a.project}/batches")):
+        show_batch(b)
+
+
+def cmd_batch(a):
+    show_batch(die_on_error(call("GET", f"/api/projects/{a.project}/batches/{a.id}")), detail=True)
+
+
+def cmd_say(a):
+    die_on_error(call("POST", f"/api/projects/{a.project}/messages", {"text": a.text, "author": "claude"}))
+    print("sent")
+
+
+def cmd_ask(a):
+    """Ask the user a question in the project's Clad chat (options as buttons, --comment about an edit)."""
+    body = {"question": a.question, "options": a.option or None, "comment_id": a.comment, "part": a.part}
+    m = die_on_error(call("POST", f"/api/projects/{a.project}/ask", body))
+    print(f"question #{m['id']} asked")
+    if not a.wait:
+        return
+    end = time.time() + a.wait
+    while time.time() < end:
+        for x in die_on_error(call("GET", f"/api/projects/{a.project}/messages?after={m['id']}")):
+            if x.get("reply_to") == m["id"] and x["author"] == "user":
+                call("POST", f"/api/messages/{x['id']}/read", {})
+                print(f"answer to question #{m['id']}: {x['text']}")
+                return
+        time.sleep(2)
+    print(f"no answer after {a.wait}s")
+    sys.exit(2)
+
+
+def cmd_wait(a):
+    q = f"?timeout={a.timeout}" + (f"&project={a.project}" if a.project else "")
+    end = time.time() + a.timeout
+    while True:                      # a restarting server is waited out (not an instant error loop)
+        try:
+            r = die_on_error(call("GET", "/api/wait" + q, timeout=a.timeout + 30))
+            break
+        except SystemExit as e:
+            if "cannot reach server" not in str(e.code) or time.time() >= end:
+                raise
+            time.sleep(3)
+    ev = r.get("events", [])
+    if not ev:
+        print(f"no events after {a.timeout}s")
+        sys.exit(2)
+    for e in ev:
+        print(f"[{e['project']}] {e['type']} #{e['id']}: {e['text']}")
+    print("-> run `clad inbox` to read them (with selections and snapshots)")
+
+
+def cmd_activity(a):
+    comments = [int(x) for x in a.comments.replace(" ", "").split(",") if x] if a.comments else []
+    done = bool(a.clear or a.done or not a.text)
+    body = {"text": None if done else a.text, "part": a.part, "comments": comments, "done": done}
+    die_on_error(call("POST", f"/api/projects/{a.project}/activity", body))
+    print("activity cleared" if done else f"activity: {a.text}")
+
+
+def parse_sel(t):
+    """face:3 | edge:7 | vertex:2 | point:x,y,z[@face:3]"""
+    kind, _, rest = t.partition(":")
+    if kind in ("face", "edge", "vertex"):
+        return {"kind": kind, "id": int(rest)}
+    if kind == "point":
+        coords, _, on = rest.partition("@")
+        sel = {"kind": "point", "id": 0, "point": [float(x) for x in coords.split(",")]}
+        if on:
+            sel["id"] = int(on.partition(":")[2])
+        return sel
+    sys.exit(f"clad: bad selection {t!r} (use face:3, edge:7, vertex:2, point:x,y,z@face:3)")
+
+
+def fmt_props(p):
+    bits = [f"{p['kind']} {p['type']}"]
+    for k, u in (("area", " mm²"), ("length", " mm"), ("radius", " mm"), ("diameter", " mm")):
+        if p.get(k) is not None:
+            bits.append(f"{k} {p[k]:g}{u}")
+    if p.get("center"):
+        bits.append("center " + str(p["center"]))
+    return ", ".join(bits)
+
+
+def cmd_measure(a):
+    p, v, pt = version_id(a.project, a.version, a.part)
+    body = {"a": parse_sel(a.a), "b": parse_sel(a.b) if a.b else None}
+    r = die_on_error(call("POST", f"/api/versions/{v['id']}/measure", body, timeout=60))
+    print(f"{pt['slug'] + ' ' if pt else ''}v{v['num']}  A: {fmt_props(r['a'])}")
+    if r.get("b"):
+        print(f"      B: {fmt_props(r['b'])}")
+        print(f"distance {r['distance']:g} mm  (A {r['point_a']} -> B {r['point_b']}, delta {r['delta']})")
+        if r.get("angle_deg") is not None:
+            print(f"angle {r['angle_deg']:g}°" + ("  (parallel)" if r["parallel"] else ""))
+
+
+def cmd_parts(a):
+    parts = die_on_error(call("GET", f"/api/projects/{a.project}/parts"))
+    if not parts:
+        print("no parts yet (clad import / clad part new / clad build)")
+    for x in parts:
+        v = x["latest"]
+        size = ""
+        if x.get("bbox"):
+            size = " x ".join(f"{hi - lo:g}" for lo, hi in zip(x["bbox"]["min"], x["bbox"]["max"])) + " mm"
+        print(f"{x['slug']:24} {x['kind']:9} {x['status']:7} v{v['num'] if v else 0:<3} instances:{x['instances']}  {size}  [group: {x.get('group') or '-'}]")
+        if x.get("tokens_total"):
+            print(f"    {fmt_tokens(x['tokens_total'])}")
+        print(f"    {x['work_dir']}/part.py")
+
+
+def cmd_group(a):
+    res = die_on_error(call("POST", f"/api/projects/{a.project}/groups", {"groups": {a.group: a.parts}}))
+    label = a.group.strip() or "(ungrouped)"
+    print(f"{len(res['changed'])} part(s) -> {label}: {', '.join(res['changed'])}")
+    if res["unknown"]:
+        sys.exit("clad: unknown parts: " + ", ".join(res["unknown"]))
+
+
+def cmd_part(a):
+    if a.action != "new":
+        sys.exit("clad: usage: clad part new PROJECT NAME")
+    pt = die_on_error(call("POST", f"/api/projects/{a.project}/parts", {"name": a.name}))
+    print(f"created part {pt['slug']}: edit {pt['work_dir']}/part.py, then clad build {a.project} {pt['work_dir']}/part.py")
+
+
+def multipart(files, fields):
+    import uuid
+    bd = uuid.uuid4().hex
+    out = b""
+    for k, v in fields.items():
+        out += f'--{bd}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+    for f in files:
+        out += (f'--{bd}\r\nContent-Disposition: form-data; name="file"; filename="{os.path.basename(f)}"\r\n'
+                'Content-Type: application/octet-stream\r\n\r\n').encode() + open(f, "rb").read() + b"\r\n"
+    return out + f"--{bd}--\r\n".encode(), "multipart/form-data; boundary=" + bd
+
+
+def cmd_import(a):
+    for f in a.files:
+        if not os.path.isfile(f):
+            sys.exit(f"clad: no such file {f}")
+    fields = {"split": "false" if a.no_split else "true"}
+    if a.name:
+        fields["name"] = a.name
+    data, ct = multipart(a.files, fields)
+    path = "/api/projects/import" if a.project == "-" else f"/api/projects/{a.project}/import"
+    heartbeat(None if a.project == "-" else a.project, "Importing STEP…")
+    try:
+        req = urllib.request.Request(URL + path, data=data, method="POST", headers=_headers({"Content-Type": ct}))
+        try:
+            with urllib.request.urlopen(req, timeout=600) as r:
+                res = json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            raw = e.read().decode(errors="replace")
+            try:
+                raw = json.loads(raw).get("detail", raw)
+            except json.JSONDecodeError:
+                pass
+            sys.exit(f"clad: import failed ({e.code}): {raw}")
+    finally:
+        heartbeat(a.project if a.project != "-" else None, clear=True)
+    slug = res["project"]["slug"]
+    print(f"imported {len(res['parts'])} part(s) into {slug}:")
+    for x in res["parts"]:
+        st = x["latest"]["stats"]
+        print(f"  {x['slug']:24} {' x '.join(f'{v:g}' for v in st['size_mm'])} mm, {st['faces']} faces   {x['work_dir']}/part.py")
+    for i in res.get("instances", []):
+        print(f"  instance #{i['id']} {i['name']} at {i['at']}")
+    print(f"view: {PUBLIC}/#/{slug}")
+
+
+def csv3(t, what):
+    try:
+        v = [float(x) for x in t.split(",")]
+        assert len(v) == 3
+        return v
+    except (ValueError, AssertionError):
+        sys.exit(f"clad: {what} must be three numbers like 10,0,5")
+
+
+def fmt_inst(i):
+    bb = i.get("bbox")
+    box = f"  world bbox {[round(v, 2) for v in bb['min']]} .. {[round(v, 2) for v in bb['max']]}" if bb else "  (not built)"
+    mt = i.get("mate")
+    mated = (f"  [mated, DOF {mt['dof']}{', grounded root' if mt['root'] else ''}]" if mt and mt.get("mated") else "  [grounded]" if i.get("ground") else "")
+    print(f"#{i['id']:<4} {i['name']:22} part {i['part']:20} v{i['version'] or 0:<3} at {[round(v, 3) for v in i['at']]} "
+          f"rot {[round(v, 3) for v in i['rot']]}{'' if i['visible'] else '  [hidden]'}{mated}{box}")
+
+
+def fmt_mate(m):
+    lim = ",".join("-" if not l else f"{'' if l[0] is None else f'{l[0]:g}'}:{'' if l[1] is None else f'{l[1]:g}'}" for l in m["limits"])
+    units = "/".join(m.get("units", []))
+    extra = (f" offset {m['offset']:g}" if m["offset"] else "") + (f" angle {m['angle']:g}" if m["angle"] else "")
+    nm = f" '{m['name']}'" if m["name"] else ""
+    print(f"mate #{m['id']}{nm} {m['type']}{'(' + m['alias'] + ')' if m.get('alias') else ''} {m['a']['ref']} -> {m['b']['ref']}{extra}"
+          f"  values {m['values']} {units}  limits {lim or '-'}  [{m['status']}]" + (f"  NOTE: {m['note']}" if m.get("note") else ""))
+
+
+def cmd_mate(a):
+    args = a.args
+    if args and args[0] in ("set", "rm"):
+        act, rest = args[0], args[1:]
+        if len(rest) != 2 or not rest[1].isdigit():
+            sys.exit(f"clad: usage: clad mate {act} PROJECT MATE_ID" + (" [--value v[,v]] [--limits min:max[,..]] [--offset N] [--angle DEG] [--type T] [--flip] [--rotate DEG] [--name N]" if act == "set" else ""))
+        proj, mid = rest
+        if act == "rm":
+            die_on_error(call("DELETE", f"/api/projects/{proj}/mates/{mid}"))
+            print(f"removed mate #{mid}")
+            return
+        body = {}
+        for k in ("offset", "angle", "rotate", "name", "limits", "type"):
+            v = getattr(a, k, None)
+            if v is not None:
+                body[k] = v
+        if a.value is not None:
+            body["value"] = a.value
+        if a.flip:
+            body["flip"] = True
+        if a.a_ref:
+            body["a"] = a.a_ref
+        if a.b_ref:
+            body["b"] = a.b_ref
+        r = die_on_error(call("PATCH", f"/api/projects/{proj}/mates/{mid}", body))
+        fmt_mate(r["mate"])
+        for i in r["moved"]:
+            print(f"  moved #{i['id']} {i['name']} -> at {[round(v, 3) for v in i['at']]} rot {[round(v, 3) for v in i['rot']]}")
+        return
+    if len(args) != 4:
+        sys.exit("clad: usage: clad mate PROJECT TYPE A-REF B-REF [--offset N] [--angle DEG] [--limits min:max[,min:max]] [--value v[,v]] [--flip] [--rotate DEG] [--name N]\n"
+                 "  TYPE: fastened revolute slider cylindrical planar ball (or coincident concentric distance angle)\n"
+                 "  REF: INSTANCE:face:6 | INSTANCE:edge:3 | INSTANCE:vertex:2 | INSTANCE:face:6@x,y,z | INSTANCE:frame:x,y,z[:dx,dy,dz]\n"
+                 "  also: clad mate set|rm PROJECT ID, clad mates PROJECT, clad ground PROJECT INSTANCE")
+    proj, typ, ra, rb = args
+    body = {"type": typ, "a": ra, "b": rb}
+    for k in ("offset", "angle", "rotate", "name", "limits"):
+        v = getattr(a, k, None)
+        if v is not None:
+            body[k] = v
+    if a.value is not None:
+        body["value"] = a.value
+    if a.flip:
+        body["flip"] = True
+    if a.flip_a:
+        body["flip_a"] = True
+    if a.rotate_a is not None:
+        body["rotate_a"] = a.rotate_a
+    r = die_on_error(call("POST", f"/api/projects/{proj}/mates", body))
+    fmt_mate(r["mate"])
+    for i in r["moved"]:
+        print(f"  moved #{i['id']} {i['name']} -> at {[round(v, 3) for v in i['at']]} rot {[round(v, 3) for v in i['rot']]}")
+
+
+def cmd_mates(a):
+    r = die_on_error(call("GET", f"/api/projects/{a.project}/mates"))
+    if not r["mates"]:
+        print("no mates (clad mate PROJECT TYPE A-REF B-REF)")
+    for m in r["mates"]:
+        fmt_mate(m)
+    for i, d in sorted(r["instances"].items(), key=lambda kv: int(kv[0])):
+        print(f"  #{i} {d['name']}: " + ("grounded root" if d["root"] else f"DOF {d['dof']}" + (" (fully constrained)" if d["dof"] == 0 else "")) +
+              (" [ground]" if d["ground"] and not d["root"] else ""))
+    print(f"remaining DOF of the mated groups: {r['total_dof']}")
+    for pr in r["problems"]:
+        print(f"  PROBLEM mate #{pr['mate']} [{pr['status']}]: {pr['note']}")
+
+
+def cmd_ground(a):
+    r = die_on_error(call("PUT", f"/api/projects/{a.project}/assembly/instances/{a.instance}/ground", {"ground": not a.off}))
+    print(f"instance #{a.instance} {'grounded' if r['ground'] else 'ungrounded'}" + (f"; {len(r['moved'])} instance(s) moved" if r["moved"] else ""))
+
+
+def cmd_asm(a):
+    P, rest = a.project, a.args
+    base = f"/api/projects/{P}/assembly"
+    act = rest[0] if rest else "list"
+    if act == "list":
+        asm = die_on_error(call("GET", base))
+        if not asm["instances"]:
+            print("no instances (clad asm PROJECT add PART, or import a multi-solid STEP)")
+        for i in asm["instances"]:
+            fmt_inst(i)
+        if asm["bbox"]:
+            print(f"assembly bbox {[round(v, 2) for v in asm['bbox']['min']]} .. {[round(v, 2) for v in asm['bbox']['max']]}")
+    elif act == "add":
+        if len(rest) < 2:
+            sys.exit("clad: usage: clad asm PROJECT add PART [--at x,y,z] [--rot rx,ry,rz] [--name N]")
+        body = {"part": rest[1]}
+        if a.at:
+            body["at"] = csv3(a.at, "--at")
+        if a.rot:
+            body["rot"] = csv3(a.rot, "--rot")
+        if a.name:
+            body["name"] = a.name
+        fmt_inst(die_on_error(call("POST", base + "/instances?quiet=1", body)))
+    elif act == "move":
+        if len(rest) < 2 or not (a.at or a.rot):
+            sys.exit("clad: usage: clad asm PROJECT move INSTANCE [--at x,y,z] [--rot rx,ry,rz]")
+        body = {}
+        if a.at:
+            body["at"] = csv3(a.at, "--at")
+        if a.rot:
+            body["rot"] = csv3(a.rot, "--rot")
+        fmt_inst(die_on_error(call("PATCH", f"{base}/instances/{rest[1]}?quiet=1", body)))
+    elif act == "rm":
+        if len(rest) < 2:
+            sys.exit("clad: usage: clad asm PROJECT rm INSTANCE")
+        die_on_error(call("DELETE", f"{base}/instances/{rest[1]}?quiet=1"))
+        print(f"removed instance #{rest[1]}")
+    elif act == "get":
+        asm = die_on_error(call("GET", base))
+        print(json.dumps([{"id": i["id"], "part": i["part"], "name": i["name"], "at": i["at"], "rot": i["rot"],
+                           "visible": i["visible"]} for i in asm["instances"]], indent=2))
+    elif act == "set":
+        if len(rest) < 2 or not os.path.isfile(rest[1]):
+            sys.exit("clad: usage: clad asm PROJECT set assembly.json")
+        try:
+            body = json.load(open(rest[1]))
+        except ValueError as ex:
+            sys.exit(f"clad: {rest[1]} is not valid JSON ({ex})")
+        r = die_on_error(call("PUT", base + "?quiet=1", body))
+        print(f"assembly set: {len(r['instances'])} instances")
+        for i in r["instances"]:
+            fmt_inst(i)
+    elif act == "check":
+        r = call("GET", base + "/check", timeout=900)
+        if isinstance(r, dict) and r.get("_status") == 507 and isinstance(r.get("partial"), dict):
+            pr = r["partial"]
+            for i in pr["interferences"]:
+                print(f"  INTERFERENCE #{i['a']} {i['a_name']} x #{i['b']} {i['b_name']}: ~{i['volume_mm3']} mm³ (partial result)")
+            sys.exit(f"clad: {r['error']} ({len(pr['interferences'])} interferences found so far)")
+        r = die_on_error(r)
+        for f in r["failed"]:
+            print(f"  BUILD PROBLEM #{f['instance']} {f['name']}: {f['problem']}")
+        for i in r["interferences"]:
+            bb = i["bbox"]
+            print(f"  INTERFERENCE #{i['a']} {i['a_name']} x #{i['b']} {i['b_name']}: ~{i['volume_mm3']} mm³ in "
+                  f"{[round(v, 2) for v in bb['min']]} .. {[round(v, 2) for v in bb['max']]}")
+        for f in r["floating"]:
+            print(f"  warning: #{f['instance']} {f['name']} touches no other instance (floating)")
+        for mp in r.get("mates", []):
+            print(f"  MATE PROBLEM #{mp['mate']} [{mp['status']}] {mp['note']}")
+        print("assembly ok" if r["ok"] else "assembly has problems")
+        if not r["ok"]:
+            sys.exit(1)
+    elif act == "export":
+        if len(rest) < 2:
+            sys.exit("clad: usage: clad asm PROJECT export OUT.step|OUT.3mf|OUT.stl")
+        out = rest[1]
+        kind = out.lower().rsplit(".", 1)[-1]
+        if kind not in ("step", "stp", "3mf", "stl"):
+            sys.exit("clad: output must end in .step, .3mf or .stl")
+        try:
+            with urllib.request.urlopen(urllib.request.Request(URL + base + f"/export.{'step' if kind == 'stp' else kind}", headers=_headers()), timeout=600) as r:
+                open(out, "wb").write(r.read())
+        except urllib.error.HTTPError as e:
+            sys.exit(f"clad: export failed ({e.code}): {e.read().decode(errors='replace')}")
+        print(f"wrote {out} ({os.path.getsize(out)} bytes)")
+    elif act == "measure":
+        picks = rest[1:]
+        if not picks or len(picks) > 2:
+            sys.exit("clad: usage: clad asm PROJECT measure INSTANCE:face:5 [INSTANCE:face:1]")
+
+        def pick(t):
+            inst, _, sel = t.partition(":")
+            if not inst.isdigit() or not sel:
+                sys.exit(f"clad: bad pick {t!r} (use INSTANCE:face:5, INSTANCE:edge:7, INSTANCE:vertex:2 or INSTANCE:point:x,y,z)")
+            return {**parse_sel(sel), "instance": int(inst)}
+        r = die_on_error(call("POST", base + "/measure", {"a": pick(picks[0]), "b": pick(picks[1]) if len(picks) > 1 else None}, timeout=90))
+        print(f"A: {fmt_props(r['a'])}")
+        if r.get("b"):
+            print(f"B: {fmt_props(r['b'])}")
+            print(f"distance {r['distance']:g} mm  (A {r['point_a']} -> B {r['point_b']}, delta {r['delta']})  [world coordinates]")
+            if r.get("angle_deg") is not None:
+                print(f"angle {r['angle_deg']:g}°" + ("  (parallel)" if r["parallel"] else ""))
+    else:
+        sys.exit(f"clad: unknown asm action {act!r} (list, add, move, rm, get, set, check, export, measure)")
+
+
+def _sim_find(project, ref):
+    """A study by id or (unique) name."""
+    studies = die_on_error(call("GET", f"/api/projects/{project}/sims"))
+    hit = [x for x in studies if str(x["id"]) == str(ref)] or [x for x in studies if x["name"].lower() == str(ref).lower()]
+    if len(hit) != 1:
+        sys.exit(f"clad: {'no' if not hit else 'several'} simulation {ref!r} in {project}. Studies: "
+                 + (", ".join(f"{x['id']}={x['name']}" for x in studies) or "none"))
+    return hit[0]
+
+
+_VAL = re.compile(r"^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?(N|MPa|g)?$", re.I)
+_DIR = re.compile(r"^(push|pull|in|out|[-+]?[xyz]|[-+]?\d*\.?\d+(,[-+]?\d*\.?\d+){2})$", re.I)
+_TARGET = re.compile(r"(face|faces|inst|part|comment|message)[:#]", re.I)
+
+
+def _sim_load(text, kind, default_target):
+    """'face:9 200N push' -> {"kind", "on", "value", "direction"} (the tool's load object)."""
+    toks, on, val, dr = str(text).split(), [], None, None
+    for t in toks:
+        if _VAL.match(t) and val is None and not _TARGET.match(t):
+            val = float(re.sub(r"[A-Za-z]+$", "", t))
+        elif _DIR.match(t) and dr is None and not _TARGET.match(t):
+            dr = t
+        else:
+            on.append(t)
+    target = " ".join(on)
+    if default_target and not _TARGET.search(target) and kind != "gravity":
+        target = (target + " " + default_target).strip()
+    out = {"kind": kind, "on": target}
+    if val is not None:
+        out["value"] = val
+    if dr:
+        out["direction"] = dr
+    return out
+
+
+def _sim_spec(a, update=False):
+    """Command line options -> the sim_setup spec (the same object the designer's tool takes)."""
+    spec = {}
+    if a.name:
+        spec["name"] = a.name
+    if a.type:
+        spec["type"] = a.type
+    if a.bodies:
+        spec["bodies"] = [x for x in a.bodies.split(",") if x]
+    if a.material:
+        spec["materials"] = [({"body": m.split("=", 1)[0], "material": m.split("=", 1)[1]} if "=" in m else {"body": "all", "material": m})
+                             for m in a.material]
+    dt = f"comment:{a.from_comment}" if a.from_comment else None
+    if a.fix:
+        spec["fixtures"] = [{"on": (f if _TARGET.search(f) or not dt else f"{f} {dt}")} for f in a.fix]
+    loads = [_sim_load(x, "force", dt) for x in a.force or []] + [_sim_load(x, "pressure", dt) for x in a.pressure or []]
+    for g in a.gravity or []:
+        loads.append(_sim_load("" if g == "-" else g, "gravity", None))
+    if a.force is not None or a.pressure is not None or a.gravity is not None:
+        spec["loads"] = loads
+    if a.mesh:
+        spec["mesh"] = a.mesh
+    if a.size:
+        spec["element_size"] = a.size
+    for k in ("modes", "fmin", "fmax"):
+        if getattr(a, k) is not None:
+            spec[k] = getattr(a, k)
+    if a.tie:
+        spec["tie"] = True
+    if a.allow_interference:
+        spec["allow_interference"] = True
+    if getattr(a, "mate", None):
+        spec["mates"] = list(a.mate)
+    return spec
+
+
+def _sim_print_setup(r):
+    print(f"study {r['study']} '{r['name']}' ({r['type']}) {'created' if r.get('created') else 'updated'}"
+          f"  {'READY' if r.get('ready') else 'NOT READY'}")
+    for b in r.get("bodies", []):
+        print(f"  body {b}")
+    for b in r.get("bcs", []):
+        print(f"  {b}")
+    for k in ("modal", "note", "contacts", "size"):
+        if r.get(k):
+            print(f"  {k}: {r[k]}")
+    for j in r.get("joints", []):
+        print(f"  {j}")
+    for p in r.get("problems", []):
+        print(f"  PROBLEM: {p}")
+
+
+def _sim_brief(sid, run=None, detail=False):
+    q = f"?detail={'true' if detail else 'false'}" + (f"&run={run}" if run else "")
+    r = die_on_error(call("GET", f"/api/sims/{sid}/brief{q}"))
+    return r["text"], r["error"]
+
+
+def cmd_sim(a):
+    """clad sim list|new|set|show|contacts|run|results PROJECT [STUDY] ..."""
+    args = a.args
+    act = args[0]
+    if len(args) < 2:
+        sys.exit("clad: usage: clad sim list|new|set|show|contacts|run|results PROJECT [STUDY] [options] (see clad --help)")
+    P = args[1]
+    if act == "list":
+        studies = die_on_error(call("GET", f"/api/projects/{P}/sims"))
+        for x in studies or []:
+            r = x.get("last_run")
+            st = "never run" if not r else f"run {r['n']} {r['status']}" + (f", SF {r['safety_factor']}" if r.get("safety_factor") else "") \
+                + (f", f1 {r['freq1']:g} Hz" if r.get("freq1") else "")
+            print(f"{x['id']:>4}  {x['name']}  [{x['type']}, {len(x['bodies'])} bod{'y' if len(x['bodies']) == 1 else 'ies'}, "
+                  f"{x['part']['name']}{', ...' if len(x['bodies']) > 1 else ''}, {x['version'] and 'v' + str(x['version']['num'])}]  {st}"
+                  + ("  (part changed since the last run)" if x.get("part_changed") else ""))
+        if not studies:
+            print("no simulations")
+        return
+    if act == "new":
+        r = die_on_error(call("POST", f"/api/projects/{P}/sims/setup", {"spec": _sim_spec(a)}))
+        _sim_print_setup(r["result"])
+        return
+    if len(args) < 3:
+        sys.exit(f"clad: usage: clad sim {act} PROJECT STUDY")
+    study = _sim_find(P, args[2])
+    sid = study["id"]
+    if act == "set":
+        spec = _sim_spec(a, True)
+        spec["study"] = str(sid)
+        r = die_on_error(call("POST", f"/api/projects/{P}/sims/setup", {"spec": spec}))
+        _sim_print_setup(r["result"])
+    elif act == "show":
+        s = die_on_error(call("GET", f"/api/sims/{sid}"))
+        print(f"study {s['id']} '{s['name']}' ({s['type']}), {len(s['bodies'])} bod{'y' if len(s['bodies']) == 1 else 'ies'}"
+              + (f", {s['modal']['modes']} modes" if s["type"] == "modal" else ""))
+        for b, bi in zip(s["bodies"], s.get("body_info") or [{}] * len(s["bodies"])):
+            mat = b["material"]
+            print(f"  {bi.get('label', b['part'])} {bi.get('name', '')} {'latest' if b['version'] == 'latest' else 'pinned ' + str(b['version'])}"
+                  f" (now v{bi.get('version_num')}) {mat.get('key')}" + (f" knock-down {mat.get('knockdown')}" if mat.get("knockdown") is not None else ""))
+        lab = {bi["id"]: bi["label"] for bi in s.get("body_info") or []}
+        for c in s["bcs"]:
+            extra = (f" {c['magnitude']:g} {'N' if c['kind'] == 'force' else 'MPa' if c['kind'] == 'pressure' else 'g'}"
+                     + (f" {c['dir']}" if c.get("dir") else "")) if c["kind"] != "fixed" else ""
+            print(f"  {c['kind']:<8} {c['name']} on {lab.get(c.get('body'), c.get('body'))}: faces {c['face_ids']} ({c['area']:g} mm2){extra}  [{c.get('status')}]")
+        if s["gravity"]["on"]:
+            print(f"  gravity along {s['gravity']['dir']}")
+        print(f"  mesh {s['mesh']['level']}" + (f", element size {s['mesh']['size']} mm" if s["mesh"]["size"] else "")
+              + (f"; estimate {s['estimate']['elements']} elements, ~{s['estimate']['mem_mb']} MB" if s.get("estimate") else ""))
+        if s.get("contacts"):
+            print(f"  contacts: {sum(1 for c in s['contacts'] if c['enabled'])}/{len(s['contacts'])} on (clad sim contacts to list)")
+        for mt in s.get("mates") or []:
+            print(f"  mate {mt['id']} {mt['type']}: {'joint, free to ' + mt['free'] if mt['effect'] == 'joint' else 'bonded'} [{mt['treatment']}]"
+                  + (f" ({mt['note']})" if mt.get("note") else ""))
+        for c in s.get("checks") or []:
+            print(f"  PROBLEM: {c}")
+        if s.get("problem"):
+            print(f"  PROBLEM: {s['problem']}")
+        for r in s["runs"][:5]:
+            print(f"  run {r['n']}: {r['status']} v{r['version_num']}" + (f" SF {r['safety_factor']}" if r.get("safety_factor") else "")
+                  + (f" ({r['error']})" if r.get("error") and r["status"] == "failed" else ""))
+        if s.get("last_done"):
+            print(_sim_brief(sid)[0])
+        print(f"  window: {PUBLIC}/sim.html#/{P}/{sid}")
+    elif act == "contacts":
+        if getattr(a, "mate", None):
+            die_on_error(call("POST", f"/api/projects/{P}/sims/setup", {"spec": {"study": str(sid), "mates": list(a.mate)}}))
+        if a.off or a.on:
+            s = die_on_error(call("GET", f"/api/sims/{sid}"))
+            off = set(s["contacts_cfg"]["off"]) - set((a.on or "").split(",")) | {x for x in (a.off or "").split(",") if x}
+            die_on_error(call("PATCH", f"/api/sims/{sid}", {"contacts": {"off": sorted(off)}}))
+        s = die_on_error(call("GET", f"/api/sims/{sid}"))
+        lab = {bi["id"]: bi["label"] for bi in s.get("body_info") or []}
+        for c in s.get("contacts") or []:
+            print(f"  {'on ' if c['enabled'] else 'OFF'} {c['id']}: {lab.get(c['a'])} face:{c['fa']} <-> {lab.get(c['b'])} face:{c['fb']} "
+                  f"({c['type']}, {c['area']:g} mm2)"
+                  + (f"  mate {'+'.join(str(i) for i in c['mate']['ids'])} {'+'.join(c['mate']['types'])}: "
+                     + ("JOINT, free" if c["mate"]["joint"] else f"bonded ({c['mate']['treatment']})") if c.get("mate") else ""))
+        if not s.get("contacts"):
+            print("no contacts (single body, or nothing touches)")
+        for c in s.get("floating") or []:
+            print(f"  FLOATING: {lab.get(c, c)}")
+    elif act == "run":
+        r = die_on_error(call("POST", f"/api/sims/{sid}/run"))
+        print(f"started run {r['n']} of '{study['name']}'")
+        if a.wait:
+            t0 = time.time()
+            while True:
+                cur = die_on_error(call("GET", f"/api/sims/{sid}/runs/{r['n']}"))
+                if cur["status"] in ("done", "failed", "cancelled"):
+                    break
+                if time.time() - t0 > 3600:
+                    sys.exit("clad: gave up waiting")
+                time.sleep(1.5)
+            text, _ = _sim_brief(sid, r["n"], a.detail)
+            print(text)
+            if cur["status"] != "done":
+                sys.exit(1)
+    elif act == "results":
+        runs = die_on_error(call("GET", f"/api/sims/{sid}/runs"))
+        run = next((x for x in runs if (a.run is None and x["status"] == "done") or x["n"] == a.run), None)
+        if not run or run["status"] != "done":
+            sys.exit("clad: no finished run" + (f" {a.run}" if a.run else "") + ". Start one with `clad sim run`.")
+        if a.json:
+            print(json.dumps(die_on_error(call("GET", f"/api/sims/{sid}/runs/{run['n']}/results")), indent=1))
+        else:
+            print(_sim_brief(sid, run["n"], a.detail)[0])
+    else:
+        sys.exit(f"clad: unknown sim action {act!r} (list, new, set, show, contacts, run, results)")
+
+
+def _vec3(t, what):
+    try:
+        v = [float(x) for x in t.split(",")]
+        assert len(v) == 3
+        return v
+    except Exception:
+        sys.exit(f"clad: {what} must be x,y,z (use --at=-10,0,5 for negative values)")
+
+
+def cmd_lib(a):
+    """Component library: read, measure and use only (no create/edit/delete; the user adds components in the UI)."""
+    act, rest = a.args[0], a.args[1:]
+    if act in ("list", "search"):
+        q = " ".join(rest) if act == "search" else ""
+        if act == "search" and not q:
+            sys.exit("clad: usage: clad lib search QUERY")
+        path = "/api/library?" + urllib.parse.urlencode({"q": q, **({"folder": a.folder} if a.folder else {})})
+        items = die_on_error(call("GET", path))["items"]
+        if not items:
+            print("no components match")
+        for it in items:
+            size = " x ".join(f"{v:g}" for v in it["size"]) + " mm" if it.get("size") else ""
+            specs = ", ".join(f"{s['key']} {s['value']}{(' ' + s['unit']) if s['unit'] else ''}" for s in it["specs"][:3])
+            print(f"{it['slug']:26} {(it.get('folder_path') or 'Unsorted')[:24]:24} {size:22} {it['name']}" + (f"  [{specs}]" if specs else ""))
+    elif act == "folders":
+        d = die_on_error(call("GET", "/api/library/folders"))
+        kids = {}
+        for f in d["folders"]:
+            kids.setdefault(f["parent_id"], []).append(f)
+
+        def walk(pid, depth):
+            for f in kids.get(pid, []):
+                print(f"{'  ' * depth}{f['name']}  ({f['count']}{', ' + str(f['total']) + ' with subfolders' if f['total'] != f['count'] else ''})")
+                walk(f["id"], depth + 1)
+        print(f"All components  ({d['all']})")
+        walk(None, 1)
+        print(f"  Unsorted  ({d['unsorted']})")
+    elif act == "show" and rest:
+        print(die_on_error(call("GET", f"/api/library/{rest[0]}/summary"))["text"])
+    elif act == "measure" and len(rest) in (2, 3):
+        body = {"a": parse_sel(rest[1]), "b": parse_sel(rest[2]) if len(rest) == 3 else None}
+        r = die_on_error(call("POST", f"/api/library/{rest[0]}/measure", body, timeout=60))
+        print(f"{rest[0]}  A: {fmt_props(r['a'])}")
+        if r.get("b"):
+            print(f"      B: {fmt_props(r['b'])}")
+            print(f"distance {r['distance']:g} mm  (A {r['point_a']} -> B {r['point_b']}, delta {r['delta']})")
+            if r.get("angle_deg") is not None:
+                print(f"angle {r['angle_deg']:g}°" + ("  (parallel)" if r["parallel"] else ""))
+    elif act == "add" and len(rest) == 2:
+        body = {"slug": rest[1], **({"at": _vec3(a.at, "--at")} if a.at else {}), **({"rot": _vec3(a.rot, "--rot")} if a.rot else {}),
+                **({"name": a.name} if a.name else {})}
+        r = die_on_error(call("POST", f"/api/projects/{rest[0]}/library", body))
+        i = r["instance"]
+        print(f"added part {r['part']['slug']} (library, revision {r['part']['library']['rev']}) as instance #{i['id']} {i['name']!r} at {i['at']} rot {i['rot']}")
+    elif act == "download" and len(rest) == 2:
+        req = urllib.request.Request(f"{URL}/api/library/{rest[0]}/step", headers=_headers())
+        try:
+            with urllib.request.urlopen(req, timeout=120) as r, open(rest[1], "wb") as f:
+                f.write(r.read())
+        except urllib.error.HTTPError as e:
+            sys.exit(f"clad: error {e.code}: no such component or revision")
+        print(f"saved {rest[1]}")
+    else:
+        sys.exit("clad: usage: clad lib list [--folder F] | folders | search Q [--folder F] | show SLUG | measure SLUG face:3 [face:7] | "
+                 "add PROJECT SLUG [--at x,y,z] [--rot rx,ry,rz] [--name N] | download SLUG out.step")
+
+
+def cmd_url(a):
+    print(f"{PUBLIC}/#/{a.project}")
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="clad", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("projects").set_defaults(f=cmd_projects)
+    s = sub.add_parser("new"); s.add_argument("name"); s.add_argument("-d", "--desc"); s.set_defaults(f=cmd_new)
+    s = sub.add_parser("delete"); s.add_argument("project"); s.add_argument("--yes", action="store_true"); s.set_defaults(f=cmd_delete)
+    s = sub.add_parser("parts"); s.add_argument("project"); s.set_defaults(f=cmd_parts)
+    s = sub.add_parser("group"); s.add_argument("project"); s.add_argument("group"); s.add_argument("parts", nargs="+")
+    s.set_defaults(f=cmd_group)
+    s = sub.add_parser("part"); s.add_argument("action"); s.add_argument("project"); s.add_argument("name")
+    s.set_defaults(f=cmd_part)
+    s = sub.add_parser("import"); s.add_argument("project"); s.add_argument("files", nargs="+")
+    s.add_argument("--name"); s.add_argument("--no-split", action="store_true")
+    s.set_defaults(f=cmd_import)
+    s = sub.add_parser("asm"); s.add_argument("project"); s.add_argument("args", nargs="*")
+    s.add_argument("--at"); s.add_argument("--rot"); s.add_argument("--name")
+    s.set_defaults(f=cmd_asm)
+    s = sub.add_parser("mate"); s.add_argument("args", nargs="+")
+    s.add_argument("--offset", type=float); s.add_argument("--angle", type=float); s.add_argument("--limits"); s.add_argument("--value")
+    s.add_argument("--flip", action="store_true"); s.add_argument("--rotate", type=float); s.add_argument("--flip-a", action="store_true", dest="flip_a")
+    s.add_argument("--rotate-a", type=float, dest="rotate_a"); s.add_argument("--name"); s.add_argument("--type")
+    s.add_argument("--a", dest="a_ref"); s.add_argument("--b", dest="b_ref"); s.set_defaults(f=cmd_mate)
+    s = sub.add_parser("mates"); s.add_argument("project"); s.set_defaults(f=cmd_mates)
+    s = sub.add_parser("ground"); s.add_argument("project"); s.add_argument("instance", type=int); s.add_argument("--off", action="store_true")
+    s.set_defaults(f=cmd_ground)
+    s = sub.add_parser("build"); s.add_argument("project"); s.add_argument("file")
+    s.add_argument("-m", "--message"); s.add_argument("-a", "--addresses"); s.add_argument("--part"); s.set_defaults(f=cmd_build)
+    s = sub.add_parser("comments"); s.add_argument("project"); s.add_argument("-s", "--status")
+    s.add_argument("--json", action="store_true"); s.add_argument("--part"); s.set_defaults(f=cmd_comments)
+    s = sub.add_parser("reply"); s.add_argument("id", type=int); s.add_argument("text"); s.add_argument("--part"); s.set_defaults(f=cmd_reply)
+    s = sub.add_parser("status"); s.add_argument("id")
+    s.add_argument("status", nargs="?", choices=["open", "addressed", "resolved"]); s.add_argument("--part"); s.set_defaults(f=cmd_status)
+    for name, fn in (("report", cmd_report), ("source", cmd_source)):
+        s = sub.add_parser(name); s.add_argument("project"); s.add_argument("-v", "--version", type=int); s.add_argument("--part"); s.set_defaults(f=fn)
+    s = sub.add_parser("failed"); s.add_argument("project"); s.add_argument("--part"); s.set_defaults(f=cmd_failed)
+    s = sub.add_parser("sim"); s.add_argument("args", nargs="+")
+    s.add_argument("--wait", action="store_true"); s.add_argument("--run", type=int); s.add_argument("--json", action="store_true")
+    s.add_argument("--detail", action="store_true"); s.add_argument("--name"); s.add_argument("--type", choices=["static", "modal"])
+    s.add_argument("--bodies"); s.add_argument("--material", action="append"); s.add_argument("--fix", action="append")
+    s.add_argument("--force", action="append"); s.add_argument("--pressure", action="append")
+    s.add_argument("--gravity", action="append", nargs="?", const="-")
+    s.add_argument("--mesh", choices=["coarse", "medium", "fine"]); s.add_argument("--size", type=float)
+    s.add_argument("--modes", type=int); s.add_argument("--fmin", type=float); s.add_argument("--fmax", type=float)
+    s.add_argument("--from-comment", type=int); s.add_argument("--tie", action="store_true")
+    s.add_argument("--allow-interference", action="store_true"); s.add_argument("--off"); s.add_argument("--on")
+    s.add_argument("--mate", action="append")
+    s.set_defaults(f=cmd_sim)
+    s = sub.add_parser("lib"); s.add_argument("args", nargs="+"); s.add_argument("--folder"); s.add_argument("--category", dest="folder")
+    s.add_argument("--at"); s.add_argument("--rot"); s.add_argument("--name"); s.set_defaults(f=cmd_lib)
+    s = sub.add_parser("url"); s.add_argument("project"); s.set_defaults(f=cmd_url)
+    s = sub.add_parser("inbox"); s.add_argument("project", nargs="?"); s.set_defaults(f=cmd_inbox)
+    s = sub.add_parser("batches"); s.add_argument("project"); s.set_defaults(f=cmd_batches)
+    s = sub.add_parser("batch"); s.add_argument("project"); s.add_argument("id", type=int); s.set_defaults(f=cmd_batch)
+    s = sub.add_parser("say"); s.add_argument("project"); s.add_argument("text"); s.set_defaults(f=cmd_say)
+    s = sub.add_parser("ask"); s.add_argument("project"); s.add_argument("question")
+    s.add_argument("-o", "--option", action="append"); s.add_argument("--comment", type=int); s.add_argument("--part")
+    s.add_argument("--wait", type=int, metavar="SECONDS"); s.set_defaults(f=cmd_ask)
+    s = sub.add_parser("wait"); s.add_argument("-p", "--project"); s.add_argument("-t", "--timeout", type=int, default=60)
+    s.set_defaults(f=cmd_wait)
+    s = sub.add_parser("activity"); s.add_argument("project"); s.add_argument("text", nargs="?")
+    s.add_argument("--clear", action="store_true"); s.add_argument("--done", action="store_true")
+    s.add_argument("--part"); s.add_argument("--comments"); s.set_defaults(f=cmd_activity)
+    s = sub.add_parser("measure"); s.add_argument("project"); s.add_argument("a"); s.add_argument("b", nargs="?")
+    s.add_argument("-v", "--version", type=int); s.add_argument("--part"); s.set_defaults(f=cmd_measure)
+    a = ap.parse_args()
+    if a.cmd not in ("wait", "activity", "build"):      # those send their own presence updates
+        heartbeat(getattr(a, "project", None))
+    a.f(a)
+
+
+if __name__ == "__main__":
+    main()

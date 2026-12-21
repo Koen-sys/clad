@@ -1,0 +1,25 @@
+/* Snip: screenshot of a preset box -> chat composer */
+#snipseg{position:relative}
+#snipbtn svg{width:15px;height:15px;vertical-align:-3px;margin-right:4px}
+#snipbtn.on{background:var(--acc);color:var(--on-acc)}
+#snipmore{padding:3px 6px}
+.snipmenu{position:fixed;z-index:60;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:4px;box-shadow:0 6px 24px #0005;display:flex;flex-direction:column;min-width:130px}
+.snipmenu button{border:0;background:none;text-align:left;padding:5px 12px;white-space:nowrap}.snipmenu button:hover{background:var(--chip)}
+.snipmenu[hidden]{display:none}
+.snip-ov{position:absolute;z-index:9;overflow:hidden;cursor:crosshair;touch-action:none;user-select:none}
+.snip-ov .sn-help{position:absolute;left:50%;top:14px;transform:translateX(-50%);background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:4px 14px;font-size:12px;box-shadow:0 2px 10px #0004;pointer-events:none;white-space:nowrap}
+.snip-ov .sn-box{position:absolute;border:2px solid var(--acc);box-shadow:0 0 0 9999px rgba(0,0,0,.45);cursor:move}
+.snip-ov .sn-box i{position:absolute;width:10px;height:10px;background:var(--sand);border:2px solid var(--acc);border-radius:2px;margin:-6px 0 0 -6px}
+.snip-ov .sn-box i[data-h=n]{left:50%;top:0;cursor:ns-resize}.snip-ov .sn-box i[data-h=s]{left:50%;top:100%;cursor:ns-resize}
+.snip-ov .sn-box i[data-h=w]{left:0;top:50%;cursor:ew-resize}.snip-ov .sn-box i[data-h=e]{left:100%;top:50%;cursor:ew-resize}
+.snip-ov .sn-box i[data-h=nw]{left:0;top:0;cursor:nwse-resize}.snip-ov .sn-box i[data-h=se]{left:100%;top:100%;cursor:nwse-resize}
+.snip-ov .sn-box i[data-h=ne]{left:100%;top:0;cursor:nesw-resize}.snip-ov .sn-box i[data-h=sw]{left:0;top:100%;cursor:nesw-resize}
+.snip-ov .sn-size{position:absolute;left:0;top:-24px;background:var(--acc);color:var(--on-acc);font-size:11px;padding:1px 7px;border-radius:4px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.snip-ov .sn-size.in{top:4px;left:4px}
+.snip-ov .sn-acts{position:absolute;right:0;top:calc(100% + 8px);display:flex;gap:6px;cursor:default}
+.snip-ov .sn-acts.up{top:auto;bottom:calc(100% + 8px)}
+.snip-ov .sn-acts.in{top:auto;bottom:6px;right:6px}
+.snip-toast{position:fixed;left:50%;bottom:64px;transform:translateX(-50%);z-index:81;background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:10px;padding:8px 12px;display:flex;gap:10px;align-items:center;box-shadow:0 6px 24px #0006;font-size:13px}
+.snip-toast img{height:38px;max-width:70px;object-fit:cover;border-radius:4px;border:1px solid var(--line)}
+.snip-toast button{font-size:12px;padding:2px 9px}
+.snip-toast[hidden]{display:none}

@@ -1,0 +1,26 @@
+/* Edit tray: one comment being edited, docked above the Edits section */
+#edtray{flex:none;border-top:2px solid var(--acc2);background:var(--panel);padding:8px 12px;display:flex;flex-direction:column;gap:6px;max-height:55%;overflow-y:auto;box-shadow:0 -4px 10px #0000001a}
+#edtray[hidden]{display:none}
+#edtray .et-hd{display:flex;align-items:center;gap:6px}
+#edtray .num{background:var(--acc2);color:var(--on-acc);border-radius:8px;padding:0 6px;font-weight:700;font-size:12px}
+#edtray .et-where{font-size:11px;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#edtray .et-x{border:0;background:none;padding:0 6px;font-size:16px;line-height:1;color:var(--mute)}
+#edtray .et-sel{display:flex;flex-wrap:wrap;gap:4px;font-size:11px;align-items:center}
+#edtray .et-sel .chip{background:var(--chip);color:var(--fg);cursor:default}
+#edtray .et-keep{font-size:10px;font-style:italic}
+#edtray .et-text{min-height:54px;max-height:22vh;font-size:13px}
+#edtray .et-imgs:empty{display:none}
+#edtray .et-imgs .thumb img{height:44px;width:44px;max-width:none;margin:0;cursor:zoom-in;object-fit:cover;border:1px solid var(--line);border-radius:6px}
+#edtray .et-note{font-size:11px}
+#edtray .et-acts{gap:6px}
+#edtray .et-acts button{font-size:12px;padding:3px 10px}
+#edtray .et-add{border-style:dashed}
+#edtray .et-del:hover{color:var(--err);border-color:var(--err)}
+.cm.editing{border-color:var(--acc2);box-shadow:0 0 0 1px var(--acc2)}
+.cm .edmark{font-style:normal;color:var(--warn)}
+.ed-row.editing{outline:2px solid var(--acc2)}
+#edtray .et-sel .chip b{margin-left:2px;font-size:13px;line-height:1}
+#edtray .et-sel .chip b:hover{color:var(--err)}
+#edtray .et-pickrow{display:flex;gap:8px;align-items:center;font-size:12px}
+#edtray .et-pick{display:inline-flex;gap:4px;align-items:center;cursor:pointer;font-weight:600}
+#edtray .et-pickhint{font-size:11px}

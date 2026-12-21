@@ -1,0 +1,29 @@
+# Portainer stack: Clad (3D part review for Claude-made designs)
+services:
+  clad:
+    build: .
+    image: clad:latest
+    container_name: clad
+    restart: unless-stopped
+    stop_grace_period: 180s                            # lets a running build finish on stop (build timeout + 30 s)
+    ports:
+      - "${HOST_PORT:-8801}:8801"
+    environment:
+      CLAD_BUILD_TIMEOUT: "${CLAD_BUILD_TIMEOUT:-120}"
+      CLAD_BUILD_MEM_MB: "${CLAD_BUILD_MEM_MB:-4096}"
+      CLAD_TRUST_LOOPBACK: "0"                       # no implicit admin for local requests; the CLI uses /data/service.token
+      CLAD_SIGNUP: "${CLAD_SIGNUP:-open}"            # open | closed (first account is always allowed and becomes admin)
+      CLAD_SECURE_COOKIES: "${CLAD_SECURE_COOKIES:-0}"   # 1 when served over HTTPS
+      CLAD_SECRET_KEY: "${CLAD_SECRET_KEY:-}"        # optional Fernet key; empty = generated in /data/secret.key
+    volumes:
+      - clad-data:/data
+    pids_limit: 1024                                   # no systemd scope in a container: this bounds fork bombs
+    # No `privileged`, no extra capabilities: the build sandbox (Landlock + seccomp) needs none. Docker's default
+    # seccomp profile must allow the landlock_* syscalls (444-446); on an engine whose profile lacks them the builds
+    # fail with "sandbox unavailable" (use a newer engine/profile, or CLAD_SANDBOX=off at your own risk).
+    deploy:
+      resources:
+        limits:
+          memory: 5g
+volumes:
+  clad-data:

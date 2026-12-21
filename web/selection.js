@@ -1,0 +1,140 @@
+// Selection / hover visuals (face fill + outline, Line2 edges, round vertex dots) and the "Claude is working" rim glow.
+import * as THREE from 'three';
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+
+export const STYLE = {
+  sel: { color: 0xf4a27c, fill: 0.26, face: 2.2, edge: 3.4, dot: 12 },
+  hover: { color: 0xffb592, fill: 0.2, face: 1.6, edge: 2.4, dot: 10 },
+  comment: { color: 0xff6b3d, fill: 0.26, face: 2.2, edge: 3.4, dot: 12 },
+  check: { color: 0xdc2626, fill: 0.3, face: 2.2, edge: 3.4, dot: 12 },
+};
+
+const lineMats = new Set();
+export function lineMaterial(color, width, opts = {}) {
+  const m = new LineMaterial({ color, linewidth: width, worldUnits: false, ...opts });
+  lineMats.add(m); return m;
+}
+export function disposeLineMat(m) { lineMats.delete(m); m.dispose(); }
+export function setLineResolution(w, h) { for (const m of lineMats) m.resolution.set(w, h); }
+export function segGeometry(positions) { const g = new LineSegmentsGeometry(); g.setPositions(positions); return g; }
+
+let dotTex = null;
+function dotTexture() {
+  if (dotTex) return dotTex;
+  const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d');
+  x.fillStyle = '#fff'; x.beginPath(); x.arc(32, 32, 30, 0, 7); x.fill();
+  dotTex = new THREE.CanvasTexture(c); return dotTex;
+}
+
+// boundary segments of one face (edges used by exactly one of its triangles), cached per geometry+face
+const boundaryCache = new WeakMap();
+function faceBoundary(geo, mesh, fid) {
+  let m = boundaryCache.get(geo); if (!m) boundaryCache.set(geo, m = new Map());
+  if (m.has(fid)) return m.get(fid);
+  const [start, count] = mesh.faceRanges[fid], idx = geo.index.array, pos = geo.attributes.position.array;
+  const cnt = new Map(), key = (a, b) => a < b ? a * 4294967296 + b : b * 4294967296 + a;
+  // positions can be duplicated per vertex; weld by coordinates so the shared edges cancel
+  const weld = new Map(), wid = v => { const k = `${pos[v * 3].toFixed(4)},${pos[v * 3 + 1].toFixed(4)},${pos[v * 3 + 2].toFixed(4)}`; let i = weld.get(k); if (i == null) weld.set(k, i = weld.size); return i; };
+  const tris = [];
+  for (let t = start; t < start + count; t++) {
+    const v = [idx[t * 3], idx[t * 3 + 1], idx[t * 3 + 2]], w = v.map(wid);
+    for (let k = 0; k < 3; k++) { const a = w[k], b = w[(k + 1) % 3], kk = key(a, b); const e = cnt.get(kk); if (e) e.n++; else cnt.set(kk, { n: 1, a: v[k], b: v[(k + 1) % 3] }); }
+  }
+  const out = [];
+  for (const e of cnt.values()) if (e.n === 1) out.push(pos[e.a * 3], pos[e.a * 3 + 1], pos[e.a * 3 + 2], pos[e.b * 3], pos[e.b * 3 + 1], pos[e.b * 3 + 2]);
+  const res = new Float32Array(out); m.set(fid, res); return res;
+}
+function faceGeometry(geo, mesh, fid) {
+  const [start, count] = mesh.faceRanges[fid], idx = geo.index.array, pos = geo.attributes.position.array;
+  const p = new Float32Array(count * 9);
+  for (let t = 0; t < count; t++) for (let k = 0; k < 3; k++) { const v = idx[(start + t) * 3 + k]; p.set(pos.subarray(v * 3, v * 3 + 3), t * 9 + k * 3); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); return g;
+}
+
+// Draws into `group` (cleared by the caller). Each target: { geo, mesh, matrix }.
+export class Overlay {
+  constructor(group, planes) { this.group = group; this.planes = planes; this.items = []; }
+  clear() {
+    for (const o of this.items) { o.parent?.remove(o); if (o.userData.ownGeo) o.geometry.dispose(); if (o.material) o.userData.line ? disposeLineMat(o.material) : o.material.dispose(); }
+    this.items = []; this.group.clear();
+  }
+  place(obj, matrix) { if (matrix) { obj.matrixAutoUpdate = false; obj.matrix.copy(matrix); } this.group.add(obj); this.items.push(obj); return obj; }
+  lines(arr, style, width, matrix, order = 6) {
+    if (!arr.length) return;
+    const o = new LineSegments2(segGeometry(arr), lineMaterial(style.color, width, { clippingPlanes: this.planes(), transparent: true }));
+    o.userData = { ownGeo: true, line: true }; o.renderOrder = order; o.raycast = () => {};
+    this.place(o, matrix);
+  }
+  face(t, fid, style, matrix) {
+    if (!t.mesh.faceRanges[fid]) return;
+    const f = new THREE.Mesh(faceGeometry(t.geo, t.mesh, fid), new THREE.MeshBasicMaterial({ color: style.color, transparent: true, opacity: style.fill,
+      depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, clippingPlanes: this.planes() }));
+    f.userData = { ownGeo: true }; f.renderOrder = 4; f.raycast = () => {};
+    this.place(f, matrix);
+    this.lines(faceBoundary(t.geo, t.mesh, fid), style, style.face, matrix);
+  }
+  // a whole part / instance: tinted fill over the whole mesh + all its feature edges as outline
+  part(t, style, matrix) {
+    if (!t.geo) return;
+    const f = new THREE.Mesh(t.geo, new THREE.MeshBasicMaterial({ color: style.color, transparent: true, opacity: style.fill * 0.8,
+      depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, clippingPlanes: this.planes() }));
+    f.renderOrder = 4; f.raycast = () => {};
+    this.place(f, matrix);
+    const a = [];
+    for (const e of t.mesh.edges || []) for (let i = 0; i < e.points.length - 1; i++) a.push(...e.points[i], ...e.points[i + 1]);
+    this.lines(new Float32Array(a), style, style.face, matrix, 7);
+  }
+  edge(t, id, style, matrix) {
+    const e = t.mesh.edges[id]; if (!e) return;
+    const a = []; for (let i = 0; i < e.points.length - 1; i++) a.push(...e.points[i], ...e.points[i + 1]);
+    this.lines(new Float32Array(a), style, style.edge, matrix, 7);
+  }
+  dot(p, style, matrix) {
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+    const o = new THREE.Points(g, new THREE.PointsMaterial({ color: style.color, size: style.dot, sizeAttenuation: false, map: dotTexture(), alphaTest: 0.5,
+      transparent: true, clippingPlanes: this.planes() }));
+    o.userData = { ownGeo: true }; o.renderOrder = 8; o.raycast = () => {};
+    this.place(o, matrix);
+  }
+  // s: a selection-like object {kind,id,point,local}; t: target for its mesh; matrix: local->world
+  draw(s, t, style, matrix) {
+    if (!t) return;
+    if (s.kind === 'part') this.part(t, style, matrix);
+    else if (s.kind === 'face') this.face(t, s.id, style, matrix);
+    else if (s.kind === 'point') { this.face(t, s.id, { ...style, fill: style.fill * 0.5 }, matrix); const p = s.local || s.point; if (p) this.dot(p, style, matrix && matrix); }
+    else if (s.kind === 'edge') this.edge(t, s.id, style, matrix);
+    else if (s.kind === 'vertex') { const p = t.mesh.vertices[s.id]?.pos || s.local; if (p) this.dot(p, style, matrix); }
+  }
+}
+
+// ---------------------------------------------------------------- working glow: fresnel rim light (no postprocessing)
+export const glowUniforms = { uK: { value: 0.8 }, uColor: { value: new THREE.Color(0xf4a27c) } };
+export function glowMaterial(planes) {
+  const m = new THREE.ShaderMaterial({
+    uniforms: glowUniforms, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, clipping: true,
+    polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, clippingPlanes: planes,
+    vertexShader: `#include <common>
+      #include <clipping_planes_pars_vertex>
+      varying vec3 vN; varying vec3 vV;
+      void main(){ vec4 mvPosition = modelViewMatrix * vec4(position,1.0); vN = normalize(normalMatrix * normal); vV = -mvPosition.xyz;
+        gl_Position = projectionMatrix * mvPosition;
+        #include <clipping_planes_vertex>
+      }`,
+    fragmentShader: `#include <common>
+      #include <clipping_planes_pars_fragment>
+      uniform float uK; uniform vec3 uColor; varying vec3 vN; varying vec3 vV;
+      void main(){
+        #include <clipping_planes_fragment>
+        float f = 1.0 - abs(dot(normalize(vN), normalize(vV)));
+        float rim = pow(f, 1.4);
+        float a = (0.10 + 1.0 * rim) * uK * 0.6;
+        gl_FragColor = vec4(uColor * a, a);
+      }`,
+  });
+  return m;
+}
+export function glowTick(reduced) {
+  glowUniforms.uK.value = reduced ? 0.8 : 0.55 + 0.45 * (0.5 + 0.5 * Math.sin(performance.now() / 1000 * (2 * Math.PI / 1.6)));
+}

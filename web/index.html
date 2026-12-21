@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0B0D10">
+<title>Clad</title>
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<script src="/nopaste.js"></script>
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/account.css">
+<link rel="stylesheet" href="/live.css">
+<link rel="stylesheet" href="/edits.css">
+<link rel="stylesheet" href="/edittray.css">
+<link rel="stylesheet" href="/deleteproject.css">
+<link rel="stylesheet" href="/polish.css">
+<link rel="stylesheet" href="/snip.css">
+<link rel="stylesheet" href="/library.css">
+<script type="importmap">{"imports":{"three":"/vendor/three.module.js","three/addons/":"/vendor/"}}</script>
+</head>
+<body>
+<header id="top">
+  <a href="#/" class="brand"><img src="/logo.png" alt="">Clad</a>
+  <span id="crumb"></span>
+  <span class="spacer"></span>
+  <span id="buildinfo" class="mute"></span>
+  <span id="usermenu"></span>
+  <span id="pill" class="pill off" title="Claude connection"><i></i><span>Not connected</span></span>
+</header>
+
+<!-- Project list -->
+<main id="home" hidden>
+  <div class="home-wrap">
+    <div id="presence" class="pcard off"><i></i><div><b>Not connected</b><div class="mute">Open Claude Code on the VM and ask it to watch Clad (it runs <code>clad wait</code>)</div></div></div>
+    <div class="row" style="margin-bottom:16px"><h1 class="grow" style="margin:0">Recent projects</h1>
+      <button id="importbtn" class="primary" title="Create a project from STEP files">Import STEP</button>
+      <input type="file" id="importfile" accept=".step,.stp,.STEP,.STP" multiple hidden></div>
+    <div class="mute" style="margin-top:-6px">Tip: drag a .step file anywhere on this page to create a project from it.</div>
+    <div id="projlist" class="cards"></div>
+    <h3 style="margin-top:28px">New project</h3>
+    <form id="newproj" class="npform">
+      <input id="newname" placeholder="Project name" required>
+      <input id="newdesc" placeholder="Description (optional)">
+      <button>Create</button>
+    </form>
+  </div>
+</main>
+
+<!-- Project view -->
+<main id="proj" hidden>
+  <aside id="left">
+   <div id="lp-asm" hidden>
+    <section id="checksec">
+      <div class="row"><h3 class="grow">Check</h3><button id="runcheck" title="Interference check">Run check</button></div>
+      <ul id="icheck"><li class="mute">Not run yet</li></ul>
+    </section>
+    <section id="partsec">
+      <h3>Parts</h3>
+      <div class="ptools">
+        <button id="importplate" title="Import STEP files into this project">Import STEP</button>
+        <button id="newpart" title="Add an empty script part">+ Part</button>
+        <button id="isobtn" title="Hide all other instances">Isolate</button>
+        <button id="showall" title="Show every instance">Show all</button>
+        <input type="file" id="importfile2" accept=".step,.stp,.STEP,.STP" multiple hidden></div>
+      <div id="partslist"></div>
+    </section>
+   </div>
+   <div id="lp-part">
+    <section>
+      <h3>Versions</h3>
+      <ol id="versions"></ol>
+    </section>
+    <section>
+      <h3>Part</h3>
+      <div id="stats" class="kv"></div>
+      <div id="tokrow" class="tokrow" hidden><span>Tokens</span><span id="tokval"></span></div>
+      <div id="downloads" class="dl"></div>
+      <button id="tolibbtn" class="tolib" title="Save this part's current version as a new component in the library" hidden>Save to library</button>
+    </section>
+   </div>
+  </aside>
+
+  <div id="center">
+    <div id="asmbar" hidden>
+      <span class="spacer"></span>
+      <span class="mute">Export assembly:</span><span class="dl" id="asmexport"></span>
+    </div>
+    <div id="toolbar">
+      <div class="seg" id="modes">
+        <button data-mode="face" title="Select faces (1)" class="on">Face</button>
+        <button data-mode="edge" title="Select edges (2 or E)">Edge</button>
+        <button data-mode="vertex" title="Select vertices (3 or V)">Vertex</button>
+        <button data-mode="point" title="Pick any surface point (4 or P)">Point</button>
+        <button data-mode="part" title="Select a whole part / instance (5)">Part</button>
+      </div>
+      <div class="seg">
+        <button id="secbtn" title="Section view (S): move and tilt the plane in the 3D view">Section</button>
+      </div>
+      <div class="seg">
+        <button id="edgebtn" class="on" title="Show edges">Edges</button>
+      </div>
+      <div class="seg">
+        <button id="measbtn" title="Measure (M)">Measure</button>
+        <button id="dimbtn" title="Show overall dimensions">Dimensions</button>
+      </div>
+      <div class="seg">
+        <button data-view="iso">Iso</button><button data-view="top">Top</button>
+        <button data-view="front">Front</button><button data-view="right">Right</button>
+        <button data-view="fit" title="Zoom to fit (F)">Fit</button>
+      </div>
+    </div>
+    <div id="viewport">
+      <canvas id="c"></canvas>
+      <div id="pins"></div>
+      <div id="tip" hidden></div>
+      <div id="banner" hidden></div>
+      <div id="dims"></div>
+      <div id="measpanel" hidden></div>
+      <div id="hint" class="mute">Click to select · Shift+click adds to selection · Esc clears</div>
+    </div>
+  </div>
+
+  <aside id="right">
+    <div id="tabs"><button data-tab="chat" class="on">Chat<span id="unread" class="ubadge" hidden></span></button><button data-tab="comments">Edits</button></div>
+    <div id="tab-chat" class="tabbody">
+      <div id="msgs"></div>
+      <div id="cstatus" class="mute"></div>
+      <div id="cwarn" hidden>Claude isn't connected. Your message will wait until a Claude session checks in.</div>
+      <div id="chatcomp">
+        <label id="attachrow" hidden><input type="checkbox" id="attach" checked> <span id="attachlbl"></span></label>
+        <textarea id="mtext" placeholder="Message Claude… (Enter sends, Shift+Enter newline)"></textarea>
+        <div class="row"><span class="spacer"></span><button id="msend" class="primary">Send</button></div>
+      </div>
+    </div>
+    <div id="tab-comments" class="tabbody" hidden>
+    <section id="composer">
+      <h3>New comment</h3>
+      <div id="selchips"><span class="mute">Nothing selected: comment applies to the whole part</span></div>
+      <textarea id="ctext" placeholder="What should change? (Ctrl+Enter adds it to the edits)"></textarea>
+      <div id="cimgs" class="thumbs" hidden></div><input type="file" id="cfile" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
+      <div class="row"><button id="cattach" type="button" title="Attach images (or paste / drop them, or snip with C)">Attach image</button><span class="spacer"></span><button id="cnow" title="Send only this edit to Claude right away">Send now</button><button id="cpost" class="primary" title="Collect it in the Edits tray (Ctrl+Enter)">Add to edits</button></div>
+    </section>
+    <div id="editsmount"></div>
+    </div>
+  </aside>
+</main>
+<div id="dropov" hidden><div></div></div>
+<div id="busy" hidden><div class="spin"></div><span></span></div>
+<div id="toast" hidden></div>
+<div id="lightbox" hidden><img alt=""></div>
+<script type="module" src="/login.js"></script>
+<script type="module" src="/settings.js"></script>
+<script type="module" src="/newproject.js"></script>
+<script type="module" src="/deleteproject.js"></script>
+<script type="module" src="/edits.js"></script>
+<script type="module" src="/edittray.js"></script>
+<script type="module" src="/library.js"></script>
+<script type="module" src="/app.js"></script>
+<script type="module" src="/live.js"></script>
+<script type="module" src="/chatux.js"></script>
+<script type="module" src="/snip.js"></script>
+<script type="module" src="/simentry.js"></script>
+</body>
+</html>

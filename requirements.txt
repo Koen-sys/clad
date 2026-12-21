@@ -1,0 +1,11 @@
+build123d==0.15.0
+fastapi==0.168.3
+uvicorn==0.58.0
+python-multipart==0.0.37
+trimesh==5.2.5
+numpy==2.5.5
+rtree==1.4.1
+pydantic==2.14.4
+anthropic==2.23.0
+cryptography==51.0.1
+gmsh==5.0.0

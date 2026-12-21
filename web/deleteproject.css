@@ -1,0 +1,14 @@
+/* project delete menu + modal */
+a.card.proj{position:relative}
+.pmore{border:1px solid transparent;background:none;padding:0 8px;line-height:24px;font-size:18px;border-radius:6px;color:var(--mute)}
+.pmore:hover{border-color:var(--line);color:var(--fg)}
+a.card.proj .pmore{position:absolute;top:8px;right:8px;z-index:2;background:var(--panel)}
+.pmenu{position:fixed;z-index:60;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:4px;box-shadow:0 6px 24px #0003;min-width:160px}
+.pmenu button{display:block;width:100%;text-align:left;border:0;background:none;padding:6px 10px;border-radius:5px}
+.pmenu button:hover{background:var(--chip)}
+.pmenu button.danger{color:var(--err);background:none;border-color:transparent}.pmenu button.danger:hover{background:color-mix(in srgb,var(--err) 14%,transparent)}
+.dangerbtn{background:var(--err)!important;color:var(--on-acc)!important;border-color:var(--err)!important}
+.dangerbtn:disabled{opacity:.4}
+.umproj{display:flex;flex-direction:column;gap:2px}.umproj hr{border:0;border-top:1px solid var(--line);margin:4px 0;width:100%}
+.umhead{padding:2px 6px;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.umenu .umdanger{color:var(--err)}.umenu .umdanger:hover{background:color-mix(in srgb,var(--err) 14%,transparent)}

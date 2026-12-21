@@ -1,0 +1,69 @@
+/* Edit batches (contract 8) */
+.pin.draft{background:var(--raise);border:1.5px dashed var(--acc);box-shadow:0 1px 3px #0005}
+#edits{flex:none;border-top:2px solid var(--acc2);background:var(--panel);padding:8px 12px;display:flex;flex-direction:column;gap:6px;max-height:42%}
+#edits[hidden]{display:none}
+#edits .ed-hd{display:flex;align-items:center;gap:6px;cursor:pointer}
+#edits .ed-hd .spacer{flex:1}
+#edits .ed-hd button{border:0;background:none;padding:0 4px}
+#edits .ed-sub{font-size:11px}
+#edits .ed-body{display:flex;flex-direction:column;gap:6px;min-height:0}
+#edits.shut .ed-body{display:none}
+#edits .ed-list{overflow-y:auto;min-height:0;max-height:20vh;display:flex;flex-direction:column;gap:4px}
+.ed-row{display:flex;align-items:flex-start;gap:6px;padding:4px 6px;border:1px dashed var(--line);border-radius:6px;cursor:pointer;font-size:12px}
+.ed-row.focus{outline:2px solid var(--fg)}
+.ed-row .num{background:var(--raise);color:var(--fg);border-radius:9px;min-width:18px;text-align:center;font-weight:700;font-size:11px;padding:0 4px}
+.ed-where{color:var(--mute);white-space:nowrap;max-width:35%;overflow:hidden;text-overflow:ellipsis}
+.ed-txt{flex:1;min-width:0;word-break:break-word}
+.ed-txt textarea{width:100%;min-height:36px;font-size:12px}
+.ed-row button{border:0;background:none;padding:0 4px;cursor:pointer;color:var(--mute)}
+.ed-row .ed-del:hover{color:var(--err)}
+#edits .ed-note{width:100%;box-sizing:border-box}
+#edits .ed-send{width:100%}
+.batchcard{min-width:70%}
+.batchcard .bc-t{font-weight:600}
+.batchcard .bc-note{font-size:12px;color:var(--mute);margin:2px 0}
+.batchcard .bc-row{display:flex;gap:6px;font-size:12px;align-items:baseline;margin-top:3px}
+.batchcard .bc-row .num{background:var(--raise);color:var(--fg);border-radius:9px;min-width:18px;text-align:center;font-weight:700;font-size:11px;padding:0 4px}
+.batchcard .bc-x{flex:1;min-width:0}.batchcard .bc-w{color:var(--mute)}
+.batchcard .bc-st{font-size:11px;color:var(--mute)}.batchcard .bc-row.addressed .bc-st,.batchcard .bc-row.resolved .bc-st{color:var(--ok)}
+.batchcard .bc-prog{height:4px;background:var(--line);border-radius:2px;margin-top:6px;overflow:hidden}
+.batchcard .bc-prog i{display:block;height:100%;width:0;background:var(--acc);transition:width .3s}
+.batchcard.done{border-color:var(--ok)}.batchcard.done .bc-prog i{background:var(--ok)}.batchcard.done .bc-s{color:var(--ok)}
+.ed-row{flex-wrap:wrap}.ed-imgs{flex-basis:100%;margin:2px 0 0 24px;align-items:center}
+.ed-imgs .thumb img,.cthumbs .thumb img,.bc-imgs .thumb img{height:44px;width:44px;max-width:none;margin:0;cursor:zoom-in;object-fit:cover;border:1px solid var(--line);border-radius:6px}
+.ed-imgs .ed-add{font-size:11px;border:1px dashed var(--mute);border-radius:6px;padding:2px 6px}
+.batchcard .bc-row{flex-wrap:wrap}.bc-imgs{flex-basis:100%;margin-left:24px}
+#cimgs .thumb img{height:56px;width:56px;max-width:none;margin:0;cursor:zoom-in}
+
+/* Edits panel (contract 14): takes the space of the old Comments list */
+#edits{flex:1;min-height:0;max-height:none;padding:0;gap:0;border-top:1px solid var(--line)}
+#edits[hidden],#edits [hidden]{display:none!important}
+#edits .ed-hd{padding:8px 12px 4px;cursor:default;flex:none}
+#edits .ed-scroll{flex:1;min-height:0;overflow-y:auto;padding:0 12px 12px;display:flex;flex-direction:column;gap:10px}
+#edits .ed-sec{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--mute);margin:6px 0 4px;font-weight:600}
+#edits .ed-sec .mute{text-transform:none;letter-spacing:0;font-weight:400}
+#edits .ed-list{overflow:visible;max-height:none}
+#edits .ed-empty{font-size:12px;padding:4px 0}
+#edits .ed-sendbox{display:flex;flex-direction:column;gap:6px;margin-top:6px}
+#edits .ed-why{font-size:12px}
+#edits .ed-card{border:1px solid var(--acc2);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:6px;background:color-mix(in srgb,var(--acc2) 6%,var(--panel))}
+#edits .ed-card.stuck{border-color:var(--warn)}
+#edits .ed-ch{display:flex;gap:8px;align-items:center}#edits .ed-ch .spacer,#edits .ed-bs .spacer{flex:1}
+#edits .ed-bar{height:5px;background:var(--line);border-radius:3px;overflow:hidden}
+#edits .ed-bar i{display:block;height:100%;background:var(--acc);transition:width .4s}
+#edits .ed-bs{display:flex;font-size:12px;color:var(--mute)}
+#edits .ed-stop{font-size:12px;color:var(--mute);text-decoration:underline;cursor:pointer}
+#edits .ed-stuck{font-size:12px;color:var(--warn);font-weight:600}
+#edits .ed-rows{display:flex;flex-direction:column;gap:4px}
+#edits .ed-rows .ed-row,#edits .ed-hrow .ed-row{border-style:solid;border-color:var(--line)}
+#edits .ed-row .ed-st{font-size:11px;color:var(--mute);max-width:46%;text-align:right;overflow-wrap:anywhere}
+#edits .ed-row.st-done .ed-st{color:var(--ok)}#edits .ed-row.st-asked .ed-st{color:var(--warn)}
+#edits .ed-row .cwork{flex-basis:100%;margin:0 0 0 24px}
+#edits .ed-row .edmark{font-style:normal;color:var(--warn)}
+#edits details.ed-h{border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin-bottom:6px}
+#edits details.ed-h summary{cursor:pointer;font-size:12px}
+#edits .ed-bnote{font-size:12px;margin:4px 0}
+#edits .ed-hrow{margin-top:6px}
+#edits .ed-rep{font-size:12px;border-left:2px solid var(--line);padding-left:8px;margin:4px 0 0 24px}
+#edits .ed-rep b.claude{color:var(--acc2)}
+#edits .ed-acts{display:flex;gap:4px;margin:4px 0 0 24px}#edits .ed-acts button{font-size:12px;padding:2px 8px}

@@ -1,0 +1,89 @@
+/* Component library (contract 13) */
+.toplink{color:var(--acc);text-decoration:none;font-weight:600}
+.toplink:hover{text-decoration:underline}
+#home .btnlink{border:1px solid var(--line);color:var(--fg);background:var(--panel);padding:4px 10px;border-radius:6px;line-height:inherit}   /* same size as the buttons next to it */
+#home .btnlink:hover{border-color:var(--acc)}
+#lib{overflow:hidden;display:flex;flex-direction:column;min-height:0}
+#lib[hidden]{display:none}
+.libwrap{flex:1;min-height:0;display:flex;flex-direction:column;max-width:1500px;width:100%;margin:0 auto;padding:16px 20px 0}
+.libbar{display:flex;gap:8px;align-items:center;flex:none;flex-wrap:wrap}
+.libbar h1{margin:0}
+.libbar input[type=search]{width:min(320px,40vw);padding:6px 10px}
+.libsub{margin:6px 0 4px;flex:none;font-size:13px}
+.libcards{flex:1;min-height:0;overflow-y:auto;align-content:start;padding:2px 4px 20px 0;grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}
+.libcards>p{grid-column:1/-1}
+.libcard{padding:0;overflow:hidden;display:flex;flex-direction:column;position:relative;text-decoration:none;color:inherit}
+.lth{position:relative;height:150px;background:color-mix(in srgb,var(--mute) 10%,var(--panel));display:flex;align-items:center;justify-content:center;border-bottom:1px solid var(--line)}
+.lth img{max-width:100%;max-height:100%;object-fit:contain}.lth i{font-size:44px;color:var(--mute);font-style:normal}
+.lbd{padding:10px 12px}.lbd b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:4px}
+.lmeta{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:2px 0 4px}
+.lib-cat{color:var(--acc);border-color:var(--acc)}.badge.ok{color:var(--ok);border-color:var(--ok)}
+.lspecs{display:flex;flex-wrap:wrap;gap:2px 8px;font-size:12px}.lsize{font-size:12px}
+.libdetail{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,360px);grid-template-rows:minmax(0,1fr)}
+.libview{display:flex;flex-direction:column;min-width:0;min-height:0}
+.libvbar{flex:none;display:flex;flex-wrap:wrap;gap:10px;padding:8px 10px;background:var(--panel);border-bottom:1px solid var(--line)}
+#libvp{position:relative;flex:1;min-height:0;min-width:0;overflow:hidden}
+#libc{width:100%;height:100%;display:block;outline:none}
+.libtip{position:absolute;pointer-events:none;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:4px 8px;font-size:12px;box-shadow:0 2px 8px #0003;white-space:nowrap;z-index:5}
+.libhint{position:absolute;left:10px;bottom:6px;font-size:11px;pointer-events:none}
+.libmeas{position:absolute;top:10px;right:10px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:12px;box-shadow:0 2px 10px #0003;max-width:290px;z-index:6}
+.libmeas[hidden]{display:none}.libmeas .kv{font-size:12px;margin-top:4px}
+.libside{background:var(--panel);border-left:1px solid var(--line);overflow-y:auto;overflow-x:hidden;min-height:0}
+.libside section{padding:14px;border-bottom:1px solid var(--line)}
+.libside h2{margin:0 0 6px;font-size:18px}
+.libacts{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.libacts a.btnlink{border:1px solid var(--line);color:var(--fg);padding:4px 10px;font-size:14px}
+.tags{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.chip{background:var(--chip);border-radius:10px;padding:0 8px;font-size:12px}
+.revs{list-style:none;margin:0;padding:0}.revs li{padding:4px 6px;border-radius:6px;cursor:pointer}.revs li:hover{background:var(--bg)}.revs li.on{background:var(--chip)}
+.usedin{margin:0;padding-left:16px}.usedin a{color:var(--acc)}
+.badge.library{color:var(--ok);border-color:var(--ok)}
+.libnote{background:var(--chip);border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-bottom:10px;font-size:13px}.libnote a{color:var(--acc)}
+.libdlg{width:min(600px,94vw)}
+.libform{display:flex;flex-direction:column;gap:8px}.libform label{display:flex;flex-direction:column;gap:2px;font-size:13px}
+.libform label.chk{flex-direction:row;align-items:center;gap:6px}.libform .lbl{font-size:12px;color:var(--mute)}
+.specrow{display:grid;grid-template-columns:1.2fr 1fr .5fr auto;gap:4px;margin-bottom:4px}.specrow input{min-width:0}
+.xyz{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.dropzone{border:2px dashed var(--line);border-radius:10px;text-align:center;padding:14px}
+.dropzone.over{border-color:var(--acc);background:var(--chip)}
+.ib{padding:0 7px}
+@media (max-width:900px){.libdetail{grid-template-columns:1fr;grid-template-rows:55% 45%}.libside{border-left:0;border-top:1px solid var(--line)}}
+
+/* folders (contract 15) */
+.libmain{flex:1;min-height:0;display:grid;grid-template-columns:240px minmax(0,1fr);gap:14px;margin-top:6px}
+.libtree{display:flex;flex-direction:column;min-height:0;border:1px solid var(--line);border-radius:10px;background:var(--panel);overflow:hidden}
+.treehead{display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border-bottom:1px solid var(--line);flex:none}
+.treehead button{padding:2px 8px;font-size:13px}
+.treebody{flex:1;min-height:0;overflow-y:auto;padding:4px}
+.trow{display:flex;align-items:center;gap:4px;padding:5px 6px 5px 6px;border-radius:6px;cursor:pointer;font-size:14px;border:1px solid transparent;user-select:none}
+.trow:hover{background:var(--bg)}.trow.on{background:var(--chip);font-weight:600}
+.trow.dropover{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 18%,transparent)}
+.tcar{width:14px;flex:none;color:var(--mute);font-size:11px;text-align:center}.tcar.none{visibility:hidden}
+.tname{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tcnt{color:var(--mute);font-size:12px;flex:none}
+.tmore,.lmore{border:0;background:transparent;color:var(--fg);padding:0 6px;font-size:16px;line-height:1.2;border-radius:5px;visibility:hidden}
+.trow:hover .tmore,.trow.on .tmore{visibility:visible}.tmore:hover,.lmore:hover{background:var(--line)}
+.libright{display:flex;flex-direction:column;min-width:0;min-height:0}
+.libcrumbs{flex:none;font-size:14px;padding:2px 2px 8px;display:flex;gap:6px;align-items:baseline;flex-wrap:wrap}
+.libcrumbs a{color:var(--acc);text-decoration:none}.libcrumbs a:hover{text-decoration:underline}.libcount{margin-left:auto;font-size:12px}
+.libbulk{flex:none;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 10px;margin-bottom:8px;border:1px solid var(--acc);border-radius:8px;background:color-mix(in srgb,var(--acc) 10%,var(--panel))}
+.libbulk[hidden]{display:none}
+button.danger{background:var(--err);color:var(--on-acc);border-color:var(--err)}
+.lchk{position:absolute;left:8px;top:8px;width:18px;height:18px;margin:0;opacity:0;cursor:pointer;z-index:2}
+.lmore{position:absolute;right:6px;top:6px;visibility:hidden;background:color-mix(in srgb,var(--panel) 85%,transparent);border:1px solid var(--line);z-index:2}
+.libcard:hover .lchk,.libcard:hover .lmore,.libcard.picked .lchk,.libcards.selecting .lchk{opacity:1}
+.libcard:hover .lmore,.libcard:focus-within .lmore{visibility:visible}
+.libcard.picked{border-color:var(--acc);box-shadow:0 0 0 2px var(--acc)}
+.libcards.selecting .libcard{cursor:pointer}
+.libev{display:flex;flex-direction:row;align-items:center;gap:4px;font-size:13px;white-space:nowrap}
+.libev[hidden]{display:none}
+#libselbtn.on{border-color:var(--acc);color:var(--acc);background:none}
+.libmenu{position:fixed;z-index:60;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 24px #0004;padding:4px;min-width:170px;display:flex;flex-direction:column}
+.libmenu button{border:0;background:transparent;text-align:left;padding:6px 10px;border-radius:5px;color:var(--fg)}
+.libmenu button:hover{background:var(--bg)}.libmenu button.danger{color:var(--err);background:transparent}
+.libmenu hr{border:0;border-top:1px solid var(--line);margin:3px 0;width:100%}
+.libghost{position:fixed;left:-999px;top:-999px;padding:6px 12px;background:var(--acc);color:var(--on-acc);border-radius:6px;font-size:13px}
+.libconfirm ul{margin:6px 0;padding-left:18px}.libconfirm p{margin:6px 0}
+.libform .chk input[type=radio]{margin:0}
+@media (max-width:760px){.libmain{grid-template-columns:1fr;grid-template-rows:180px minmax(0,1fr)}}
+.tolib{margin-top:10px;width:100%}
+.lpurge{font-size:11px;margin-top:2px}
