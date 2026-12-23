@@ -132,6 +132,10 @@ def describe(sel):
     if "lostFrom" in sel:
         return f"[geometry no longer exists] was {describe({**{x: y for x, y in sel.items() if x != 'lostFrom'}, 'id': sel['lostFrom']})}"
     f3 = lambda v: "(" + ", ".join(f"{round(x, 3) + 0:g}" for x in v) + ")" if v else "?"
+    if k != "part" and sel.get("instance") is not None:       # a pick on another instance than the comment's
+        inst = f"instance #{sel['instance']} {sel.get('instanceName') or ''}".rstrip()
+        rest = describe({x: y for x, y in sel.items() if x != "instance"})
+        return f"on {sel.get('partName') or sel.get('part') or '?'} ({inst}): {rest}"
     if k == "face":
         extra = f", r={g['radius']:g}" if "radius" in g else ""
         hole = " (hole)" if g.get("concave") and g.get("full") else ""

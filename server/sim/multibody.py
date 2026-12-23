@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import assembly
+from .. import assembly, springs
 from . import estimate
 
 CONTACT_TOL = 0.05          # mm: faces closer than this (and overlapping) are in contact
@@ -46,8 +46,17 @@ def resolve(m, con, p, bodies, store_resolve_version):
                 raise BodyError(f"instance {b['instance']} no longer exists in the assembly")
             M = assembly.matrix(assembly.trow(inst))
         vd = m.vdir_row(v)
+        flex = springs.state(inst, v) if inst is not None else None
+        length = flex["length"] if flex and abs(flex["length"] - flex["free"]) >= springs.EPS else None
+        if length is not None:                  # a compressed spring: its exact shape at that length
+            try:
+                vd = springs.ensure(vd, length)
+            except springs.FlexError as ex:
+                raise BodyError(f"instance {inst['id']}: {ex}")
+            if (vd / "topology_differs").is_file():
+                raise BodyError(f"instance {inst['id']}: its faces at {length:g} mm do not match the free part, so it cannot be simulated")
         out.append({"idx": i, "id": b["id"], "cfg": b, "part": part, "version": v, "instance": inst, "matrix": M, "vdir": vd,
-                    "name": (inst["name"] if inst else part["name"])})
+                    "name": (inst["name"] if inst else part["name"]), "flex_length": length})
     return out
 
 
@@ -57,7 +66,8 @@ def label(body):
 
 
 def geometry_key(bodies):
-    items = [(b["id"], b["version"]["id"], [round(float(x), 5) for x in b["matrix"].reshape(-1)]) for b in bodies]
+    items = [(b["id"], b["version"]["id"], [round(float(x), 5) for x in b["matrix"].reshape(-1)],
+              *([b["flex_length"]] if b.get("flex_length") is not None else [])) for b in bodies]
     return hashlib.sha1(json.dumps(items).encode()).hexdigest()[:16]
 
 

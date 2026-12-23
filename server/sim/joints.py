@@ -8,6 +8,8 @@ Rules (see CLAUDE.md, "Simulations"):
     *constrained* relative motion is transmitted, the free directions of the mate stay free.
   * A joint is a set of linear constraint rows on the relative motion (dT, dTheta) of body B w.r.t. body A, both measured at the joint
     point (small displacements, 6 numbers). Several mates between the same two instances are stacked and reduced (RREF).
+  * Vibration studies (vibration.py): moving mates default to `locked`; treatment `spring` gives the mate stiffness; a `link`
+    between two bodies replaces their bond (contacts and fastened mate).
   * The mechanism analysis (pure numpy) treats every group of bonded bodies as a rigid cluster with a twist (6 numbers), grounds the
     clusters that carry a fixture and finds the remaining free motion (null space of the joint constraints). Free motion that the
     loads do work on is a problem (a real mechanism); free motion without load is pinned by extra rows (nothing is hidden: the
@@ -17,7 +19,7 @@ import math
 
 import numpy as np
 
-TREATMENTS = ("free", "locked", "at_limit")
+TREATMENTS = ("free", "locked", "at_limit", "spring")
 TOL = 1e-9
 G_MM_S2 = 9806.65
 
@@ -93,10 +95,12 @@ def free_text(free):
     return ", ".join(out) or "nothing"
 
 
-def classify(bodies, contacts, mate_list, treat, extra_links=()):
+def classify(bodies, contacts, mate_list, treat, extra_links=(), vib=None):
     """bodies: [{id, instance (dict|None)}] resolved study bodies; contacts: detected contacts [{id, a, b (body ids), enabled, ...}];
     mate_list: mates.listing()["mates"]; treat: {mate id (str): free|locked|at_limit}; extra_links: [(body a, body b)] bonds from
     allowed interference.
+    vib (vibration studies): {"springs": {mate id (str): stiffness entry}, "linked": {frozenset(body a, body b)}}; joints then
+    also carry "springs": [{row, k, kind, mate, damping, basis}].
     -> {"mates": [per mate between two study bodies], "joints": [free joints], "groups": [[body ids]] (bonded clusters),
         "jcontacts": {contact id: joint key}}. Contacts get c["mate"] = {ids, types, treatment, joint}."""
     inst_body = {b["instance"]["id"]: b["id"] for b in bodies if b.get("instance")}
@@ -117,13 +121,20 @@ def classify(bodies, contacts, mate_list, treat, extra_links=()):
     info, joints, jcontacts = {}, [], {}
     for key, ms in pairs.items():
         cs = [c for c in by_pair.get(key, []) if c.get("enabled", True)]
-        tr = {m["id"]: treat.get(str(m["id"]), "free") for m in ms}
+        linked = bool(vib) and frozenset(key) in vib["linked"]
+        if vib:
+            tr = {m["id"]: treat.get(str(m["id"])) or ("spring" if str(m["id"]) in vib["springs"] else
+                                                       "free" if linked else "locked") for m in ms}
+        else:
+            tr = {m["id"]: treat.get(str(m["id"]), "free").replace("spring", "free") for m in ms}
         note = None
         bond = False
         for m in ms:
             t = tr[m["id"]]
-            if m["type"] == "fastened":
-                bond = True
+            if t == "spring":
+                pass
+            elif m["type"] == "fastened":
+                bond = not linked or bond
             elif t == "locked":
                 bond = True
             elif t == "at_limit":
@@ -132,15 +143,26 @@ def classify(bodies, contacts, mate_list, treat, extra_links=()):
                     note = "at_limit needs limits on the mate: treated as locked at its current value"
         rows = np.zeros((0, 6))
         point = None
+        spr = []
         if not bond:
             p0 = np.array(ms[0]["free"][0]["point"], float) if ms[0].get("free") else np.zeros(3)
             allrows = []
             for m in ms:
-                r, _ = mate_rows(m["free"], p0)
+                if tr[m["id"]] == "spring":
+                    from .vibration import mate_springs
+                    k = vib["springs"].get(str(m["id"]), {})
+                    r, sp = mate_springs(m, p0, k) if k else (mate_rows(m["free"], p0)[0], [])
+                    spr += [{"row": [float(x) for x in row], "k": kk, "kind": kind, "mate": m["id"], "damping": k.get("damping"),
+                             "basis": k.get("basis", "")} for row, kk, kind in sp]
+                elif linked and m["type"] == "fastened":
+                    note = note or "replaced by the link between these bodies"
+                    continue
+                else:
+                    r, _ = mate_rows(m["free"], p0)
                 allrows += list(r)
             rows = rref(allrows)
             point = p0
-            if len(rows) >= 6:
+            if len(rows) >= 6 and not spr:
                 bond, note = True, "the mates leave no free motion: bonded"
         for m in ms:
             info[m["id"]] = {"id": m["id"], "name": m["name"], "type": m["type"], "a": key[0], "b": key[1], "treatment": tr[m["id"]],
@@ -150,17 +172,21 @@ def classify(bodies, contacts, mate_list, treat, extra_links=()):
         for c in by_pair.get(key, []):
             c["mate"] = {"ids": [m["id"] for m in ms], "types": [m["type"] for m in ms], "treatment": tr[ms[0]["id"]] if len(ms) == 1 else
                          ("free" if all(t == "free" for t in tr.values()) else "locked"), "joint": not bond, "effect": "bonded" if bond else "joint"}
-        if not bond and cs:
+        if not bond and cs and (len(rows) or spr or not linked):
             jk = f"{key[0]}~{key[1]}"
             joints.append({"key": jk, "a": key[0], "b": key[1], "mates": [{"id": m["id"], "name": m["name"], "type": m["type"],
                                                                          "free": free_text(m.get("free") or [])} for m in ms],
                            "point": [float(x) for x in point], "rows": [[float(x) for x in r] for r in rows],
-                           "contacts": [c["id"] for c in cs], "free_dof": 6 - len(rows)})
+                           "contacts": [c["id"] for c in cs], "free_dof": 6 - len(rows), **({"springs": spr} if vib else {})})
             for c in cs:
                 jcontacts[c["id"]] = jk
-        elif not bond:
+        elif not bond and not cs:
             for m in ms:
                 info[m["id"]]["note"] = "no enabled touching faces between the two bodies: this mate has no effect on the study"
+    for pair in (vib or {}).get("linked") or ():                 # a link replaces the bond between its bodies
+        for c in contacts:
+            if {c["a"], c["b"]} == set(pair) and c.get("enabled", True) and not (c.get("mate") or {}).get("effect") == "bonded":
+                jcontacts.setdefault(c["id"], "link")
     # a joint whose two bodies are already bonded through other contacts adds nothing but redundancy: bond it
     groups = clusters(order, [c for c in contacts if c.get("enabled", True) and c["id"] not in jcontacts], extra_links)
     keep = []
@@ -298,7 +324,8 @@ def _system(body_ids, groups, joints, fixed_ids, extra, L):
             add(j, r6)
     for j, r6 in extra:
         add(j, r6)
-    return (np.array(rows).reshape(-1, n) if rows else np.zeros((0, n))), cols, root, grounded
+    # n == 0: everything is grounded (e.g. a link beside a bonded path): rows without columns, nothing can move
+    return (np.array(rows).reshape(len(rows), n) if rows else np.zeros((0, n))), cols, root, grounded
 
 
 def analyze(body_ids, groups, joints, fixed_ids, loads=None, L=1000.0, labels=None, static=True):

@@ -12,6 +12,7 @@ import numpy as np
 SIZE = 256
 SS = 2                      # supersampling
 MAX_TRIS = 120000
+CHUNK = 200000              # triangles measured at a time when choosing which to keep (bounds the temporaries)
 BASE = np.array([207, 200, 191], dtype=float)   # warm grey, matches the viewer model colour
 
 
@@ -24,8 +25,13 @@ def render(mesh, size=SIZE):
 def render_tris(pos, idx, size=SIZE, aspect=1.0):
     """pos (N,3), idx (M,3): painter's render in the viewer's Iso direction, fitted to the bounding box, transparent."""
     if len(idx) > MAX_TRIS:                       # keep the biggest triangles
-        a = np.linalg.norm(np.cross(pos[idx[:, 1]] - pos[idx[:, 0]], pos[idx[:, 2]] - pos[idx[:, 0]]), axis=1)
+        a = np.empty(len(idx))
+        for k in range(0, len(idx), CHUNK):
+            j = idx[k:k + CHUNK]
+            p0 = pos[j[:, 0]]
+            a[k:k + CHUNK] = np.linalg.norm(np.cross(pos[j[:, 1]] - p0, pos[j[:, 2]] - p0), axis=1)
         idx = idx[np.argsort(-a)[:MAX_TRIS]]
+        del a
     d = np.array([1.0, -1.2, 0.9])
     d /= np.linalg.norm(d)                        # direction from the object to the camera
     right = np.cross([0, 0, 1.0], d)
@@ -35,9 +41,12 @@ def render_tris(pos, idx, size=SIZE, aspect=1.0):
     q = pos - c
     xy = np.stack([q @ right, q @ up], axis=1)
     depth = q @ d                                 # larger = nearer the camera
+    del q
     ext = max(np.ptp(xy[:, 0]), np.ptp(xy[:, 1]), 1e-6)
     s = (size * SS) * 0.88 / ext
-    pts = xy * s + size * SS / 2
+    pts = xy * s
+    del xy
+    pts += size * SS / 2
     pts[:, 1] = size * SS - pts[:, 1]
     tri = pts[idx]
     n = np.cross(pos[idx[:, 1]] - pos[idx[:, 0]], pos[idx[:, 2]] - pos[idx[:, 0]])

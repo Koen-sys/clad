@@ -25,6 +25,12 @@ A.load = async () => {
   try { A.user = await jfetch('/api/auth/me'); } catch { A.user = null; }
   try { A.cfg = await jfetch('/api/auth/config'); } catch { /* keep defaults */ }
   A.loaded = true; A.renderMenu();
+  // the MCP consent page sends logged-out users here with ?next=/oauth/authorize?...: go back there after log in / sign up
+  const back = new URLSearchParams(location.search).get('next');
+  if (back && back.startsWith('/oauth/authorize?')) {
+    if (A.user) { sessionStorage.removeItem('clad_next'); location.replace(back); return; }
+    sessionStorage.setItem('clad_next', back);
+  }
   const home = $('#presence'); if (home) home.hidden = !!A.user && !A.user.is_admin;   // the resident-Claude card is for admins
   A.afterLoad?.();
 };
@@ -39,6 +45,8 @@ A.renderMenu = () => {
   menu.onclick = e => { if (e.target.dataset.logout !== undefined) A.logout(); else if (e.target.tagName === 'A') menu.hidden = true; };
 };
 addEventListener('click', () => { const m = $('#usermenu .umenu'); if (m) m.hidden = true; });
+
+A.own = () => window.CLAD?.S?.project?.assistant === 'own' && !$('#proj').hidden;   // the user's own Claude (MCP)
 
 A.logout = async () => {
   try { await jfetch('/api/auth/logout', { method: 'POST' }); } catch { /* ignore */ }
@@ -94,6 +102,7 @@ function authPage(kind) {
       await jfetch(signup ? '/api/auth/signup' : '/api/auth/login', { method: 'POST', body: v });
       if (signup) sessionStorage.setItem('clad_banner', '1');
       const next = sessionStorage.getItem('clad_next') || '#/'; sessionStorage.removeItem('clad_next');
+      if (next.startsWith('/oauth/authorize?')) { location.replace(next); return; }
       location.hash = next; location.reload();
     } catch (ex) { err.textContent = ex.message; err.hidden = false; r.querySelector('#authbtn').disabled = false; }
   };
@@ -104,7 +113,7 @@ A.homeBanner = () => {
   const wrap = $('#home .home-wrap'); if (!wrap || $('#keybanner')) return;
   if (!A.user || A.user.has_api_key || !sessionStorage.getItem('clad_banner')) return;
   const b = document.createElement('div'); b.id = 'keybanner'; b.className = 'acct-banner';
-  b.innerHTML = '<div><b>Connect Claude to get to work.</b> Add your Anthropic API key in <a href="#/settings">Settings</a>, then describe a part or import one.</div><button class="linkbtn" title="Dismiss">' + icon('x') + '</button>';
+  b.innerHTML = '<div><b>Connect Claude to get to work.</b> Connect your own Claude subscription (or add an API key) in <a href="#/settings">Settings</a>, then describe a part or import one.</div><button class="linkbtn" title="Dismiss">' + icon('x') + '</button>';
   b.querySelector('button').onclick = () => { sessionStorage.removeItem('clad_banner'); b.remove(); };
   wrap.prepend(b);
 };

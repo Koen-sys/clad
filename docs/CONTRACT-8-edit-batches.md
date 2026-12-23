@@ -30,7 +30,7 @@ Every comment is posted immediately, with status `open`, and wakes the resident 
 ## 2. UI
 
 - **The comment box gets two actions:**
-  - **"Add to edits"** is the primary action. Ctrl+Enter does the same. It creates a draft.
+  - **"Add to edits"** is the primary action. Enter does the same (Shift+Enter is a newline). It creates a draft.
   - **"Send now"** is secondary and sends just this one.
 - **An "Edits" tray** shows all drafts in the project, across parts and the assembly. It is pinned at the bottom of the Comments tab, or as a collapsible bar above the chat composer, whichever fits the fit-to-screen layout better.
   - Each draft row shows its pin number, the part (and instance), and its text. Clicking a row focuses that pin, switching part or assembly view if needed.

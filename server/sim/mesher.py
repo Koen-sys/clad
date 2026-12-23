@@ -101,6 +101,48 @@ def owners(nodes, tets, tri6, tet_ids):
     return tet_ids[owner_local], fnum[row], nrm
 
 
+HOLE_R = 5.0                                      # mm: screw and insert holes up to M8 with their countersinks
+
+
+def fill_holes(gmsh, b, faces, vols, surfs, diag, size):
+    """Vibration: remove screw holes (concave cylinders, small against the element size) before meshing; a hundred of them make most of
+    the mesh and hardly change stiffness. Faces in use (b["keep"]) stay. Returns (volumes, surfaces, volume change in %, holes); None: nothing to fill, the
+    shape is untouched; False: a face in use would be lost or the kernel failed, import the shape again."""
+    by, keep = {f["id"]: f for f in faces}, set(b.get("keep") or [])
+    smap, _ = match_faces(gmsh, faces, diag, surfs)
+    r = min(HOLE_R, 0.35 * size)
+    gone = {t for t, f in smap.items() if by[f]["type"] == "CYLINDER" and by[f].get("concave") and 0 < (by[f].get("radius") or 0) <= r
+            and f not in keep}
+    n = len(gone)
+    if not gone:
+        return None
+
+    def edges(t):
+        return {abs(e) for _, e in gmsh.model.getBoundary([(2, t)], oriented=False)}
+    rim = set().union(*(edges(t) for t in gone))
+    grow = True
+    while grow:                                                   # bottoms, steps and countersinks: faces between removed faces only
+        grow = False
+        for t in surfs:
+            e = edges(t) if t not in gone else None
+            if e and e <= rim and smap.get(t) not in keep:
+                gone.add(t)
+                rim |= e
+                grow = True
+    v0 = sum(gmsh.model.occ.getMass(3, t) for t in vols)
+    try:
+        out = [t for d, t in gmsh.model.occ.defeature(vols, sorted(gone), True) if d == 3]
+        gmsh.model.occ.synchronize()
+        new = [t for d, t in gmsh.model.getBoundary([(3, t) for t in out], oriented=False)]
+        v1 = sum(gmsh.model.occ.getMass(3, t) for t in out)
+        after, _ = match_faces(gmsh, faces, diag, new)
+        same = {f for t, f in after.items() if abs(gmsh.model.occ.getMass(2, t) / max(by[f]["area"], 1e-9) - 1) < 0.35}
+        good = bool(out) and 0 <= v1 / v0 - 1 < 0.1 and keep <= same
+    except Exception:
+        return False
+    return (out, new, (v1 / v0 - 1) * 100, n) if good else False
+
+
 def mesh_group(gmsh, rundir, job, idx, sizes, say_prefix=""):
     """Mesh the bodies `idx` (job indices) together in one model (fragment when several). Returns arrays with local node
     numbering plus the set of shared (bodyA, faceA, bodyB, faceB) interface pieces."""
@@ -111,23 +153,33 @@ def mesh_group(gmsh, rundir, job, idx, sizes, say_prefix=""):
     for bi in idx:
         b = bodies[bi]
         clad_faces = json.loads((rundir / b["faces"]).read_text())
-        before = set(gmsh.model.getEntities())
-        gmsh.model.occ.importShapes(str(rundir / b["brep"]))
-        gmsh.model.occ.synchronize()
-        new = [e for e in gmsh.model.getEntities() if e not in before]
-        vols = [t for d, t in new if d == 3]
-        surfs = [t for d, t in new if d == 2]
+        def load():
+            before = set(gmsh.model.getEntities())
+            gmsh.model.occ.importShapes(str(rundir / b["brep"]))
+            gmsh.model.occ.synchronize()
+            new = [e for e in gmsh.model.getEntities() if e not in before]
+            return [t for d, t in new if d == 3], [t for d, t in new if d == 2]
+        vols, surfs = load()
         if not vols:
             fail(f"body {b.get('id', bi)} has no solid volume to mesh")
         bb = np.array([gmsh.model.getBoundingBox(3, t) for t in vols])
         dims = (bb[:, 3].max() - bb[:, 0].min(), bb[:, 4].max() - bb[:, 1].min(), bb[:, 5].max() - bb[:, 2].min())
         diag = math.sqrt(sum(d * d for d in dims)) or 1.0
+        filled = fill_holes(gmsh, b, clad_faces, vols, surfs, diag, sizes[bi]) if job.get("fill_holes") else None
+        if filled:
+            vols, surfs, grown, n = filled
+            say(f"body {b.get('id', bi)}: {n} screw hole faces filled for the vibration mesh (volume +{grown:.1f}%)")
+        elif filled is False:
+            left = [e for e in gmsh.model.getEntities(3) if not any(e[1] in q["vols"] for q in info)]
+            gmsh.model.occ.remove(left, recursive=True)
+            gmsh.model.occ.synchronize()
+            vols, surfs = load()
         smap, minfo = match_faces(gmsh, clad_faces, diag, surfs)
         if b.get("matrix"):
             M = np.array(b["matrix"], float)
             gmsh.model.occ.affineTransform([(3, t) for t in vols], [float(x) for x in M[:3].reshape(-1)])
             gmsh.model.occ.synchronize()
-        info.append({"bi": bi, "vols": vols, "surfs": surfs, "smap": smap, "minfo": minfo})
+        info.append({"bi": bi, "vols": vols, "surfs": surfs, "smap": smap, "minfo": minfo, "filled": filled or None})
     h = {bi: sizes[bi] for bi in idx}
     if len(idx) > 1:
         objs = [(3, t) for q in info for t in q["vols"]] + [(2, t) for q in info for t in q["surfs"]]
@@ -231,7 +283,7 @@ def mesh_group(gmsh, rundir, job, idx, sizes, say_prefix=""):
                 if ba != bb_:
                     res["shared"].add((ba, fa, bb_, fb))
     res["h"] = h
-    res["minfo"] = {q["bi"]: q["minfo"] for q in info}
+    res["minfo"] = {q["bi"]: {**q["minfo"], "filled": q["filled"] and {"pct": round(q["filled"][2], 2), "faces": q["filled"][3]}} for q in info}
     return res
 
 

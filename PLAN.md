@@ -7,6 +7,11 @@ solver grows the optimal shape) and runs on each person's own Claude.
 
 *Plan v1, 2026-12-19*
 
+*Status, 2026-12-22:* phases 1, 2 and 4 are done, and phase 3 is in progress. The text below is the
+original plan. Main deviations: the viewer is a custom three.js one, print checks and the printer
+profile were removed from the UI, both the MCP server and a built-in designer were built, and
+resolving comments stays with the user. See `README.md` for the current state.
+
 ---
 
 ## 1. Core idea
@@ -127,7 +132,7 @@ can be swapped:
 
 | Engine | Type | Notes |
 |---|---|---|
-| **PyTopo3D** | Open source, 3D SIMP, Python | Imports STL design spaces and supports keep-out obstacles. Good first engine |
+| **Clad's own SIMP solver** | Part of Clad, 3D SIMP, Python | First engine, in progress. Supports keep and keep-out regions |
 | **TOF3D** | Open source (MIT), 3D, GPU | Much faster, but needs a GPU. This VM has none |
 | CalculiX / scikit-fem | Open source FEA | For the verification step (stress and safety factor) |
 | Fusion / nTop / Altair (later) | Commercial | Cloud generative design. Their APIs are limited, so integrate only if needed |
@@ -191,7 +196,6 @@ Test part: a parametric mounting bracket.
 - [ocp_viewer changelog (face_ids)](https://github.com/bernhard-42/ocp_viewer/blob/main/CHANGELOG.md)
 - [build123d selectors](https://build123d.readthedocs.io/en/latest/tutorial_selectors.html)
 - [build123d #1454](https://github.com/gumyr/build123d/issues/1454)
-- [PyTopo3D](https://arxiv.org/pdf/2504.05604)
 - [TOF3D](https://arxiv.org/html/2611.12027v1)
 - [CADDesigner](https://arxiv.org/html/2508.01031v5)
 - [CADGenBench](https://digg.com/ai/rqpb2baa)

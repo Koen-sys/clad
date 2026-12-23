@@ -10,6 +10,7 @@ I design. Workflow:
    **Read each `image:` PNG like the snapshot**; they often show the detail the user means. `[anchor: weak|lost]` means the
    geometry changed since the comment was made.
    A selection `part: table (instance #12 table-1, world bbox [...], size [...])` means the **whole part / instance** (Part mode in the UI), not one face.
+   A selection `on Plate (instance #12 plate-1): face #3 ...` is on another instance than the comment's: the index belongs to that part.
 2. Get the current code with `clad source <project>`, edit it, and save it to a working file
    (e.g. `~/clad/work/<project>/<part-slug>/part.py`; `clad source` prints the path).
 3. `clad build <project> part.py -m "<what changed>" -a <comment ids addressed>`.
@@ -51,14 +52,15 @@ position and rotation). `clad parts <project>` lists the parts with their work d
   ids are kept when part+name match), `asm export out.step|3mf|stl`.
 - `clad asm <project> measure 2:face:5 3:face:1` gives the exact distance between picks on instances in world
   coordinates (indices as in `clad measure`): use it to align faces instead of guessing offsets.
-- Run `clad asm <project> check` before handing back: it reports interference (approximate volume in mm3 and the overlap
+- Run `clad asm <project> check` before handing back: it reports interference (exact volume in mm3 and the overlap
   box), parts whose build failed, and floating instances (warning). Exit code 1 when there are problems.
 - The user's comments made in the assembly view are normal comments on that part, shown by `clad comments` / `clad inbox`
   as "(in assembly, instance #N name, world point [...])".
 
 ### Mates (agent only; the UI shows nothing about them)
-Mates position assembly instances relative to each other, can fully constrain them (DOF 0) or leave restricted motion. **Only I (CLI) and the
-built-in designer (tools `mate_list`, `mate_add`, `mate_update`, `mate_remove`, `instance_ground`) create/edit/delete mates**; logged-in users get 403 on
+Mates position assembly instances relative to each other, can fully constrain them (DOF 0) or leave restricted motion. **Only I (CLI), the
+built-in designer and the user's own Claude over MCP (both with tools `mate_list`, `mate_add`, `mate_update`, `mate_remove`,
+`instance_ground`) create/edit/delete mates**; logged-in users get 403 on
 mate writes but can *drive* mated instances (drag/triad in the assembly view).
 - `clad mate PROJECT TYPE A-REF B-REF [--offset N] [--angle DEG] [--limits min:max[,min:max]] [--value v[,v]] [--flip] [--rotate DEG] [--flip-a] [--rotate-a DEG] [--name N]`,
   `clad mates PROJECT` (list, values, limits, status, DOF per instance, remaining DOF, broken mates), `clad mate set PROJECT ID [--value ..] [--limits=-10:10] [--offset ..] [--type ..]`,
@@ -77,6 +79,21 @@ mate writes but can *drive* mated instances (drag/triad in the assembly view).
 - **Rebuilds**: after every part build the connectors of that part's mates are re-found by geometric signature (like comment anchors) and the assembly re-solves, so mated parts follow geometry changes.
   A reference that cannot be found marks the mate `broken` (parts stay put); it shows in `clad mates`, `clad asm check`, the designer's tool results and as a system chat notice that does not wake `clad wait`. Fix it with `clad mate set ... --a/--b REF` or `clad mate rm`.
 - Simulations read the mates (see Simulations below): fastened = bonded, moving mates stay free in their free directions.
+
+### Springs and other flexible parts (contract 18; agent only)
+A part with `compression_spring(od, wire, free, coils, ends="closed"|"ground"|"open", G=79300, min=None, rate=None)` (returns the solid; coils = total)
+or `length = flex(free=, min=, max=None, rate=None)` (build the geometry from the returned length: +Z, bottom seat z = 0; for rubber feet, foam,
+bellows, plungers) has a real shape for every length in its range. Both are built into part.py (no import); call once per part.
+- **Never model a spring as a rigid solid, and never size a housing or gap from its free length.** Decide the installed length (typically 20-70% of the
+  travel, or from the force needed), check it at BOTH ends of the motion, leave radial clearance for the coils (they grow slightly when compressed;
+  the model keeps the diameter). Bought springs: free length, wire and coils from the datasheet; say in chat when values are estimated.
+- `clad spring PROJECT` (parts and instances: range, installed length, compression, force, status), `clad spring PROJECT INST --length 22 |
+  --between A-REF B-REF | --force N | --free`, `--fit GAP` (only asks whether it fits). Prefer `--between` (seat refs like mates: `4:face:2`): the
+  spring sits on A, runs to B and follows both when they move or are rebuilt. Such a spring cannot be mated or moved. Seats must be rigid parts.
+- Status: `ok`, `tight` (within 10% of the travel above min), `loose` (rattles), `solid` (does NOT fit), `misaligned`, `broken` (seat gone).
+  `clad asm check` lists all but `ok`; `solid`, `misaligned` and `broken` fail it. Check, exports, measure and sims use the exact compressed shape
+  (spring preload is not simulated). Mate connectors on a spring use its free shape: mate the seats to each other, not to a spring's faces.
+- For a simulation with other parts, use `ends="ground"`: closed ends have no contact face.
 
 ## Live mode (preferred while the user has the project open)
 **Questions.** All questions to the user go into the project's Clad chat with `clad ask` (options when there are obvious choices, `--comment ID` when it's about an edit). Never ask in the terminal, with AskUserQuestion, or via Remote Control about Clad work. After asking, continue with the parts of the task that don't depend on the answer, then `clad wait`.
@@ -145,6 +162,9 @@ The kernel needs `libGL.so.1`. Until `sudo apt install libgl1` is done, it's loa
   those prefixes are covered automatically; an id-only route under a different prefix must be added to `auth.authorize`.
 - Files: `server/auth.py` (users, sessions, middleware), `server/keys.py` (Fernet keys), `server/designer.py` (run queue and tool
   loop), `web/login.js`, `web/settings.js`, `web/newproject.js`, `web/account.css`, `tests/` (`.venv/bin/python -m pytest tests`).
+- Designer tools: only `build_part`, `measure`, `rename_project`, `ask_user` and `reply_comment` are `strict`. The API allows 20 strict
+  tools, 24 optional parameters and 16 union types per request, so make new tools non-strict; `run_tool` checks every input against
+  its schema. The assembly tools of the designer and MCP share `server/asmtools.py`.
 
 ## Build sandbox and deleting projects (contract 5)
 - Every build, STEP inspection and measurement goes through `sandbox.run()` (`server/sandbox.py`; launcher
@@ -158,10 +178,10 @@ The kernel needs `libGL.so.1`. Until `sudo apt install libgl1` is done, it's loa
 
 ## Resident vs built-in Claude (contract 7)
 - **Resident mode (me, via `clad wait`/`clad inbox`) runs on the host owner's own Claude subscription, so it is admin-only.** Non-admins
-  always get the built-in designer on their own API key (403 if they try to set `resident`).
-- `users.default_assistant` (nullable): admins default to `resident` unless set to `builtin`; non-admins are always `builtin`.
+  get the built-in designer on their own API key, or their own Claude over MCP (`own`, contract 17); 403 if they try to set `resident`.
+- `users.default_assistant` (nullable): admins default to `resident`, non-admins to `builtin`; admins can also set `builtin`, and everyone can set `own`.
   `GET /api/auth/me` returns `default_assistant` (effective) and `can_use_resident`; `PUT /api/me/settings {default_assistant}`.
-  Per project: `PATCH /api/projects/{ref} {"assistant": "resident"|"builtin"}` (also `assistant` on project create, `/api/projects/generate`
+  Per project: `PATCH /api/projects/{ref} {"assistant": "resident"|"builtin"|"own"}` (also `assistant` on project create, `/api/projects/generate`
   and `/api/projects/import`). Switching to resident stops a running designer run and posts a system message; switching to builtin
   starts a run for unread items. UI: Settings (admins), New project > Describe selector, project "..." menu.
 - A generated project in resident mode needs no API key and starts no designer run: the prompt and images wait as the first chat
@@ -228,3 +248,14 @@ Reusable **read-only** solids (motors, bearings, screws, rails, pulleys; STEP up
   `server/libruntime.py` (AST scan + `library()` for the sandbox), `server/library_seed/` (generator scripts, dimension sources in
   their docstrings), `server/library_thumb.py` (sandboxed thumbnails), `web/library.js|css`, `tests/test_library.py`, `tests/test_library_folders.py`.
   Files: `data/library/<id>/rev-<n>/`. Seed: first start with an empty library (`CLAD_LIBRARY_SEED=0` disables), admin "Re-seed" button.
+
+## Your own Claude (contract 17: MCP server + browser sign-in)
+- A third assistant value, `own`: the project's owner drives it from their own Claude (their subscription) through `/mcp`.
+  `clad wait`, `clad inbox`, `/api/wait` and the built-in designer ignore such projects. Don't work on them as resident
+  unless the user switches the project back.
+- Code: `server/oauth.py` (OAuth 2.1: DCR, PKCE, rotating refresh tokens, consent page), `server/mcp_server.py` (tools,
+  server instructions, presence). Tests: `tests/test_mcp.py`. Its isolation test iterates over every tool: a tool with a
+  new argument fails it until the argument is added to `ARGS`.
+- Rules: an MCP token acts only as its user (also for admins: owned projects only), `/mcp` has no loopback, cookie or
+  service-token access, and MCP tokens don't work on `/api/*`. Keep that when adding tools; a new tool must check that
+  every id belongs to the named project. Settings in `README.md`.

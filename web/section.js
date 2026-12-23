@@ -128,6 +128,7 @@ export function createSection(ctx) {
   const api = {
     get on() { return st.on; },
     busy: () => busy || tcs.some(t => t.tc.axis !== null),
+    dragging: () => tcs.some(t => t.tc.dragging),
     setOn(on) {
       st.on = on; vis.visible = on; for (const t of tcs) { t.helper.visible = on; t.tc.enabled = on; }
       if (on) { size(); if (!inited) { inited = true; reset('Z'); } else { write(); apply(true); } }

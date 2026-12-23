@@ -11,10 +11,21 @@ services:
     environment:
       CLAD_BUILD_TIMEOUT: "${CLAD_BUILD_TIMEOUT:-120}"
       CLAD_BUILD_MEM_MB: "${CLAD_BUILD_MEM_MB:-4096}"
+      CLAD_GEN_MEM_MB: "${CLAD_GEN_MEM_MB:-2560}"      # generative design: memory per heavy stage (one heavy job at a time)
+      CLAD_GEN_TIMEOUT: "${CLAD_GEN_TIMEOUT:-1800}"    # seconds per stage
+      CLAD_GEN_MAX_CELLS: "${CLAD_GEN_MAX_CELLS:-300000}"
+      CLAD_GEN_THREADS: "${CLAD_GEN_THREADS:-4}"
+      CLAD_RENDER_THREADS: "${CLAD_RENDER_THREADS:-4}"  # renders and clips (one heavy job at a time, shared with the above)
+      CLAD_RENDER_MEM_MB: "${CLAD_RENDER_MEM_MB:-2048}"  # 4K needs about 1.9 GB
+      CLAD_RENDER_TIMEOUT: "${CLAD_RENDER_TIMEOUT:-600}"   # per still, or per turn of a clip
+      CLAD_RENDER_CHUNK_S: "${CLAD_RENDER_CHUNK_S:-60}"    # seconds of clip rendering before others get their turn
       CLAD_TRUST_LOOPBACK: "0"                       # no implicit admin for local requests; the CLI uses /data/service.token
       CLAD_SIGNUP: "${CLAD_SIGNUP:-open}"            # open | closed (first account is always allowed and becomes admin)
       CLAD_SECURE_COOKIES: "${CLAD_SECURE_COOKIES:-0}"   # 1 when served over HTTPS
       CLAD_SECRET_KEY: "${CLAD_SECRET_KEY:-}"        # optional Fernet key; empty = generated in /data/secret.key
+      CLAD_PUBLIC_URL: "${CLAD_PUBLIC_URL:-}"        # https://clad.example.com: needed so users can connect their own Claude
+      CLAD_MCP_ORIGINS: "${CLAD_MCP_ORIGINS:-}"      # further allowed https origins, comma separated
+      CLAD_SIM_IMPROVE: "${CLAD_SIM_IMPROVE:-1}"     # 0 switches the design improvement loop off
     volumes:
       - clad-data:/data
     pids_limit: 1024                                   # no systemd scope in a container: this bounds fork bombs

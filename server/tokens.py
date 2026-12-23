@@ -209,6 +209,9 @@ def resident_delta(pid, work_started, now=None):
 def for_build(pid, assistant, work_started):
     """Usage tuple (in, out, cr, cw) for the version being committed, or four Nones."""
     try:
+        from . import auth
+        if assistant == "own" or (auth.current() or {}).get("mcp"):
+            return (None,) * 4                      # a user's own Claude: its usage is not visible here
         if assistant == "builtin":
             return _db_vals(_designer_delta(pid))
         return _db_vals(resident_delta(pid, work_started))

@@ -96,7 +96,21 @@ def _part_info(pid, slug):
     return (r["slug"], r["name"]) if r else (None, None)
 
 
+def _own_owner(pid):
+    """The owner's user id when the project is answered by the user's own Claude (MCP), else None."""
+    try:
+        with _app.db() as con:
+            r = con.execute("SELECT owner_id FROM projects WHERE id=? AND assistant='own'", (pid,)).fetchone()
+        return r["owner_id"] if r else None
+    except Exception:
+        return None
+
+
 def listening(pid):
+    owner = _own_owner(pid)
+    if owner is not None:                         # only the owner's MCP connection counts, never `clad wait`
+        from . import mcp_server
+        return mcp_server.waiting(owner, pid)
     return _waiting.get(pid, 0) + _waiting.get("*", 0) > 0
 
 
@@ -195,6 +209,14 @@ def hold_stop(pid, text="Stopped waiting"):
     return bool(had)
 
 
+def _connected(pid):
+    owner = _own_owner(pid)
+    if owner is None:
+        return listening(pid)
+    from . import mcp_server
+    return mcp_server.connected(owner)
+
+
 def state_json(pid):
     _check_hold(pid)
     note = None
@@ -235,7 +257,7 @@ def state_json(pid):
                 "stages": STAGES,
                 "build": ({"num": b["num"], "part": b["part"], "started_at": b["t0"], "elapsed": round(now - b["t0"], 1)}
                           if b and st["state"] == "building" else None),
-                "result": st["result"], "connected": listening(pid), "now": now, "import": _import_json(pid, now)}
+                "result": st["result"], "connected": _connected(pid), "now": now, "import": _import_json(pid, now)}
 
 
 def _row_json(r):
@@ -259,6 +281,8 @@ def _insert(pid, kind, text, part=None, ref=None, active=1):
 
 
 def _set_presence(pid, text):
+    if _own_owner(pid) is not None:           # the global presence card is the resident Claude's
+        return
     try:
         _app.PRESENCE.update(last_seen=time.time(), activity=text, activity_project=_slug(pid), activity_at=time.time())
     except Exception:
@@ -912,7 +936,7 @@ def _after(method, path, query, agent, body, resp, pre):
             with _app.db() as con:
                 r = con.execute("SELECT name FROM instances WHERE id=?", (int(rest[2]) if rest[2].isdigit() else -1,)).fetchone()
                 name = r["name"] if r else f"#{rest[2]}"
-            text = f"Moving {name}"
+            text = f"Setting the spring {name}" if rest[-1] == "flex" else f"Moving {name}"
         elif method == "POST" and rest[1:2] == ["instances"]:
             text = "Adding an instance to the assembly"
         elif method == "DELETE" and rest[1:2] == ["instances"]:

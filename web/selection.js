@@ -30,7 +30,7 @@ function dotTexture() {
 
 // boundary segments of one face (edges used by exactly one of its triangles), cached per geometry+face
 const boundaryCache = new WeakMap();
-function faceBoundary(geo, mesh, fid) {
+export function faceBoundary(geo, mesh, fid) {
   let m = boundaryCache.get(geo); if (!m) boundaryCache.set(geo, m = new Map());
   if (m.has(fid)) return m.get(fid);
   const [start, count] = mesh.faceRanges[fid], idx = geo.index.array, pos = geo.attributes.position.array;

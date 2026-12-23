@@ -241,9 +241,11 @@ export class Nav {
       <div class="navkeys sw-only"><b>Middle-drag</b><span>Rotate</span><b>Ctrl + middle-drag</b><span>Pan</span><b>Shift + middle-drag</b><span>Zoom</span>
         <b>Alt + middle-drag</b><span>Roll</span><b>Wheel</b><span>Zoom to cursor</span><b>Middle-click</b><span>Set rotation centre (empty space resets)</span>
         <b>Right-drag</b><span>Pan</span>
-        <b>Left-click</b><span>Select (left-drag on empty space does nothing)</span></div>
+        <b>Left-click</b><span>Select</span>
+        <b>Left-drag</b><span>Lasso select (assembly: start on empty space)</span><b>L, then drag</b><span>Lasso, may start on a part (Shift adds, Esc cancels)</span></div>
       <div class="navkeys tp-only"><b>Left-drag (empty space)</b><span>Rotate</span><b>Shift + left-drag</b><span>Pan</span><b>Two-finger scroll</b><span>Zoom</span>
-        <b>Right-drag</b><span>Pan</span><b>Middle-drag</b><span>Rotate (if you have it)</span></div>
+        <b>Right-drag</b><span>Pan</span><b>Middle-drag</b><span>Rotate (if you have it)</span>
+        <b>L, then left-drag</b><span>Lasso select (Shift adds, Esc cancels)</span></div>
       <div class="navkeys"><b>Arrows</b><span>Rotate 15° (Shift: 90°)</span><b>Alt + Left/Right</b><span>Roll 15°</span><b>Ctrl + arrows</b><span>Pan</span>
         <b>F</b><span>Zoom to fit</span><b>Ctrl+1 … 8</b><span>Front, back, left, right, top, bottom, isometric, normal to face</span>
         <b>Space</b><span>View orientation popup</span><b>1 … 5</b><span>Select faces, edges, vertices, points, whole parts (Shift adds)</span><b>S</b><span>Section on/off</span><b>C</b><span>Snip: screenshot of your box to the chat (Shift+C redraws)</span><b>T</b><span>Move triad (assembly)</span><b>Ctrl+Z</b><span>Undo last move</span></div>`);

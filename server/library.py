@@ -640,7 +640,7 @@ def part_info(con, part):
 
 
 COPY_FILES = ("part.py", "printer.json", "build.log", "part.step", "part.brep", "part.stl", "part.3mf", "mesh.json", "report.json",
-              "result.json", "thumb.png")
+              "result.json", "thumb.png", "view.bin.gz")
 
 
 def _install_version(con, p, part, it, rev, num, message):
@@ -696,8 +696,10 @@ def add_to_project(ref, slug, *, rev=None, at=None, rot=None, name=None, by_agen
                 "# It cannot be built or edited. Place it in the assembly, measure it, or reference it from another part:\n"
                 f"#     tool = library({it['slug']!r})   # build123d Shape in the component's own coordinates\n")
             # an assembly is made of instances: parts that have none yet get one first (like STEP import)
+            # (not the ones whose last instance was removed on purpose)
             for other in m.part_rows(con, p["id"]):
-                if other["id"] != part["id"] and not con.execute("SELECT 1 FROM instances WHERE part_id=?", (other["id"],)).fetchone():
+                if other["id"] != part["id"] and not other["unplaced"] and not con.execute(
+                        "SELECT 1 FROM instances WHERE part_id=?", (other["id"],)).fetchone():
                     assembly.insert_instance(con, p, other)
             iid = assembly.insert_instance(con, p, part, name=pname, t=t)
             n_inst = con.execute("SELECT COUNT(*) FROM instances WHERE project_id=?", (p["id"],)).fetchone()[0]
@@ -850,7 +852,7 @@ def tool_add(pid, inp):
     i = res["instance"]
     return (f"Added part `{res['part']['slug']}` (library, revision {res['part']['library']['rev']}) as instance #{i['id']} "
             f"\"{i['name']}\" at {i['at']} rot {i['rot']}, world bbox {i['bbox']['min']} .. {i['bbox']['max']}. "
-            "It is read-only: move it with `asm move`, or measure it."), False
+            "It is read-only: move it with assembly_move, or measure it."), False
 
 
 # ------------------------------------------------------------------ routes

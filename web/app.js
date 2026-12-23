@@ -3,8 +3,15 @@ import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { Nav } from './nav.js';
 import { createSection } from './section.js';
 import { createAsmMove } from './asmmove.js';
-import { Overlay, STYLE, lineMaterial, disposeLineMat, setLineResolution, segGeometry, glowMaterial, glowTick } from './selection.js';
+import { Overlay, faceBoundary, STYLE, lineMaterial, disposeLineMat, setLineResolution, segGeometry, glowMaterial, glowTick } from './selection.js';
 import { icon } from './icons.js';
+import { createSectionProfile } from './sectionprofile.js';
+import { createLasso, collect, mergeLasso, selKey } from './lasso.js';
+import { createFrames } from './ondemand.js';
+import { instanceEdges, chooseEdgeLevels } from './edges.js';
+import { setPlanes, hideTiny } from './lean.js';
+import { accelerate } from './bvh.js';
+import { screenCandidates } from './pickfast.js';
 
 // ---------------------------------------------------------------- helpers
 const $ = s => document.querySelector(s);
@@ -21,8 +28,8 @@ const api = async (path, opt = {}) => {
 const fmt = (n, d = 2) => (+n).toFixed(d).replace(/\.?0+$/, '');
 const ago = t => { const s = Date.now() / 1000 - t; return s < 60 ? 'just now' : s < 3600 ? `${Math.floor(s / 60)}m ago` : s < 86400 ? `${Math.floor(s / 3600)}h ago` : new Date(t * 1000).toLocaleDateString(); };
 
-const HINT_PART = 'Click selects · Shift+click adds · 5: whole part · middle-drag rotates · wheel zooms · Space: views · ? help';
-const HINT_ASM = 'Click selects · 5: whole part · drag a part to move it · T: triad · Ctrl+Z undo · middle-drag rotates · double-click opens the part · ? help';
+const HINT_PART = 'Click selects · Shift+click adds · drag or L: lasso · 5: whole part · middle-drag rotates · wheel zooms · Space: views · ? help';
+const HINT_ASM = 'Click selects · drag empty space or L: lasso · 5: whole part · drag a part to move it · T: triad · Ctrl+Z undo · middle-drag rotates · double-click opens the part · ? help';
 const COL = { base: new THREE.Color(0xcfc8bf), hover: new THREE.Color(0xf0e9e0), sel: new THREE.Color(0xf4a27c),
   comment: new THREE.Color(0xff6b3d), check: new THREE.Color(0xdc2626) };
 
@@ -60,6 +67,7 @@ camera.add(keyLight); keyLight.position.set(1, 2, 3); scene.add(camera);
 
 const clipPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0);
 const world = new THREE.Group(); scene.add(world);
+scene.onBeforeRender = chooseEdgeLevels;      // edge detail per instance, also for snapshots (edges.js)
 let partMesh, capMesh, edgeLines, vertPoints, grid, markerGroup = new THREE.Group();
 scene.add(markerGroup);
 const overlay = new Overlay(markerGroup, () => S.section.on ? [clipPlane] : []);
@@ -106,7 +114,7 @@ function buildScene(mesh, report) {
   });
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.05, roughness: 0.65,
     clippingPlanes: [], side: THREE.FrontSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
-  partMesh = new THREE.Mesh(geo, mat); world.add(partMesh);
+  partMesh = accelerate(new THREE.Mesh(geo, mat)); world.add(partMesh);
   // inside of the part, visible only through a section cut ("cap")
   capMesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xe0564a, side: THREE.BackSide, clippingPlanes: [] }));
   capMesh.visible = false; world.add(capMesh);
@@ -154,7 +162,7 @@ function overlayDraw(t0, toTarget) {
   const tgt = s => toTarget ? toTarget(s) : t0 && { t: t0, m: null };
   const go = (s, style) => { const x = tgt(s); if (x) overlay.draw(toTarget ? { ...s, local: s.local ?? s.point } : s, x.t, style, x.m); };
   const fsels = S.edit === fc?.id && window.CladEditTray?.sels() || fc?.selections;      // the tray's live selection list while editing
-  if (fc && fc.match !== 'lost') fsels.forEach(s => { if (s.kind !== 'section') go(toTarget ? { ...s, inst: s.instance ?? fc.instance_id, local: s.point } : s, STYLE.comment); });
+  if (fc && fc.match !== 'lost') fsels.forEach(s => { if (s.kind !== 'section' && (toTarget || !s.part || s.part === fc.part)) go(toTarget ? { ...s, inst: s.instance ?? fc.instance_id, local: s.point } : s, STYLE.comment); });
   if (S.highlightCheck) S.highlightCheck.forEach(a => go(a, STYLE.check));
   if (S.hover && !S.selection.some(s => s.kind === S.hover.kind && s.id === S.hover.id && s.inst === S.hover.inst)) go(S.hover, STYLE.hover);
   S.selection.forEach(s => s.kind !== 'section' && go(s, STYLE.sel));
@@ -258,7 +266,8 @@ function describe(s) {
   if (s.kind === 'part') {      // whole part / instance (live selection: inst; stored on a comment: part, partName, instance, instanceName)
     const iid = s.inst ?? s.instance, i = iid != null ? instOf(iid) : null;
     const nm = s.partName || i?.part_name || S.part?.name || s.part || '?', inm = i?.name || s.instanceName;
-    return `Part: ${nm}${iid != null ? ` (instance ${inm || '#' + iid})` : ''}`;
+    const fl = i?.flex?.compression_mm ? ` · ${fmt(i.flex.length)} of ${fmt(i.flex.free)} mm` : '';
+    return `Part: ${nm}${iid != null ? ` (instance ${inm || '#' + iid})` : ''}${fl}`;
   }
   const m = meshOf(s);
   if (s.inst && m && s.kind !== 'section') return `#${s.inst} ${instOf(s.inst)?.name || ''}: ${describe({ ...s, inst: null, _m: m })}`;
@@ -285,11 +294,7 @@ canvas.addEventListener('pointerup', ev => {
   if (S.measure) { measureClick(pickMeasure(ev)); return; }
   const p = pick(ev);
   if (window.CladEditTray?.pick(p)) return;         // the edit tray is open and adding: the pick goes to the edited comment (contract 14)
-  if (S.view === 'asm') {       // a comment belongs to one instance: picking on another one starts a new selection
-    if (p) selectInst(p.inst, true);
-    const multiPart = ev.shiftKey && p?.kind === 'part' && S.selection.every(s => s.kind === 'part' || s.kind === 'section');
-    if (p && !multiPart && S.selection.some(s => s.inst && s.inst !== p.inst)) S.selection = S.selection.filter(s => s.kind === 'section');
-  }
+  if (S.view === 'asm' && p) selectInst(p.inst, true);
   const same = s => s.kind === p?.kind && s.id === p?.id && s.inst === p?.inst && (p.kind !== 'point' || s.point?.join() === p.point?.join());
   if (!p) { if (!ev.shiftKey) S.selection = S.selection.filter(s => s.kind === 'section'); }
   else if (ev.shiftKey) { S.selection = S.selection.some(same) ? S.selection.filter(s => !same(s)) : [...S.selection, p]; }
@@ -300,20 +305,21 @@ canvas.addEventListener('pointerup', ev => {
 let hoverRaf = 0;
 canvas.addEventListener('pointermove', ev => {
   if (S.view !== 'part' && S.view !== 'asm') return;
-  if (ev.buttons) { $('#tip').hidden = true; return; }
-  if (section.busy() || (asmMove?.busy() ?? false)) { if (S.hover) { S.hover = null; paint(); } $('#tip').hidden = true; return; }
+  if (ev.buttons) { $('#tip').hidden = true; profile.clearHover(); return; }
+  if (section.busy() || (asmMove?.busy() ?? false)) { if (S.hover) { S.hover = null; paint(); } $('#tip').hidden = true; profile.clearHover(); return; }
   cancelAnimationFrame(hoverRaf);
   hoverRaf = requestAnimationFrame(() => {
     const p = S.measure ? pickMeasure(ev) : pick(ev);
     const changed = (p?.kind !== S.hover?.kind) || (p?.id !== S.hover?.id) || (p?.inst !== S.hover?.inst);
     S.hover = p;
     const tip = $('#tip');
-    if (p) { tip.hidden = false; tip.textContent = describe(p); const [x, y] = toNdc(ev); tip.style.left = x + 14 + 'px'; tip.style.top = y + 14 + 'px'; }
+    const wall = S.measure ? (profile.clearHover(), null) : profile.hover(ev);      // cut material under the pointer
+    if (p || wall) { tip.hidden = false; tip.textContent = [wall && profile.label(wall), p && describe(p)].filter(Boolean).join(' · '); const [x, y] = toNdc(ev); tip.style.left = x + 14 + 'px'; tip.style.top = y + 14 + 'px'; }
     else tip.hidden = true;
     if (changed) paint();
   });
 });
-canvas.addEventListener('pointerleave', () => { S.hover = null; $('#tip').hidden = true; paint(); });
+canvas.addEventListener('pointerleave', () => { cancelAnimationFrame(hoverRaf); S.hover = null; $('#tip').hidden = true; profile.clearHover(); paint(); });
 
 function setMode(m) {
   S.mode = m; $$('#modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
@@ -330,14 +336,14 @@ function applySection() {
   if (!partMesh && S.view !== 'asm') return;
   const sec = S.section, planes = sec.on ? [clipPlane] : [];
   if (S.view === 'asm') {
-    for (const r of asmRecs) for (const o of [r.mesh3, r.cap, r.edges]) { o.material.clippingPlanes = planes; o.material.needsUpdate = true; r.cap.visible = sec.on; }
+    for (const r of asmRecs) for (const o of [r.mesh3, r.cap, r.edges]) { setPlanes(o.material, planes); r.cap.visible = sec.on; }     // lean.js
   } else {
-    [partMesh, capMesh, edgeLines, vertPoints].forEach(o => { if (o?.material) { o.material.clippingPlanes = planes; o.material.needsUpdate = true; } });
+    [partMesh, capMesh, edgeLines, vertPoints].forEach(o => { if (o?.material) setPlanes(o.material, planes); });
     partMesh.material.side = THREE.FrontSide;
     capMesh.visible = sec.on;
   }
-  for (const m of rimMats) { m.clippingPlanes = planes; m.needsUpdate = true; }
-  for (const m of overlay.items) if (m.material) { m.material.clippingPlanes = planes; m.material.needsUpdate = true; }
+  for (const m of rimMats) setPlanes(m, planes);
+  for (const m of overlay.items) if (m.material) setPlanes(m.material, planes);
   // keep an attached section selection in sync
   const i = S.selection.findIndex(s => s.kind === 'section');
   if (i >= 0) { S.selection[i] = sectionSel(); renderChips(); }
@@ -349,6 +355,39 @@ function setSection(on) {
   applySection(); paint();
 }
 $('#secbtn').onclick = () => setSection(!S.section.on);
+
+// what is on screen, for the section profile and the lasso: [{key, inst, geo, mesh, matrix (local -> world), M, mesh3}]
+function shownMeshes() {
+  if (S.view === 'asm') return asmRecs.filter(r => r.group.visible).map(r => ({ key: r.inst.id, inst: r.inst.id, geo: r.geo, mesh: r.mesh, matrix: r.group.matrixWorld, M: r.M, mesh3: r.mesh3 }));
+  return S.view === 'part' && S.mesh && partMesh?.parent ? [{ key: 'part', inst: null, geo: partMesh.geometry, mesh: S.mesh, matrix: null, mesh3: partMesh }] : [];
+}
+// section profile (sectionprofile.js): cut outline in 3D, sidebar panel, wall thickness
+const profile = createSectionProfile({ THREE, scene, camera, canvas, lineMaterial, segGeometry, LineSegments2, plane: clipPlane, panel: $('#secprofile'),
+  isOn: () => S.section.on && (S.view === 'part' || S.view === 'asm'), dragging: () => section.dragging() || (asmMove?.dragging() ?? false), getDiag: () => diag, targets: shownMeshes });
+
+// lasso selection (lasso.js)
+const lasso = createLasso({ canvas, viewport: $('#viewport'), view: () => S.view, mode: () => S.mode, navMode: () => controls.mode, measuring: () => S.measure,
+  gizmoBusy: () => section.busy() || (asmMove?.busy() ?? false), hitInstance: ev => hitInstance(ev), toast: m => toast(m, true),
+  started: () => { cancelAnimationFrame(hoverRaf); S.hover = null; $('#tip').hidden = true; profile.clearHover(); controls.anim = null; paint(); },
+  finish: (poly, shift) => lassoSelect(poly, shift) });
+const LASSO_CAP = 40;
+function lassoSelect(poly, shift) {
+  if (poly.length < 3) return;
+  const asm = S.view === 'asm', mode = S.mode, tray = window.CladEditTray?.target();      // true while the tray is open and adding
+  const targets = shownMeshes();
+  scene.updateMatrixWorld();
+  let found = targets.length ? collect({ targets, camera, width: canvas.clientWidth, height: canvas.clientHeight, plane: S.section.on ? clipPlane : null, mode, poly, asm, diag, faceBoundary, covered: S.section.on ? profile.covers : null }) : [];
+  if (tray) {                                        // the edit tray only gains selections
+    const left = window.CladEditTray.add(found.sort((a, b) => b.size - a.size).map(f => f.sel), LASSO_CAP);
+    if (left) toast(`Selection limit is ${LASSO_CAP}: ${left} more ${left === 1 ? 'was' : 'were'} left out`, true);
+    return;
+  }
+  const r = mergeLasso(S.selection, found, { shift, asm, mode, cap: LASSO_CAP });
+  S.selection = r.selection; S.focusComment = null; S.highlightCheck = null;
+  if (asm) { const id = r.inst ?? S.selection.find(s => s.inst)?.inst; if (id != null && found.length) selectInst(id, true); }
+  if (r.left) toast(`Selection limit is ${LASSO_CAP}: ${r.left} more ${r.left === 1 ? 'was' : 'were'} left out`, true);
+  renderChips(); paint(); renderComments();
+}
 
 // ---------------------------------------------------------------- views
 function setView(name, animate = false) {
@@ -387,7 +426,7 @@ function updatePins() {
   const want = visibleComments().filter(c => asm ? c.world_point && instOf(c.instance_id)?.visible : c.selections.length && c.match !== 'lost' && c.match !== 'not-yet');
   const have = new Map([...box.children].map(el => [+el.dataset.id, el]));
   for (const c of want) {
-    const p = asm ? c.world_point : anchorPoint(c.selections); if (!p) continue;
+    const p = asm ? c.world_point : anchorPoint(c.selections.filter(s => !s.part || s.part === c.part)); if (!p) continue;   // other parts' ids belong to other meshes
     let el = have.get(c.id);
     if (!el) { el = document.createElement('div'); el.dataset.id = c.id; el.onclick = () => clickComment(c.id); box.appendChild(el); }
     have.delete(c.id);
@@ -413,23 +452,34 @@ function occludedPin(id, p) {
   pinOcc.set(id, { t: now, v }); return v;
 }
 
+const frames = createFrames({ renderer, scene, camera, canvas, plane: clipPlane, settle: () => updatePins(),     // ondemand.js
+  state: () => [S.view, S.focusComment, S.edit, S.section.on, S.comments.map(c => `${c.id}:${c.status}:${c.match}:${c.world_point}`)].join() });
 function loop() {
   requestAnimationFrame(loop);
-  controls.update(); hlPulse(); section.tick(); renderer.render(scene, camera); updatePins(); updateLabels();
+  controls.update(); hlPulse(); section.tick(); profile.tick();
+  if (frames.due()) { const show = hideTiny(asmRecs, camera, canvas.height); renderer.render(scene, camera); show(); updatePins(); updateLabels(); frames.done(); }
 }
 
 // ---------------------------------------------------------------- comments UI
 function renderChips() {
   updateAttach();
   const box = $('#selchips');
+  if (S.selection.length <= CHIPS) chipsOpen = false;
   if (!S.selection.length) { box.innerHTML = '<span class="mute">Nothing selected: comment applies to the whole part</span>'; return; }
-  box.innerHTML = S.selection.map((s, i) => `<span class="chip">${esc(describe(s))}<b data-i="${i}" title="Remove">${icon('x')}</b></span>`).join('');
+  // long selections (lasso) are folded; the section chip always shows
+  const list = S.selection.map((s, i) => [s, i]), shown = chipsOpen ? list : list.filter(([s], n) => n < CHIPS || s.kind === 'section'), more = list.length - shown.length;
+  box.innerHTML = shown.map(([s, i]) => `<span class="chip">${esc(describe(s))}<b data-i="${i}" title="Remove">${icon('x')}</b></span>`).join('')
+    + (list.length > CHIPS ? `<button type="button" class="chip chipmore">${chipsOpen ? 'Show fewer' : `+${more} more`}</button>` : '');
   box.querySelectorAll('b').forEach(b => b.onclick = () => { S.selection.splice(+b.dataset.i, 1); renderChips(); paint(); });
+  const m = box.querySelector('.chipmore'); if (m) m.onclick = () => { chipsOpen = !chipsOpen; renderChips(); };
 }
+const CHIPS = 8;
+let chipsOpen = false;
 function visibleComments() {
   return S.comments.filter(c => c.status === 'draft' || c.status === 'open');     // only open comments (plus Edits-tray drafts) are listed and pinned
 }
-const selTexts = c => c.match === 'lost' ? c.description : c.selections.map(s => s.kind === 'part' || S.mesh && (s.id == null || s.kind === 'section' || (s.kind === 'edge' ? S.mesh.edges[s.id] : s.kind === 'vertex' ? S.mesh.vertices[s.id] : S.mesh.faces[s.id])) ? describe(s) : s.kind);
+const selTexts = c => c.match === 'lost' ? c.description : c.selections.map((s, i) => s.kind !== 'part' && (s.instance != null || s.part && s.part !== c.part) ? c.description[i]     // another instance: not in S.mesh
+  : s.kind === 'part' || S.mesh && (s.id == null || s.kind === 'section' || (s.kind === 'edge' ? S.mesh.edges[s.id] : s.kind === 'vertex' ? S.mesh.vertices[s.id] : S.mesh.faces[s.id])) ? describe(s) : s.kind);
 function renderComments() {
   window.CladEdits?.render();           // edits.js: the Edits panel (drafts, progress, history)
   window.CladEditTray?.sync();          // edittray.js: the comment being edited
@@ -498,11 +548,13 @@ $('#ctext').addEventListener('paste', e => { const im = pastedImgs(e); if (im.le
 $('#composer').addEventListener('dragover', e => { if ([...(e.dataTransfer?.types || [])].includes('Files')) e.preventDefault(); });
 $('#composer').addEventListener('drop', e => { const im = [...e.dataTransfer.files].filter(f => f.type.startsWith('image/')); if (im.length) { e.preventDefault(); addCommentFiles(im); } });
 
-// a selection as the server wants it: assembly picks send part-local points, a whole part names its instance
-function selOut(s, asm) {
+// a selection as the server wants it: assembly picks send part-local points, a whole part names its instance, and so does
+// a pick on another instance than the comment's (home), with the version its ids come from
+function selOut(s, asm, home) {
   const { geom, inst, local, _m, ...rest } = s;
   if (s.kind === 'part') return { kind: 'part', ...(inst != null && { instance: inst }) };
-  return asm && s.point ? { ...rest, point: local || rest.point } : rest;
+  const away = asm && inst != null && inst !== home;
+  return { ...rest, ...(asm && s.point && { point: local || rest.point }), ...(away && { instance: inst, version_id: instOf(inst)?.version_id }) };
 }
 // pin position of a whole instance: the centre of its bbox, at the top
 const topCentre = i => i?.bbox ? [(i.bbox.min[0] + i.bbox.max[0]) / 2, (i.bbox.min[1] + i.bbox.max[1]) / 2, i.bbox.max[2]] : null;
@@ -520,8 +572,8 @@ async function postComment(now) {        // default: a draft in the Edits tray; 
     S.hover = null; paint(); renderer.render(scene, camera);
     const snapshot = renderer.domElement.toDataURL('image/png');
     // in the assembly the picked points are world coordinates: send part-local ones, and the world point on the side
-    const sels = S.selection.filter(s => !asm || s.kind !== 'section').map(s => selOut(s, asm));
-    const wp = asm ? (S.selection.find(s => s.inst && s.point)?.point || topCentre(ai)) : null;
+    const sels = S.selection.filter(s => !asm || s.kind !== 'section').map(s => selOut(s, asm, ai?.id));
+    const wp = asm ? (S.selection.find(s => s.inst === ai.id && s.point)?.point || topCentre(ai)) : null;
     const made = await api(asm ? `/api/projects/${S.project.slug}/comments` : `${partApi()}/comments`, { method: 'POST', body: {
       version_id: asm ? ai.version_id : S.versionId, text, selections: sels, snapshot, draft: true, images: CIMG.list,
       ...(asm && { instance_id: ai.id, world_point: wp }),
@@ -536,7 +588,11 @@ async function postComment(now) {        // default: a draft in the Edits tray; 
 }
 $('#cpost').onclick = () => postComment();
 $('#cnow').onclick = () => { if (window.CladEdits?.blocked()) return toast('Claude is still working on the previous batch. Add it to the edits and send when it is done', true); postComment(true); };
-$('#ctext').onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) postComment(); };
+$('#ctext').onkeydown = e => {            // Enter adds the edit, Shift+Enter is a newline
+  if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+  e.preventDefault();
+  if (!e.repeat && !$('#cpost').disabled) postComment();   // disabled = the previous one is still being saved
+};
 
 // ---------------------------------------------------------------- left panel
 const kfmt = n => n == null ? '–' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1).replace(/\.0$/, '') + 'k' : String(n);
@@ -640,7 +696,7 @@ async function showPart(ps, vparam, sameProject) {
   if (ver.id !== S.versionId || !samePart) {
     const keepCam = samePart && S.mesh;
     S.versionId = ver.id;
-    const [meta, mesh] = await Promise.all([api(`/api/versions/${ver.id}`), api(`/api/versions/${ver.id}/mesh`)]);
+    const [meta, mesh] = await Promise.all([api(`/api/versions/${ver.id}`), import('./meshload.js').then(m => m.loadMesh(`/api/versions/${ver.id}/mesh`, () => api(`/api/versions/${ver.id}/mesh`)))]);
     S.version = meta; S.mesh = mesh; S.selection = []; S.hover = null; S.highlightCheck = null; S.focusComment = null;
     buildScene(mesh, meta.report); renderChips();
     if (!keepCam) { setView('iso'); if (S.section.on) { section.forget(); section.setOn(true); } }
@@ -681,6 +737,7 @@ async function pollPresence() {
 }
 function renderPresence() {
   if (window.CladAccount?.builtin()) return window.CladAccount.paint();   // built-in Claude: own status (newproject.js)
+  if (window.CladAccount?.own()) return window.CladLive?.paintPill();     // the user's own Claude: live.js only
   const p = S.pres, seen = p?.last_seen != null ? ago(Date.now() / 1000 - (p.seconds_ago ?? 0)) : null;
   const st = p?.connected ? 'on' : p?.last_seen ? 'idle' : 'off';
   const title = { on: 'Claude connected', idle: 'Claude idle', off: 'Not connected' }[st];
@@ -705,6 +762,7 @@ $$('#tabs button').forEach(b => b.onclick = () => setTab(b.dataset.tab));
 function renderUnread() { const u = $('#unread'); u.hidden = !C.unread; u.textContent = C.unread; }
 function updateStatus() {
   if (window.CladAccount?.builtin()) return window.CladAccount.paint();
+  if (window.CladAccount?.own()) { $('#cwarn').hidden = true; if (window.CladLive?.connected()) clearQueued(); return window.CladLive?.paintPill(); }
   const p = S.pres, el = $('#cstatus');
   if (C.ok && p?.connected && ['work', 'build'].includes(el.dataset.st)) { $('#cwarn').hidden = true; clearQueued(); return; }   // live.js shows the build stage
   el.textContent = !C.ok ? 'Chat is unavailable right now' : openQuestion() ? 'Claude asked a question' : !p?.connected ? 'Claude is not connected: messages will wait until it checks in'
@@ -747,7 +805,7 @@ async function answerQuestion(qid, text) {
   btns().forEach(b => b.disabled = true);
   try {
     const m = await api(`/api/projects/${S.project.slug}/messages`, { method: 'POST', body: { text, author: 'user', reply_to: qid, selections: [] } });
-    if (!S.pres?.connected && !window.CladAccount?.builtin()) C.queued.add(m.id);
+    if (window.CladAccount?.own() ? !window.CladLive?.connected() : !S.pres?.connected && !window.CladAccount?.builtin()) C.queued.add(m.id);
     addMsgs([m], false); C.ok = true; updateStatus();
   } catch (e) { btns().forEach(b => b.disabled = false); alert('Could not send answer: ' + e.message); }
 }
@@ -794,13 +852,13 @@ async function sendMsg() {
     if (att) {
       S.hover = null; paint(); renderer.render(scene, camera);
       body.snapshot = renderer.domElement.toDataURL('image/png');
-      body.selections = S.selection.filter(s => !asm || s.kind !== 'section').map(s => selOut(s, asm));
+      body.selections = S.selection.filter(s => !asm || s.kind !== 'section').map(s => selOut(s, asm, ai?.id));
     }
     const imgs = window.CladAccount?.takeImages() || [];
     const m = imgs.length ? await CladAccount.postMultipart(`/api/projects/${S.project.slug}/messages`, body, imgs)
       : await api(`/api/projects/${S.project.slug}/messages`, { method: 'POST', body });
     $('#mtext').value = ''; if (att) { S.selection = []; renderChips(); paint(); }
-    if (!S.pres?.connected && !window.CladAccount?.builtin()) C.queued.add(m.id);
+    if (window.CladAccount?.own() ? !window.CladLive?.connected() : !S.pres?.connected && !window.CladAccount?.builtin()) C.queued.add(m.id);
     addMsgs([m], false); C.ok = true; updateStatus();
   } catch (e) { alert('Could not send message: ' + e.message); }
   $('#msend').disabled = false;
@@ -816,7 +874,7 @@ function maybeThumb(vid) {
   thumbSent.add(vid);
   let data;
   const pr = renderer.getPixelRatio(), pos = camera.position.clone(), tg = controls.target.clone(), cq = camera.quaternion.clone(), cup = camera.up.clone();
-  const hide = [markerGroup, dimScene, ...rimObjs()]; hide.forEach(o => o.visible = false);
+  const hide = [markerGroup, dimScene, profile.group, ...rimObjs()]; hide.forEach(o => o.visible = false);
   try {
     renderer.setPixelRatio(1); renderer.setSize(400, 300, false); camera.aspect = 4 / 3; camera.updateProjectionMatrix();
     section.setOn(false); setView('iso'); renderer.render(scene, camera); data = canvas.toDataURL('image/png'); if (S.section.on) section.setOn(true);
@@ -1004,15 +1062,20 @@ const instOf = id => (id == null ? null : S.project?.assembly.instances.find(i =
 const meshOf = s => s._m || (s.inst ? instRec(s.inst)?.mesh : S.mesh);
 const M4 = m => new THREE.Matrix4().set(...m.flat());
 const hex = c => '#' + c.toString(16).padStart(6, '0');
-const asmSig = p => JSON.stringify([p.assembly.instances.map(i => [i.id, i.name, i.part, i.version_id, i.visible, i.status, ...i.at, ...i.rot]),
+const geoKey = i => i.geom_key ?? i.version_id;      // flexible parts: the shape also depends on the installed length
+const asmSig = p => JSON.stringify([p.assembly.instances.map(i => [i.id, i.name, i.part, geoKey(i), i.visible, i.status, ...i.at, ...i.rot]),
   p.parts.map(x => [x.id, x.name, x.group, x.status, x.latest?.id, x.instances, !!x.thumbnail])]);
 const unionBBox = list => {
   const bs = list.map(i => i.bbox).filter(Boolean);
   return bs.length ? { min: [0, 1, 2].map(k => Math.min(...bs.map(b => b.min[k]))), max: [0, 1, 2].map(k => Math.max(...bs.map(b => b.max[k]))) } : null;
 };
 
-function loadAsmGeo(vid) {
-  if (!AGEO.has(vid)) AGEO.set(vid, api(`/api/versions/${vid}/mesh`).then(mesh => {
+function loadAsmGeo(inst) {
+  const id = geoKey(inst), key = inst.mesh_key;            // same content hash = same geometry
+  if (AGEO.has(id)) return AGEO.get(id);
+  if (key && AGEO.has(key)) { AGEO.set(id, AGEO.get(key)); return AGEO.get(id); }
+  const json = () => api(inst.mesh);                       // "~": a spring length that is not built yet has only the JSON stand-in
+  AGEO.set(id, (String(id).endsWith('~') ? json() : import('./meshload.js').then(m => m.loadMesh(inst.mesh, json))).then(mesh => {
     const pos = new THREE.BufferAttribute(new Float32Array(mesh.positions), 3), idx = new THREE.BufferAttribute(new Uint32Array(mesh.indices), 1);
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', pos); geo.setIndex(idx); geo.computeVertexNormals();
     const faceOfTri = new Int32Array(idx.count / 3);
@@ -1029,7 +1092,8 @@ function loadAsmGeo(vid) {
     const edge = new THREE.BufferGeometry(); edge.setAttribute('position', new THREE.Float32BufferAttribute(seg, 3));
     return { mesh, geo, pos, idx, nor: geo.attributes.normal, edge, edge2: segGeometry(new Float32Array(seg)), faceOfTri, vertRange };
   }));
-  return AGEO.get(vid);
+  if (key) AGEO.set(key, AGEO.get(id));
+  return AGEO.get(id);
 }
 
 function makeRec(inst, g, part) {
@@ -1039,11 +1103,10 @@ function makeRec(inst, g, part) {
   const mesh3 = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.05, roughness: 0.65, clippingPlanes: [],
     polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, emissive: 0x000000 }));
   const cap = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xe0564a, side: THREE.BackSide, clippingPlanes: [] })); cap.visible = false;
-  const edges = new LineSegments2(g.edge2, lineMaterial(dark ? 0x0b0d10 : 0x2b303a, 1, { clippingPlanes: [] }));
-  edges.raycast = () => {}; edges.visible = S.showEdges;
+  const edges = instanceEdges(g, dark ? 0x0b0d10 : 0x2b303a); edges.visible = S.showEdges;     // edges.js
   const group = new THREE.Group(); group.matrixAutoUpdate = false; group.add(mesh3, cap, edges); asmGroup.add(group);
-  mesh3.userData.inst = inst.id;
-  const rec = { inst, vid: inst.version_id, group, mesh3, cap, edges, geo, mesh: g.mesh, faceOfTri: g.faceOfTri, vertRange: g.vertRange,
+  mesh3.userData.inst = inst.id; accelerate(mesh3);      // bvh.js
+  const rec = { inst, vid: geoKey(inst), group, mesh3, cap, edges, geo, mesh: g.mesh, faceOfTri: g.faceOfTri, vertRange: g.vertRange,
     base: new THREE.Color(colorOf(part)), M: new THREE.Matrix4(), ofs: new THREE.Vector3() };
   asmRecs.push(rec); return rec;
 }
@@ -1112,9 +1175,9 @@ async function renderAsm() {
   const tok = ++asmTok, P = S.project, insts = P.assembly.instances;
   S.psig = asmSig(P);
   const need = insts.filter(i => i.version_id);
-  const geos = await Promise.all(need.map(i => loadAsmGeo(i.version_id)));
+  const geos = await Promise.all(need.map(loadAsmGeo));
   if (tok !== asmTok || S.view !== 'asm') return;
-  for (const r of [...asmRecs]) { const i = insts.find(x => x.id === r.inst.id); if (!i || i.version_id !== r.vid) removeRec(r); }
+  for (const r of [...asmRecs]) { const i = insts.find(x => x.id === r.inst.id); if (!i || geoKey(i) !== r.vid) removeRec(r); }
   need.forEach((i, k) => {
     const part = P.parts.find(x => x.id === i.part_id);
     const r = instRec(i.id) || makeRec(i, geos[k], part);
@@ -1124,7 +1187,7 @@ async function renderAsm() {
   if (!document.activeElement?.closest?.('#xform')) renderXform();
   renderPartsList(); renderAsmExport(); renderCheck();
   if (S.dims) rebuildDims();
-  need.forEach((i, k) => { const part = P.parts.find(x => x.id === i.part_id); if (part && !part.thumbnail && part.latest?.id === i.version_id) plateThumb(part, geos[k]); });
+  need.forEach((i, k) => { const part = P.parts.find(x => x.id === i.part_id); if (part && !part.thumbnail && part.latest?.id === i.version_id && !i.flex?.compression_mm) plateThumb(part, geos[k]); });
 }
 
 // ---- painting
@@ -1161,26 +1224,7 @@ function pickAsm(ev, mode = S.mode, tol) {
   }
   const objs = vis.map(r => r.mesh3), seen = p => visibleFromCamera(p, objs);
   const cand = [], lim = tol ?? (mode === 'vertex' ? 12 : 9);
-  for (const r of vis) {
-    const W = r.group.matrixWorld, T = p => new THREE.Vector3(...p).applyMatrix4(W);
-    if (mode === 'vertex') {
-      for (const v of r.mesh.vertices) {
-        const w = T(v.pos); if (!visibleBySection(w.toArray())) continue;
-        const [x, y, z] = project(w.toArray(), rect); if (z > 1) continue;
-        const d = Math.hypot(x - mx, y - my); if (d < lim) cand.push({ d, best: v, rec: r, pt: v.pos, w });
-      }
-    } else if (mode === 'edge') {
-      for (const e of r.mesh.edges) for (let i = 0; i < e.points.length - 1; i++) {
-        const a = T(e.points[i]), b = T(e.points[i + 1]);
-        if (!visibleBySection(a.toArray()) && !visibleBySection(b.toArray())) continue;
-        const [ax, ay, az] = project(a.toArray(), rect), [bx, by, bz] = project(b.toArray(), rect); if (az > 1 || bz > 1) continue;
-        const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
-        const t = L2 ? Math.max(0, Math.min(1, ((mx - ax) * dx + (my - ay) * dy) / L2)) : 0;
-        const d = Math.hypot(ax + t * dx - mx, ay + t * dy - my);
-        if (d < lim) cand.push({ d, best: e, rec: r, pt: e.points[i].map((v, k) => v + t * (e.points[i + 1][k] - v)), w: a.clone().lerp(b, t) });
-      }
-    }
-  }
+  if (mode === 'vertex' || mode === 'edge') for (const r of vis) screenCandidates(cand, r, mode, camera, rect, mx, my, lim, S.section.on ? clipPlane : null);     // pickfast.js
   cand.sort((x, y) => x.d - y.d);
   const res = cand.slice(0, 10).find(c => seen(c.w));
   if (!res) return null;
@@ -1227,8 +1271,9 @@ async function patchInst(id, body) {
     if (k >= 0) list[k] = r;
     S.project.assembly.bbox = unionBBox(list);
     await renderAsm();
+    if (list.some(i => i.flex?.mode === 'between')) await reloadProject();      // springs follow their seats
     if (!('visible' in body) || S.check) runCheck();
-  } catch (e) { toast(e.message, true); }
+  } catch (e) { toast(e.message, true); placeAll(); }      // refused (e.g. a spring between seats): back to where it is
   finally { xformBusy = false; }
 }
 async function removeInst(id) {
@@ -1278,7 +1323,8 @@ function renderCheck() {
   const items = [
     ...c.failed.map(f => `<li data-f="${f.instance}"><span class="lvl error"></span><b>${esc(f.name)}</b>: ${esc(f.problem)}</li>`),
     ...c.interferences.map((i, k) => `<li data-k="${k}" title="Click to highlight"><span class="lvl error"></span><b>${esc(i.a_name)}</b> × <b>${esc(i.b_name)}</b>: ${i.volume_mm3 == null ? 'overlap' : '~' + fmt(i.volume_mm3, 1) + ' mm³ overlap'}</li>`),
-    ...c.floating.map(f => `<li data-f="${f.instance}"><span class="lvl warn"></span><b>${esc(f.name)}</b> touches no other instance</li>`)];
+    ...c.floating.map(f => `<li data-f="${f.instance}"><span class="lvl warn"></span><b>${esc(f.name)}</b> touches no other instance</li>`),
+    ...(c.springs || []).map(f => `<li data-f="${f.instance}"><span class="lvl ${['tight', 'loose'].includes(f.status) ? 'warn' : 'error'}"></span><b>${esc(f.name)}</b>: ${esc(f.status)}, ${esc(f.note)}</li>`)];
   $('#icheck').innerHTML = items.length ? items.join('') : '<li><span class="lvl ok"></span>No interference</li>';
   $$('#icheck li[data-k]').forEach(li => li.onclick = () => {
     const i = c.interferences[+li.dataset.k]; S.checkSel = { ids: [i.a, i.b] }; showCheckBox(i.bbox); selectInst(i.a); paint();
@@ -1479,4 +1525,4 @@ for (const [btn, inp] of [['#importbtn', '#importfile'], ['#importplate', '#impo
 addEventListener('hashchange', route);
 window.CladApp = { S, C, api, addCommentImages, imgError, fileToUrl, thumbsHtml, zoomable, pollProject, pollChat, toast, esc, ago, setWork, xhrPost, busy, loadComments, focusComment, repaint: () => { paint(); renderComments(); }, setTab, selTexts, clickComment, selOut, describe };   // for live.js (contract 6)
 route(); resize(); loop();
-window.CLAD = { renderer, paint, pick, S, hl, world, asmRecs, camera, nav: controls, section, asmMove, overlay, scene, setView, pickMeasure, instRec, toScreen: (x, y, z) => { const r = canvas.getBoundingClientRect(); const [px, py] = project([x, y, z], r); return [r.left + px, r.top + py]; } };
+window.CLAD = { renderer, paint, pick, S, hl, world, asmRecs, camera, nav: controls, section, asmMove, profile, lasso, shownMeshes, overlay, scene, setView, pickMeasure, instRec, toScreen: (x, y, z) => { const r = canvas.getBoundingClientRect(); const [px, py] = project([x, y, z], r); return [r.left + px, r.top + py]; } };

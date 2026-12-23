@@ -14,23 +14,28 @@ A.pages.settings = async root => {
   <section class="acct-card"><h3>Profile</h3>
     <form id="s-name" class="acct-row"><input name="name" value="${esc(u.name)}" maxlength="80" aria-label="Name"><button>Save name</button></form>
     <div class="mute">${esc(u.email)}${u.is_admin ? ' · admin' : ''}</div></section>
-  ${u.can_use_resident ? `<section class="acct-card"><h3>Claude for new projects</h3>
+  <section class="acct-card" id="s-own"><h3>Your own Claude (subscription)</h3>
+    <p class="mute">Use Claude Code or claude.ai with your own Claude plan. You sign in to Clad in the browser; Clad never sees your Claude login and needs no API key.</p>
+    <div id="s-mcp" class="mute">Loading…</div>
+    <h4>Connected apps</h4>
+    <div id="s-apps" class="mute">Loading…</div></section>
+  <section class="acct-card"><h3>Claude for new projects</h3>
     <div id="s-assist">
-      <label class="acct-model"><input type="radio" name="assistant" value="resident" ${u.default_assistant === 'resident' ? 'checked' : ''}>
-        <span><b>Resident Claude on this VM</b><br><span class="mute">Your Claude subscription. No API key needed.</span></span></label>
+      <label class="acct-model"><input type="radio" name="assistant" value="own" ${u.default_assistant === 'own' ? 'checked' : ''}>
+        <span><b>Your own Claude</b><br><span class="mute">Your subscription, through the connection above. No API key needed.</span></span></label>
+      ${u.can_use_resident ? `<label class="acct-model"><input type="radio" name="assistant" value="resident" ${u.default_assistant === 'resident' ? 'checked' : ''}>
+        <span><b>Resident Claude on this VM</b><br><span class="mute">The VM owner's Claude subscription. Admins only.</span></span></label>` : ''}
       <label class="acct-model"><input type="radio" name="assistant" value="builtin" ${u.default_assistant === 'builtin' ? 'checked' : ''}>
         <span><b>Built-in</b><br><span class="mute">Your API key, billed to your Console account.</span></span></label></div>
-    <p class="mute">You can change this per project. Only admins can use the resident Claude; everyone else uses the built-in designer on their own key.</p></section>` : ''}
-  <section class="acct-card"><h3>Claude connection</h3>
+    <p class="mute">You can change this per project in the project menu.</p></section>
+  <section class="acct-card"><h3>API key (alternative, for the built-in Claude)</h3>
     <div id="s-status" class="acct-status"></div>
     <form id="s-key" class="acct-row"><input name="key" type="password" autocomplete="off" spellcheck="false" aria-label="Anthropic API key"
         placeholder="${u.has_api_key ? esc(u.api_key_hint) + ' (saved)' : 'sk-ant-…'}">
       <button class="primary">Save key</button><button type="button" id="s-rm" ${u.has_api_key ? '' : 'hidden'}>Remove</button></form>
     <p class="mute">Clad uses your own Anthropic Console API key; it is stored encrypted and never shown again.
       <a href="https://platform.claude.com/keys/api-keys" target="_blank" rel="noopener">Create a key</a> in the Anthropic Console.</p>
-    <p class="mute">A claude.ai subscription can't be used directly, because the API bills separately. Max and Team subscribers can
-      <a href="https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers" target="_blank" rel="noopener">claim their plan's monthly API credits</a>
-      into a Console organization and use a key from there.</p>
+    <p class="mute">An API key is billed separately from a claude.ai subscription. To work on your subscription, connect your own Claude above instead.</p>
     <h3 style="margin-top:16px">Model</h3>
     <div id="s-models">${MODELS.map(([id, n, d]) => `<label class="acct-model"><input type="radio" name="model" value="${id}" ${u.model === id ? 'checked' : ''}>
       <span><b>${n}</b><br><span class="mute">${d}</span></span></label>`).join('')}</div></section>
@@ -41,8 +46,10 @@ A.pages.settings = async root => {
       <div><button>Change password</button> <span id="s-pwmsg" class="mute"></span></div></form></section>`;
   const $ = s => root.querySelector(s);
   const status = (txt, bad) => { const el = $('#s-status'); el.textContent = txt; el.className = 'acct-status ' + (bad ? 'bad' : u.has_api_key ? 'ok' : ''); };
-  const refreshStatus = () => status(A.user.has_api_key ? `Connected (${A.user.api_key_hint})` : 'Not connected: add an API key to let Claude design for you.');
+  const refreshStatus = () => status(A.user.has_api_key ? `API key saved (${A.user.api_key_hint})` : 'No API key saved (only the built-in Claude needs one).');
   refreshStatus();
+
+  loadMcp($);
 
   $('#s-name').onsubmit = async e => {
     e.preventDefault();
@@ -79,3 +86,38 @@ A.pages.settings = async root => {
       · ${nf(g.cache_read_tokens)} cache-read · ${nf(g.cache_write_tokens)} cache-write` : 'No designer runs yet.';
   } catch { $('#s-usage').textContent = 'Usage is not available.'; }
 };
+
+// ---- your own Claude: how to connect, and which apps are connected
+async function loadMcp($) {
+  let d;
+  try { d = await jfetch('/api/me/mcp'); } catch { $('#s-mcp').textContent = 'Not available.'; $('#s-apps').textContent = ''; return; }
+  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname), https = location.protocol === 'https:';
+  const box = $('#s-mcp'); box.classList.remove('mute');
+  if (!https && !loopback) box.innerHTML = '<p class="mcp-warn"><b>Browser sign-in needs HTTPS here.</b> Open Clad through its https:// address (ask whoever runs this server) and come back to this page.</p>';
+  else if (!d.url || !d.secure) box.innerHTML = '<p class="mcp-warn">This address is not configured for sign-in. Whoever runs this server must set <code>CLAD_PUBLIC_URL</code> to it.</p>';
+  else {
+    const cmd = `claude mcp add --transport http clad ${d.url}`;
+    box.innerHTML = `<p><b>Claude Code</b></p><ol class="mcp-steps">
+      <li>Run this in a terminal:<div class="mcp-cmd"><code>${esc(cmd)}</code><button type="button" data-copy="${esc(cmd)}">Copy</button></div></li>
+      <li>In Claude Code type <code>/mcp</code>, pick <b>clad</b> and sign in. Your browser opens: log in and press Allow.</li>
+      <li>Ask it: <i>"Watch my Clad projects"</i>.</li></ol>
+      ${https ? `<p><b>claude.ai</b></p><p class="mute">In claude.ai add a custom connector with this address (your Clad server must be reachable from the internet):</p>
+      <div class="mcp-cmd"><code>${esc(d.url)}</code><button type="button" data-copy="${esc(d.url)}">Copy</button></div>` : ''}`;
+    box.querySelectorAll('[data-copy]').forEach(b => b.onclick = async () => {
+      try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = 'Copied'; }
+      catch { const r = document.createRange(); r.selectNodeContents(b.previousElementSibling); getSelection().removeAllRanges(); getSelection().addRange(r); b.textContent = 'Selected: press Ctrl+C'; }
+      setTimeout(() => b.textContent = 'Copy', 2500);
+    });
+  }
+  renderApps($, d.apps);
+}
+function renderApps($, apps) {
+  const el = $('#s-apps'), when = t => t ? new Date(t * 1000).toLocaleString() : 'never';
+  el.innerHTML = apps.length ? apps.map(a => `<div class="mcp-app"><div><b>${esc(a.name)}</b><br><span class="mute">connected ${esc(when(a.created))} · last used ${esc(when(a.last_used))}</span></div>
+    <button type="button" data-id="${a.id}">Disconnect</button></div>`).join('') : 'None yet.';
+  el.querySelectorAll('[data-id]').forEach(b => b.onclick = async () => {
+    if (!confirm('Disconnect this app? It has to sign in again to use Clad.')) return;
+    try { await jfetch(`/api/me/mcp/${b.dataset.id}`, { method: 'DELETE' }); } catch (ex) { alert(ex.message); }
+    loadMcp($);
+  });
+}

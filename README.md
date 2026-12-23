@@ -2,21 +2,30 @@
 
 Review 3D-printable parts that Claude designs, by pointing at the model itself.
 Claude writes the part as build123d Python code. You look at it in the browser, select faces, edges,
-vertices, surface points or a section plane, and leave comments. Claude reads them, changes the code
+vertices, surface points or whole parts, and leave comments. Claude reads them, changes the code
 and builds a new version. Comments stay attached to the right geometry across versions.
 
 ## Features (phase 1)
 - **3D viewer** (three.js): orbit and pan, standard views, edge display, hover info.
-- **Selections:** face, edge, vertex, surface point, a section plane, or several at once (Shift+click).
+- **Selections:** face, edge, vertex, surface point, whole part, or several at once (Shift+click). In the assembly view Shift+click
+  mixes any of these, and whole parts, across instances.
 - **Comments:** 3D pins, an automatic screenshot, the camera view, replies, and a status
   (open → addressed → resolved).
 - **Anchoring that survives rebuilds:** each comment is matched to the new geometry and marked
   `moved`, `geometry changed` or `geometry gone`.
-- **Print checks on every build:** build volume, watertight solid, overhangs (with a heat overlay),
-  minimum wall thickness, features too small to print, hole clearance.
-- **Downloads:** STL, 3MF, STEP, part.py, build log.
-- **Printer profile per project:** build volume, nozzle, layer height, material, max overhang.
-- **Safe builds:** each build runs in a separate process with time and memory limits.
+- **Print checks on every build:** build volume, watertight solid, overhangs, minimum wall thickness,
+  features too small to print, hole clearance. The UI does not show them; Claude reads them.
+- **Downloads:** STL, 3MF, STEP.
+- **Safe builds:** each build runs in a sandboxed process (see "Build sandbox and deleting projects").
+
+## Section profile and lasso selection
+
+- **Section profile:** with Section on, the cut outline is drawn in the 3D view and the left sidebar shows the 2D profile (wheel zooms,
+  drag pans, double-click fits) with width x height, cut area and the thinnest wall. Pointing at cut material, in either view, shows the
+  wall thickness there. Values come from the display mesh: exact on flat walls, approximate on curves.
+- **Lasso:** left-drag in SolidWorks navigation (in an assembly start on empty space), or press **L** and drag (also in trackpad mode).
+  It selects the faces, edges or vertices (by the current mode) that are visible and lie entirely inside, or whole parts in Part mode;
+  **Shift** adds, **Esc** cancels, at most 40 items.
 
 ## Phase 1b: start page, live Claude, chat, measuring
 - **Presence:** the UI shows whether Claude is connected (any `clad` call, or a running `clad wait`) and what it is
@@ -29,7 +38,7 @@ and builds a new version. Comments stay attached to the right geometry across ve
   `clad measure <project> face:6 face:9`.
 - **Start page data:** project thumbnails, `last_activity` ordering. See `docs/CONTRACT-1b.md` for the API.
 
-## Simulation (static stress, bonded assemblies, modal analysis)
+## Simulation (static stress, assemblies, natural frequencies, vibration)
 Open **Simulate** in a part (or **Simulations** in the project panel): a separate window where you pick a material, fixtures and
 loads on faces, run a linear static analysis (gmsh + CalculiX), and look at von Mises stress, displacement, safety factor and a
 reaction check. Studies are saved per project and can be re-run after the part changes. **Assemblies:** tick the assembly's instances as bodies
@@ -42,6 +51,57 @@ summaries that name the stress hotspots as `face:N` of a body. Needs `calculix-c
 gmsh wheel (needs libGLU, libXinerama, libXcursor, libXft, libXfixes, libXrender, libfontconfig, libOpenGL, libgomp:
 `sudo apt install libglu1-mesa libxinerama1 libxcursor1 libxft2 libxfixes3 libxrender1 libfontconfig1 libopengl0 libgomp1`).
 
+**Vibration:** how strongly a part or assembly shakes while something runs: a rotating unbalance (motor, spindle), an oscillating force
+or torque, or a shaking base, over a frequency range and at named running speeds. Joints, rails, belts, screws and springs can get a
+stiffness (N/mm), feet can be flexible, and bought parts count as attached masses. The result shows the vibration of chosen points and
+between two points (tool against bed), the response curve with its peaks, the distance to the nearest resonance, the stress, and what 20%
+more stiffness or 10% more mass per part would change. Damping, unbalance and most joint stiffnesses are estimates: use the numbers to
+compare designs. Moving axes without a stiffness count as locked, and the result then warns that real vibration may be worse.
+
+**Improving a design:** give a vibration study a goal and the parts that may change; a Claude agent then changes one thing at a time,
+builds, and calls `sim_improve` (`clad sim improve`). The server compares each round with the start and rejects rounds over the limits. Bending is
+checked with a small push at the judged point in x, y and z in every round (and with a linked static study): a round whose bending could not be
+checked is "unverified" and never counts as better. A gain that is
+only there when a guessed stiffness is right does not count either (checked with the guesses 40% lower and 60% higher); a value you give or type in
+the window counts as known. Without
+your approval: 8 rounds, 10% more mass, 10% more static bending, a safety factor of at least 2, no new interference, the same outer size.
+The rounds are listed in the simulation window. Uses CalculiX like the other simulations; the Docker image needs nothing extra.
+
+## Generative design
+Open **Generative design** under Simulations in a part's view. You mark where the part is held (supports) and where it is
+loaded (forces, pressure, torque, mass or its own weight, in one or more load cases). Clad finds where material is needed.
+The result is one smooth, watertight body with a stress check per load case. You see it in the viewer and download it as STL.
+Keep regions (parts or faces that must stay) and keep-outs (holes and tool access) limit where material may go. A check uses CalculiX
+on tetrahedra when the shape can be meshed. Otherwise it uses a voxel check, labelled "approximate". The Claude agents set up
+and read studies with `clad gen` and can re-model the result in build123d and verify it. Generative runs start only when asked,
+and they share one heavy-job slot with simulations. Needs `manifold3d` (pip, in `requirements.txt`) for the exact booleans of
+the surface, `scipy`, and CalculiX as above. The `CLAD_GEN_*` variables are in Configuration.
+
+## Renders
+Photorealistic still images and video clips of an assembly or one part, made on the server (LuxCore, no GPU needed). Both
+are made in their own window in the web UI ("..." menu > Render: live preview, materials per part, expected time, progress,
+cancel) or with the CLI and the API.
+
+    clad render PROJECT [--part SLUG] [--view iso|front|...|AZ,EL] [--size 1600x1000|4k] [--look light|dark|transparent]
+                        [--explode 0.6] [--cut x=20] [--quality draft|standard|high] [--wait] [-o FILE]
+    clad render PROJECT --clip spin|explode|motion|cut [--mates 43,51] [--together] [--seconds 4] [--fps 16] [--gif] [--wait] [-o FILE]
+    clad render list|cancel PROJECT [ID]
+    clad render material PROJECT [PART [PRESET]] [--color "#RRGGBB"]
+
+An assembly of 2.5 million triangles takes about 25 s at 1600x1000 and 100 s at 4K on 4 cores (1 to 1.9 GB of memory).
+Materials come from your choice, a metal set in a simulation, the part or library folder name, else print plastic in the
+viewer's colour. Without pyluxcore the rest of Clad works as before and a render says what to install.
+
+Clips are MP4 (H.264) or GIF (up to 640 px wide), 1 to 15 s at 10 to 30 fps (at most 240 frames, 1920x1080), light or dark:
+a turntable, the assembly opening and closing, chosen mates running through their limits (springs between parts follow with
+their real shape), or a plane cutting through (closed faces). A clip takes minutes (about 4 to 8 s per different frame at
+960x600 on 4 cores); it is rendered in turns of about a minute, so simulations and stills get in between, and it goes on after
+a server restart. MP4 needs ffmpeg from the package `imageio-ffmpeg` (in `requirements-render.txt`; a separate GPL program
+that Clad only calls); GIF and stills work without it. Settings:
+`CLAD_RENDER_THREADS` (4), `CLAD_RENDER_MEM_MB` (2048), `CLAD_RENDER_TIMEOUT` (600 s), `CLAD_RENDER_SAMPLES` (24),
+`CLAD_RENDER_KEPT` (20 finished renders per project), `CLAD_RENDER_CHUNK_S` (60 s of clip rendering per turn). LuxCore is
+Apache 2.0 licensed.
+
 ## Component library
 **Library** (home page, `#/library`; folder tree on the left: your own nested folders, drag components and folders to organise, bulk select and delete, admin-only "Deleted" view with restore) holds reusable read-only components: motors (NEMA 17/23), bearings (608, 625, LM8UU),
 socket head screws, nuts, 2020 V-slot, MGN12 rail and carriage, a GT2 pulley, plus anything you upload as a STEP file (thumbnail, 3D view with
@@ -53,7 +113,7 @@ creator or an admin edits or deletes. Components are generic approximations (mar
 
 ## Using it
 Open `http://<host>:8801`. Keyboard shortcuts: **F** face, **E** edge, **V** vertex, **P** point,
-**S** section, **Esc** clear selection, **Ctrl+Enter** post a comment.
+**S** section, **Esc** clear selection, **Enter** add the comment to the edits (**Shift+Enter** newline).
 
 Claude works through the `clad` CLI:
 ```bash
@@ -70,9 +130,38 @@ clad report phone-stand   |   clad source phone-stand   |   clad failed phone-st
 A part file must define `part` (a build123d Part, Solid or BuildPart). Units are mm and Z is up;
 the print bed is the lowest Z.
 
+## Connect your own Claude (your subscription)
+
+Each user can drive Clad from their own Claude on their own Claude plan. No API key, no pasted token: Clad is an MCP
+server (`/mcp`) with a normal browser sign-in, and it never sees your Claude login.
+
+1. In Clad, open **Settings > Your own Claude (subscription)** and copy the command shown there, for example
+   `claude mcp add --transport http clad https://clad.example.com/mcp`. Run it in a terminal.
+2. In Claude Code type `/mcp`, pick **clad** and sign in. Your browser opens: log in to Clad and press **Allow**.
+3. Ask Claude: "Watch my Clad projects". Set a project's Claude to **Your own** (project menu, or New project > Describe it).
+
+In claude.ai, add a custom connector with the same `/mcp` address (the server must be reachable from the internet).
+Settings lists the connected apps; **Disconnect** cuts one off at once. Changing your password disconnects all of them.
+
+Your Claude only reaches projects you own. It can't delete projects, resolve comments, change the library or see your
+password or keys. It can also list, add, move, remove, check and mate assembly instances. Messages wait while it isn't
+connected, and it only answers while you have it working.
+
+**HTTPS is required.** Sign-in works on `http://localhost` (same computer) or on an `https://` address. It does not work
+on a plain `http://` LAN address such as `http://192.168.1.20:8801`; Settings says so there.
+
+### Behind a reverse proxy
+- Set `CLAD_PUBLIC_URL=https://clad.example.com` (more origins: `CLAD_MCP_ORIGINS`). Requests to `/mcp` and `/oauth/*`
+  with any other `Host` are refused (421), except `localhost`.
+- The proxy must pass the `Host` header unchanged and must **not buffer** responses (nginx: `proxy_set_header Host $host;
+  proxy_buffering off; proxy_read_timeout 300s;`).
+- Set `CLAD_SECURE_COOKIES=1`, and set `CLAD_TRUST_LOOPBACK=0` when the proxy runs on the same host (otherwise every
+  proxied request without a session counts as local and gets admin access to `/api`).
+
 ## Option 1: regular app (default)
 ```bash
 uv venv --python 3.13 .venv && uv pip install --python .venv/bin/python -r requirements.txt
+uv pip install --python .venv/bin/python --no-deps -r requirements-render.txt      # renders (LuxCore)
 sudo apt install libgl1          # needed by the OpenCascade CAD kernel
 .venv/bin/python -m server.serve     # env: CLAD_HOST, CLAD_PORT, CLAD_SHUTDOWN_TIMEOUT (default build timeout + 30)
 ```
@@ -91,7 +180,8 @@ Paste `docker-compose.yml` into Portainer and remove the `build: .` line.
 
 **CLI:** `docker compose up -d --build`
 
-Stack variables: `HOST_PORT` (8801), `CLAD_BUILD_TIMEOUT` (120 s), `CLAD_BUILD_MEM_MB` (4096).
+Stack variables: `HOST_PORT` (8801), `CLAD_BUILD_TIMEOUT` (120 s), `CLAD_BUILD_MEM_MB` (4096), `CLAD_GEN_MEM_MB` (2560),
+`CLAD_GEN_TIMEOUT` (1800 s), `CLAD_GEN_MAX_CELLS` (300000), `CLAD_GEN_THREADS` (4).
 Data (database, versions, snapshots, `service.token`, `secret.key`) is stored in the `clad-data` volume.
 Stop the regular app first if both would use port 8801.
 
@@ -112,14 +202,20 @@ encryption key out of the volume; back it up, because without it stored API keys
 | `CLAD_BUILD_CPU_PCT` / `CLAD_BUILD_TASKS` | `400` / `256` | cgroup CPUQuota (percent of one core) and TasksMax per build |
 | `CLAD_MAX_OUTPUT_MB` | `200` | Largest file a build may leave in its output directory |
 | `CLAD_URL` | `http://127.0.0.1:8801` | Server the CLI talks to |
-| `CLAD_PUBLIC_URL` | unset | Public base URL of this server (e.g. `https://clad.example.com`). The server reports it in `/healthz`; the CLI uses it for printed links (its own `CLAD_PUBLIC_URL` wins, else the server's, else `CLAD_URL`) |
+| `CLAD_PUBLIC_URL` | unset | Public base URL of this server (e.g. `https://clad.example.com`). The server reports it in `/healthz`; the CLI uses it for printed links (its own `CLAD_PUBLIC_URL` wins, else the server's, else `CLAD_URL`). Also the https origin users need to connect their own Claude from other computers |
 | `CLAD_CLAUDE_TRANSCRIPTS` | unset | Directory of Claude Code session transcripts. Together with `CLAD_RESIDENT_SESSION` (session id) or `CLAD_RESIDENT_SESSION_FILE` (file holding the id) it turns on token accounting for the resident Claude; otherwise tokens are null |
 | `CLAD_CCX` | `ccx` on PATH | CalculiX solver binary for simulations (Docker image: `/usr/bin/ccx`; Debian/Ubuntu: `apt-get install calculix-ccx`) |
 | `CLAD_SIM_WAIT` | `240` | Seconds the designer's `sim_run` tool waits for a run (queue included) before answering "still running" |
+| `CLAD_SIM_IMPROVE` | `1` | `0` switches the improvement loop off (no `sim_improve` tool, no rounds in the window); vibration studies keep working. Read at start |
 | `CLAD_SIM_MEM_MB` / `CLAD_SIM_TIMEOUT` / `CLAD_SIM_MAX_DOF` | `3072` / `600` / `400000` | Memory limit (MB), time limit (s) and largest mesh (degrees of freedom) of a simulation run |
+| `CLAD_GEN_MEM_MB` / `CLAD_GEN_TIMEOUT` | `2560` / `1800` | Memory limit (MB) and time limit (s per stage) of a generative design run |
+| `CLAD_GEN_MAX_CELLS` / `CLAD_GEN_THREADS` | `300000` / `4` | Largest grid (active cells) of a generative run and CPU threads of its solver |
+| `CLAD_CHECK_MEM_MB` / `CLAD_CHECK_TIMEOUT` | `2048` / `300` | Memory limit (MB) and time limit (s) of an assembly interference check |
 | `CLAD_SIGNUP` | `open` | `closed` stops new sign-ups (the very first account can always be created) |
 | `CLAD_TRUST_LOOPBACK` | `1` (`0` in Docker) | Requests from 127.0.0.1/::1 without a session act as the admin service |
 | `CLAD_TOKEN` | `<data>/service.token` | Bearer token the `clad` CLI sends |
+| `CLAD_MCP_ORIGINS` | none | Further allowed origins for that sign-in, comma separated |
+| `CLAD_MCP_ACCESS_TTL` | `3600` | Lifetime of MCP access tokens in seconds (refreshed automatically) |
 | `CLAD_SECRET_KEY` | `<data>/secret.key` | Fernet key that encrypts users' API keys |
 | `CLAD_SECURE_COOKIES` | unset | `1` adds `Secure` to the session cookie (use behind HTTPS) |
 
@@ -129,8 +225,8 @@ encryption key out of the volume; back it up, because without it stored API keys
   (other people's projects answer 404 everywhere); admins see all. Passwords use scrypt; sessions are random tokens in an
   HttpOnly cookie, stored only as SHA-256 hashes, valid 30 days (sliding). Login is limited to 10 failures per email and per
   IP per 15 minutes.
-- **Connect Claude:** each user adds their own **Anthropic Console API key** in Settings (a claude.ai subscription can't be
-  used for API calls; Max/Team subscribers can claim their plan's monthly API credits into a Console organization, see
+- **Connect Claude:** either connect your own Claude on your subscription (see "Connect your own Claude" above), or, for the
+  built-in designer, add your own **Anthropic Console API key** in Settings (API calls are billed to the Console; Max/Team subscribers can claim their plan's monthly API credits into a Console organization, see
   https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers). Keys are encrypted at rest (Fernet), checked
   once with a free `models.list` call, never sent to the browser or logged, and not in the environment of build processes.
   The model is a per-user setting: Opus 5.5 (default), Sonnet 5.5 or Haiku 5.5.
@@ -138,11 +234,14 @@ encryption key out of the volume; back it up, because without it stored API keys
   each, by drop, paste or picker). The built-in designer (`server/designer.py`) then builds it with build123d through the
   normal sandboxed build pipeline, replies in the chat, answers comments and can look at pictures. Per project one run at a
   time, at most 4 at once; token usage of the last 30 days is shown in Settings.
+  Its tools build, group and measure parts, run simulations, search, measure and add library components, list, add, move,
+  rotate, rename and remove assembly instances, run the interference check, measure across instances, set mates, ground
+  instances, ask you questions, reply to comments and name the project.
 - **Resident Claude / CLI:** the `clad` CLI and other tools on the same host keep working via loopback requests, or the bearer token in
   `data/service.token` (CLI: `CLAD_TOKEN` or the file), act as admin. `clad wait` and `clad inbox` only see projects with
   `assistant = resident`. The resident Claude runs on the host owner's own subscription, so it is **admin-only**: admins choose
-  it (default) or the built-in designer in Settings, in the New project dialog and per project (project "..." menu); other users
-  always use the built-in designer on their own key. Resident projects created from a prompt need no API key, and `clad inbox`
+  it (default), their own connected Claude or the built-in designer in Settings, in the New project dialog and per project
+  (project "..." menu); other users choose between their own connected Claude and the built-in designer. Resident projects created from a prompt need no API key, and `clad inbox`
   prints `    image: <path>` lines for attached images.
 - **Tests:** `uv pip install -r requirements-dev.txt` then `.venv/bin/python -m pytest tests` (no real API calls).
 
@@ -163,15 +262,15 @@ confirm), via `DELETE /api/projects/{ref}` (owner or admin; resident projects ad
 
 ## Security
 Clad now has accounts (see above). Put it behind HTTPS before exposing it beyond a trusted network (private network or Tailscale).
-Code that the built-in designer writes goes through a best-effort filter (no os/sys/subprocess/file access) before it runs, but the
-build sandbox is only a time and memory limit, not an isolation boundary; use Docker for stronger isolation on shared servers.
-Part files are executed as Python. The build sandbox limits time and memory, but not file access.
-Docker gives stronger isolation.
+Part files are executed as Python. They run in the build sandbox (see "Build sandbox and deleting projects"): no network,
+no files outside the build directory, and limits on time and memory. It fails closed. Code that the built-in designer writes
+also goes through a best-effort filter (no os/sys/subprocess/file access) first. Docker adds a further layer on shared servers.
 
 ## Roadmap
-Phase 2: 2D section profiles with wall-thickness readout, lasso region selection, version diff.
-Phase 3: generative design (loads and supports, then topology optimization).
-Phase 4: bring your own Claude (MCP server, and in-app chat on your own API key).
+Phase 2 (done): 2D section profiles with wall-thickness readout, lasso region selection, version diff (changed `part.py`
+lines and parameters).
+Phase 3 (done): generative design (loads and supports, then topology optimization).
+Phase 4: bring your own Claude (MCP server: done; in-app chat on your own API key: built-in designer).
 See `PLAN.md`.
 
 
@@ -188,12 +287,21 @@ See `PLAN.md`.
   (min Z = 0, centred in XY) and its instance puts it back at the original STEP position. An imported part is a normal
   part whose `part.py` loads `source.step`, so it can be edited with booleans and fillets later.
 - **Assembly view** (default when a project has instances): instance tree with visibility (eye), Isolate / Show all,
-  explode slider (display only), face / edge / vertex picking, section plane, measure across instances, comments on a
-  face of an instance (stored on that part's version, with the instance and world point), numeric transform fields,
-  interference check (approximate overlap volume via trimesh point sampling; floating instances as warnings), export of
-  the assembly as STEP / 3MF / STL, parts list with Add to assembly / Open. **Part view** is the review viewer for one
+  face / edge / vertex picking, section plane, measure across instances, comments on a face of an instance (stored on
+  that part's version, with the instance and world point), moving by dragging or with a triad (**T** or right-click >
+  Move with triad, **Ctrl+Z** undoes), Remove from assembly in the right-click menu, interference check (exact OpenCascade
+  overlap in a sandboxed worker; failed builds; floating instances as warnings), export of the assembly as STEP / 3MF /
+  STL, parts list with Add to assembly / Open. **Part view** is the review viewer for one
   part (breadcrumb Project > Assembly > part). Hashes: `#/<project>`, `#/<project>/assembly`,
   `#/<project>/part/<slug>[/v<n>]`. A project with a single part and no instances opens in Part view.
+- **Mates:** agents set mates between instances (fastened, revolute, slider, cylindrical, planar, ball) with joint values
+  and limits, and can ground an instance. The UI does not show mates, but you can drag mated parts along their free
+  directions. CLI: `clad mate`, `clad mates`, `clad ground`.
+- **Springs and other flexible parts:** a part made with `compression_spring()` or `flex()` in its `part.py` has a real shape
+  for every length in its range. Agents set the installed length, the force, or two seats that the spring sits between; it then
+  follows those parts when they move or are rebuilt. The check reports a spring that does not fit, sits skewed or lost a seat,
+  and the check, exports, measuring and simulations use the compressed shape. The preload force of a spring is not part of a
+  simulation. CLI: `clad spring`.
 - **API:** part-scoped routes live under `/api/projects/{ref}/parts/{part}/...` (versions, comments, mesh, files, measure,
   thumbnail, last_failed); the old project-level routes resolve to the first part. Assembly: `GET/PUT
   /api/projects/{ref}/assembly`, `POST /assembly/instances`, `PATCH/DELETE /assembly/instances/{id}`, `GET
@@ -218,7 +326,7 @@ You can see, live, that Claude is working on a part.
   red with the error on failure), 4-state presence pill, "Sent / Seen by Claude" receipts and a working indicator in the
   chat, "Claude is working on this" on comments, spinners on the part in the parts list and instance tree, a pulsing accent outline
   drawn on the part's 3D geometry (inverted hull + feature edges; in an assembly only the instances of that part, following
-  instance transforms and explode; steady under `prefers-reduced-motion`), and new versions load automatically with a toast and a "What changed" diff panel. Polling remains as a fallback
+  instance transforms; steady under `prefers-reduced-motion`), and new versions load automatically with a toast and a "What changed" diff panel. Polling remains as a fallback
   (slow while the event stream is up). `prefers-reduced-motion` turns the animations off.
 - **Robust build state:** `create_version` ends the building state at once on any exception or early return
   (`Build.abort`), not after the timeout.
@@ -228,6 +336,26 @@ You can see, live, that Claude is working on a part.
   shows "Importing FILE · part 2 of 3" in a neutral colour. The browser uploads with XMLHttpRequest and shows the upload
   percentage (home page, project, New project dialog). Limitation: a new project does not exist until its first file is
   read, so the home page shows "processing on the server" after the upload instead of stages.
+
+## Large assemblies: viewer meshes and caches
+- **View mesh:** the viewer loads `GET /api/versions/{id}/mesh.bin`, a compressed binary form of the version's `mesh.json`, and falls back to
+  `/api/versions/{id}/mesh` (JSON). It is stored as `view.bin.gz` next to `mesh.json`, written after a build or on the first request, and can
+  be deleted at any time: it is made again from `mesh.json`. Instances carry a `mesh_key` (content hash), so identical parts are loaded once.
+- **Very heavy parts** (more than 100,000 triangles, e.g. detailed motors and springs) get a lighter mesh in `view.bin.gz` only. Zoomed in
+  very far, their round surfaces look slightly rippled, and thin ribs seen edge-on can show extra lines. `mesh.json` always keeps the full mesh, and exact measuring,
+  simulations and the STL, 3MF and STEP files don't use the lighter one. Such a build takes a few seconds longer. All other parts keep their full mesh.
+- **Heavy parts built earlier** keep the full mesh in the viewer until you run this once (add `--dry-run` to see the effect first). It writes only `view.bin.gz`,
+  and leaves a part alone when any face, edge or vertex does not match. After deleting a `view.bin.gz`, run it again for that part's project:
+  ```bash
+  cd ~/clad && CLAD_DATA=~/clad/data LD_LIBRARY_PATH=~/clad/syslibs/root/usr/lib/x86_64-linux-gnu \
+    .venv/bin/python -m server.viewmesh --remesh --all        # or: --remesh PROJECT
+  ```
+- **Going back to a version of Clad without this:** delete the `view.bin.gz` files first (`find ~/clad/data -name view.bin.gz -delete`); older code takes
+  them for extra files of the part and copies them into new versions.
+- **Interference check:** results are remembered per pair of instances, so after moving one instance only its own pairs are checked again.
+- **Drawing:** the viewer redraws only when something changed, plus once a second as a safety net.
+- **Upgrading three.js:** `web/bvh.js` (fast picking) replaces an internal three.js function. Run `node --test tests/bvh.test.mjs` after every
+  upgrade of `web/vendor`.
 
 ## Version retention and token accounting
 - Per part Clad keeps v1 (the original) and the `CLAD_KEEP_VERSIONS` (default 3) newest versions. Older ones are pruned

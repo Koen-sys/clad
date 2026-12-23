@@ -19,7 +19,7 @@
   clad asm PROJECT export OUT.step|OUT.3mf|OUT.stl
   clad asm PROJECT measure 2:face:5 3:face:1 exact distance between picks on instances, in world coordinates
   clad sim list PROJECT                      simulation studies (type, bodies, last run: status, safety factor / first frequency)
-  clad sim new PROJECT [--name N] [--type static|modal] [--bodies assembly|inst:3,inst:4|part-slug] [--material all=PLA | inst:3=S235]
+  clad sim new PROJECT [--name N] [--type static|modal|vibration] [--bodies assembly|inst:3,inst:4|part-slug] [--material all=PLA | inst:3=S235]
         [--fix "inst:3 face:6"]... [--force "face:9 200N push|pull|-z|x,y,z"]... [--pressure "face:4 0.5MPa"]...
         [--gravity ["inst:3" | "-z"]]... [--mesh coarse|medium|fine] [--size MM] [--modes 6] [--fmin HZ] [--fmax HZ]
         [--from-comment N] [--tie] [--allow-interference] [--mate ID=free|locked|at_limit]...
@@ -27,6 +27,22 @@
                                              (the faces the user pointed at); --from-comment N is the target of every --fix/--force/--pressure
                                              that names none. Prints the resolved faces (type, area), a size estimate and problems.
   clad sim set PROJECT STUDY [same options]  update a study (only the given parts change; --fix/--force replace all fixtures/loads)
+  clad sim new|set ... --type vibration      response to a motor, spindle or shaking base (strings as written; a given option
+                                             replaces what the study had there; --joint changes only its mate)
+        [--force "inst:5 face:3 20N +x phase=90"]... [--unbalance "inst:5 face:3 30gmm z"]... [--torque "inst:5 face:3 200Nmm z"]...
+        [--base "1g z"] [--mass "inst:4 face:8 1.2kg cog 0,0,40"]... [--soft "inst:1 face:2 500N/mm"]... (flexible fixture)
+        [--speed "spindle 8000-12000 orders=1,2"]... [--watch "tool=inst:5 face:9"]... [--relative "tool-bed"]...
+        [--joint "7 trans=30000 rot=2e8 drive=8000 damping=0.03 basis=estimate"]... [--link "inst:2 face:4 to inst:3 face:1 axial=9000"]...
+        [--damping 0.02] [--range 20-600] [--modes 20]
+        [--goal "at_speed tool-bed 15um" | "peak tool 20um" | "margin 25%" | "stress 5MPa"]
+        [--parts "gantry,rib"]  the parts that may change (required with --goal); every other part and instance is frozen
+        [--limit "mass_pct=10 sf_min=2 static_disp_pct=10 size_pct=0"] [--static-study hold] [--max-rounds 8] [--min-gain 5]
+                                             (--max-rounds: design rounds after the first baseline; an easier target, another
+                                             metric or judged point, more rounds or a lower --min-gain also need --user-ok)
+        [--user-ok "the user's words"]  needed to loosen a limit, add a part or a bought one, or get more rounds
+  clad sim improve PROJECT STUDY [--note "ribs 4 -> 8 mm"]   one round: solve, check the assembly, compare with baseline and best
+  clad sim improve PROJECT STUDY --revert    write the best round's part.py of the changed parts to the work dirs (builds nothing)
+  clad sim rounds PROJECT [STUDY]            the table of rounds (without STUDY: the studies with a goal)
   clad sim show PROJECT STUDY                setup (bodies, materials, fixtures, loads, contacts, mesh) + last results summary
   clad sim contacts PROJECT STUDY [--off ID,ID] [--on ID,ID] [--mate ID=free|locked|at_limit]...   the touching face pairs, their on/off state
                                              and, for faces of mated parts, how the mate is treated (bonded, or a joint free to slide/rotate)
@@ -36,6 +52,38 @@
   clad sim results PROJECT STUDY [--run N] [--detail] [--json]   the compact summary (~1,200 chars: max stress/displacement, safety
                                              factor, top 3 hotspots as face:N on a body, quality note; modal: frequencies)
                                              (STUDY = id or name). Hotspot -> `clad measure` the face -> edit part.py -> build -> run again
+  clad gen list PROJECT                      generative design studies (design part, load cases, last run: mass, safety factor)
+  clad gen new|set PROJECT [STUDY] --part SLUG [--name N] [--material PLA] [--fix "face:6,face:7"]...
+        [--case NAME[:WEIGHT]] [--force "face:9 200N -Z|push|pull|x,y,z"] [--pressure "face:3 0.5MPa"]
+        [--torque "face:4 2Nm [axis x,y,z]"] [--mass "face:2 0.4kg at 10,0,55"] [--weight -Z]
+        [--keep part:SLUG | "face:3 4mm"] [--keepout part:SLUG | "face:8 clearance 2 length 20"]
+        [--fraction 0.3 | --mass-target 45g] [--sf 2] [--member 3] [--print-dir +Z] [--quality draft|normal|fine]
+                                             create or update a whole study in ONE call. A load belongs to the last --case
+                                             before it. Faces: face:6, face:6,7 or what the user pointed at (comment:5,
+                                             message:7). --fix, --case/loads, --keep, --keepout each replace all of their kind.
+                                             Units mm, N, MPa, N·m, kg. Prints the resolved faces, a size estimate and problems.
+  clad gen show PROJECT STUDY                setup, problems, runs and the last results
+  clad gen run PROJECT STUDY [--wait]        start a run (only when the user asks; --wait: print the compact result when done)
+  clad gen results PROJECT STUDY [--run N] [--detail] [--json]   mass, saving, safety factor per load case, laps
+  clad gen cancel PROJECT STUDY [--run N]    stop a queued or running run
+  clad gen stl PROJECT STUDY [-o FILE] [--run N]   download the watertight STL
+  clad gen sections PROJECT STUDY --axis x|y|z [--at 5,10 | --count 8] [--run N] [--json]   outlines of the shape per cut
+                                             (u, v = the two other axes in x,y,z order; --json has all the points)
+  clad gen verify PROJECT STUDY --part SLUG [--version N] [--wait]   check your re-modelled part (same coordinates as the
+                                             design space) with the study's supports and loads; compares mass and safety factor
+  clad render PROJECT [--part SLUG] [--view iso|front|back|left|right|top|bottom|AZ,EL] [--size 1600x1000|small|fullhd|4k]
+        [--look light|dark|transparent] [--explode 0.6] [--quality draft|standard|high] [--samples N] [--wait] [-o FILE]
+                                             photorealistic still on the server (only when the user asks; assembly or one part;
+                                             hidden instances stay hidden). --wait/-o: wait, print the image path, time, size
+        [--cut x=20]                          cut the model with a plane (axis=mm, or just x for the middle; -x cuts the low side)
+  clad render PROJECT --clip spin|explode|motion|cut [--mates 43,51] [--together] [--seconds 4] [--fps 16] [--gif]
+                                             video clip (MP4, or GIF up to 640 px wide; default 960x600, light or dark).
+                                             spin turntable, explode opens and closes, motion runs mates through their limits
+                                             (all with limits, or --mates), cut passes a plane through. Takes minutes
+  clad render list PROJECT                   renders of the project (newest first)
+  clad render cancel PROJECT [ID]            cancel a waiting or running render
+  clad render material PROJECT [PART [PRESET] [--color "#RRGGBB"]]   show or set how parts look: print, aluminium, steel,
+                                             brass, rubber, glass, wood, black_plastic, auto (remove the choice)
   clad lib list [--folder F] | search Q [--folder F] | show SLUG | folders   the component library (folders), read-only
   clad lib measure SLUG face:3 [face:7]                      exact measurement on a component (indices as in `lib show`)
   clad lib add PROJECT SLUG [--at x,y,z] [--rot rx,ry,rz] [--name N]   add it to a project as a read-only part + instance
@@ -354,6 +402,9 @@ def show_msg(m):
 
 
 def cmd_inbox(a):
+    if a.project and die_on_error(call("GET", f"/api/projects/{a.project}")).get("assistant") == "own":
+        print(f"{a.project} is answered by the owner's own Claude (MCP): nothing to do here")
+        return
     projects = [a.project] if a.project else [p["slug"] for p in die_on_error(call("GET", "/api/projects"))
                                               if p.get("assistant", "resident") == "resident"]
     n = 0
@@ -518,7 +569,9 @@ def cmd_parts(a):
         size = ""
         if x.get("bbox"):
             size = " x ".join(f"{hi - lo:g}" for lo, hi in zip(x["bbox"]["min"], x["bbox"]["max"])) + " mm"
-        print(f"{x['slug']:24} {x['kind']:9} {x['status']:7} v{v['num'] if v else 0:<3} instances:{x['instances']}  {size}  [group: {x.get('group') or '-'}]")
+        fl = x.get("flex")
+        spring = f"  [spring: length {fl['min']:g}..{fl['max']:g}, free {fl['free']:g} mm]" if fl else ""
+        print(f"{x['slug']:24} {x['kind']:9} {x['status']:7} v{v['num'] if v else 0:<3} instances:{x['instances']}  {size}  [group: {x.get('group') or '-'}]{spring}")
         if x.get("tokens_total"):
             print(f"    {fmt_tokens(x['tokens_total'])}")
         print(f"    {x['work_dir']}/part.py")
@@ -597,10 +650,13 @@ def csv3(t, what):
 def fmt_inst(i):
     bb = i.get("bbox")
     box = f"  world bbox {[round(v, 2) for v in bb['min']]} .. {[round(v, 2) for v in bb['max']]}" if bb else "  (not built)"
+    fl = i.get("flex")
+    spring = (f"  [spring {fl['min']:g}..{fl['max']:g} mm: {fl['length']:g} mm"
+              + ("" if fl["status"] == "ok" else f", {fl['status'].upper()}") + "]") if fl else ""
     mt = i.get("mate")
     mated = (f"  [mated, DOF {mt['dof']}{', grounded root' if mt['root'] else ''}]" if mt and mt.get("mated") else "  [grounded]" if i.get("ground") else "")
     print(f"#{i['id']:<4} {i['name']:22} part {i['part']:20} v{i['version'] or 0:<3} at {[round(v, 3) for v in i['at']]} "
-          f"rot {[round(v, 3) for v in i['rot']]}{'' if i['visible'] else '  [hidden]'}{mated}{box}")
+          f"rot {[round(v, 3) for v in i['rot']]}{'' if i['visible'] else '  [hidden]'}{mated}{spring}{box}")
 
 
 def fmt_mate(m):
@@ -753,6 +809,9 @@ def cmd_asm(a):
                   f"{[round(v, 2) for v in bb['min']]} .. {[round(v, 2) for v in bb['max']]}")
         for f in r["floating"]:
             print(f"  warning: #{f['instance']} {f['name']} touches no other instance (floating)")
+        for s in r.get("springs", []):
+            print(f"  {'warning' if s['status'] in ('tight', 'loose') else 'SPRING PROBLEM'}: #{s['instance']} {s['name']} "
+                  f"[{s['status']}] {s['note']}")
         for mp in r.get("mates", []):
             print(f"  MATE PROBLEM #{mp['mate']} [{mp['status']}] {mp['note']}")
         print("assembly ok" if r["ok"] else "assembly has problems")
@@ -792,6 +851,48 @@ def cmd_asm(a):
         sys.exit(f"clad: unknown asm action {act!r} (list, add, move, rm, get, set, check, export, measure)")
 
 
+def fmt_flex(s):
+    force = "" if s["force_n"] is None else f", force {s['force_n']:g} N"
+    between = f" between {s['between'][0]} and {s['between'][1]}" if s.get("between") else ""
+    return (f"range {s['min']:g}..{s['max']:g} (free {s['free']:g}) mm, {s['mode']}{between}, gap {s['gap']:g}, length {s['length']:g} mm, "
+            f"compression {s['compression_mm']:g} mm ({s['compression_pct']:g}% of travel){force}  [{s['status']}]"
+            + (f" {s['note']}" if s["note"] else ""))
+
+
+def cmd_spring(a):
+    base = f"/api/projects/{a.project}/assembly"
+    if a.instance is None:
+        parts = die_on_error(call("GET", f"/api/projects/{a.project}/parts"))
+        flex = [x for x in parts if x.get("flex")]
+        for x in flex:
+            f = x["flex"]
+            rate = "" if f["rate"] is None else f", {f['rate']:g} N/mm"
+            print(f"part {x['slug']}: length {f['min']:g}..{f['max']:g}, free {f['free']:g} mm{rate}")
+        if not flex:
+            print("no flexible parts (use compression_spring() or flex() in part.py)")
+        for i in die_on_error(call("GET", base))["instances"]:
+            if i.get("flex"):
+                print(f"#{i['id']} {i['name']}: {fmt_flex(i['flex'])}")
+        return
+    body = {}
+    for k in ("length", "between", "force", "fit"):
+        if getattr(a, k) is not None:
+            body[k] = getattr(a, k)
+    if a.free:
+        body["free"] = True
+    if not body:
+        for i in die_on_error(call("GET", base))["instances"]:
+            if i["id"] == a.instance and i.get("flex"):
+                print(f"#{i['id']} {i['name']}: {fmt_flex(i['flex'])}")
+                return
+        sys.exit(f"clad: instance {a.instance} is not a flexible part in {a.project}")
+    r = die_on_error(call("PATCH", f"{base}/instances/{a.instance}/flex?quiet=1", body))
+    if a.fit is not None:
+        s = r["flex"]
+        print(f"gap {s['gap']:g} mm: " + ("does NOT fit" if s["status"] == "solid" else "fits"))
+    print(f"#{r['instance']['id']} {r['instance']['name']}: {fmt_flex(r['flex'])}")
+
+
 def _sim_find(project, ref):
     """A study by id or (unique) name."""
     studies = die_on_error(call("GET", f"/api/projects/{project}/sims"))
@@ -802,16 +903,21 @@ def _sim_find(project, ref):
     return hit[0]
 
 
-_VAL = re.compile(r"^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?(N|MPa|g)?$", re.I)
+_VAL = re.compile(r"^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?(N|MPa|g|gmm|Nmm)?$", re.I)
 _DIR = re.compile(r"^(push|pull|in|out|[-+]?[xyz]|[-+]?\d*\.?\d+(,[-+]?\d*\.?\d+){2})$", re.I)
 _TARGET = re.compile(r"(face|faces|inst|part|comment|message)[:#]", re.I)
 
 
 def _sim_load(text, kind, default_target):
-    """'face:9 200N push' -> {"kind", "on", "value", "direction"} (the tool's load object)."""
-    toks, on, val, dr = str(text).split(), [], None, None
+    """'face:9 200N push' -> {"kind", "on", "value", "direction"} (the tool's load object); 'phase=90' in a vibration study."""
+    toks, on, val, dr, phase = str(text).split(), [], None, None, None
     for t in toks:
-        if _VAL.match(t) and val is None and not _TARGET.match(t):
+        if t.lower().startswith("phase="):
+            try:
+                phase = float(t[6:])
+            except ValueError:
+                sys.exit(f"clad: {t!r}: write phase=DEGREES, e.g. phase=90")
+        elif _VAL.match(t) and val is None and not _TARGET.match(t):
             val = float(re.sub(r"[A-Za-z]+$", "", t))
         elif _DIR.match(t) and dr is None and not _TARGET.match(t):
             dr = t
@@ -825,6 +931,8 @@ def _sim_load(text, kind, default_target):
         out["value"] = val
     if dr:
         out["direction"] = dr
+    if phase is not None:
+        out["phase"] = phase
     return out
 
 
@@ -841,12 +949,13 @@ def _sim_spec(a, update=False):
         spec["materials"] = [({"body": m.split("=", 1)[0], "material": m.split("=", 1)[1]} if "=" in m else {"body": "all", "material": m})
                              for m in a.material]
     dt = f"comment:{a.from_comment}" if a.from_comment else None
-    if a.fix:
-        spec["fixtures"] = [{"on": (f if _TARGET.search(f) or not dt else f"{f} {dt}")} for f in a.fix]
-    loads = [_sim_load(x, "force", dt) for x in a.force or []] + [_sim_load(x, "pressure", dt) for x in a.pressure or []]
+    if a.fix or a.soft:
+        spec["fixtures"] = [{"on": (f if _TARGET.search(f) or not dt else f"{f} {dt}")} for f in a.fix or []] \
+            + [_sim_soft(x, dt) for x in a.soft or []]
+    loads = [_sim_load(x, k, dt) for k in ("force", "pressure", "unbalance", "torque") for x in getattr(a, k) or []]
     for g in a.gravity or []:
         loads.append(_sim_load("" if g == "-" else g, "gravity", None))
-    if a.force is not None or a.pressure is not None or a.gravity is not None:
+    if any(getattr(a, k) is not None for k in ("force", "pressure", "gravity", "unbalance", "torque")):
         spec["loads"] = loads
     if a.mesh:
         spec["mesh"] = a.mesh
@@ -861,7 +970,75 @@ def _sim_spec(a, update=False):
         spec["allow_interference"] = True
     if getattr(a, "mate", None):
         spec["mates"] = list(a.mate)
+    vib = {key: getattr(a, opt) for opt, key in _VIB_OPTIONS if getattr(a, opt) is not None}
+    if a.limit:
+        vib["limits"] = " ".join(a.limit)
+    if vib:
+        spec["vibration"] = vib
     return spec
+
+
+# command line option -> key of the `vibration` object of sim_setup (the server parses the strings)
+_VIB_OPTIONS = (("speed", "speeds"), ("watch", "watch"), ("relative", "relative"), ("mass", "mass"), ("base", "base"),
+                ("joint", "joints"), ("link", "links"), ("damping", "damping"), ("range", "range"), ("goal", "goal"),
+                ("static_study", "static_study"), ("max_rounds", "max_rounds"), ("min_gain", "min_gain_pct"), ("parts", "parts"),
+                ("user_ok", "user_ok"))
+
+
+def _sim_soft(text, default_target):
+    """'inst:1 face:2 500N/mm [damping=0.1 basis=datasheet]' -> a flexible fixture."""
+    out, on = {}, []
+    for t in str(text).split():
+        k, eq, v = t.partition("=")
+        if eq and k in ("damping", "basis"):
+            out[k] = v
+        elif re.match(r"^[\d.eE+,-]+(N/mm)?$", t, re.I) and "stiffness" not in out and on:
+            out["stiffness"] = t
+        else:
+            on.append(t)
+    if "stiffness" not in out:
+        sys.exit(f"clad: --soft {text!r}: add the stiffness, e.g. \"inst:1 face:2 500N/mm\"")
+    target = " ".join(on)
+    if default_target and not _TARGET.search(target):
+        target += " " + default_target
+    return {"on": target, **out}
+
+
+def _sim_print_vib(v):
+    for k, x in v.items():
+        print(f"  {k}: " + ("; ".join(map(str, x)) if isinstance(x, list) else str(x)))
+
+
+def _sim_rounds(sid):
+    r = die_on_error(call("GET", f"/api/sims/{sid}/rounds"))
+    print(f"status: {r['status']}; baseline round {r['baseline'] or '-'}, best round {r['best'] or '-'}")
+    n = r["design_rounds"]
+    print(f"design rounds: {n['used']} of {n['max']} used, {n['left']} left (the baseline does not count)")
+    if r["setup_changes"]:
+        print("setup changed since the start: " + "; ".join(r["setup_changes"]))
+    for x in r["warnings"]:
+        print(x)
+    for x in r["user_ok"]:
+        print(f"user ok ({time.strftime('%Y-%m-%d %H:%M', time.localtime(x['created']))}, {x['what']}): \"{x['text']}\"")
+    cols = ("objective", "mass_kg", "sf", "static_sf", "static_disp", "push_pct")
+    print(f"{'round':>5}  {'goal value':>10} {'mass kg':>9} {'SF':>7} {'stat SF':>7} {'stat mm':>8} {'push %':>7}  verdict (note)")
+    for x in r["rounds"]:
+        m = x["metrics"]
+        vals = ["-" if m.get(k) is None else f"{m[k]:.3g}" for k in cols]
+        unit = f" {m['unit']}" if m.get("unit") and m.get("objective") is not None else ""
+        print(f"{x['n']:>5}  {vals[0] + unit:>10} {vals[1]:>9} {vals[2]:>7} {vals[3]:>7} {vals[4]:>8} {vals[5]:>7}  {x['verdict']}"
+              + (f" ({x['note']})" if x["note"] else "") + (f" [only with the guess right; matters most: {x['guess']['ask']}]" if (x.get("guess") or {}).get("ok") is False else ""))
+
+
+def _sim_improve(sid, note, revert):
+    """Start (or join) a round and wait until it is done, however long it takes."""
+    body = {"note": note or "", "revert": revert, "wait": 230}
+    while True:
+        r = die_on_error(call("POST", f"/api/sims/{sid}/improve", body, timeout=300))
+        if not r["running"]:
+            break
+        print(r["text"], file=sys.stderr)
+    print(r["text"])
 
 
 def _sim_print_setup(r):
@@ -876,6 +1053,12 @@ def _sim_print_setup(r):
             print(f"  {k}: {r[k]}")
     for j in r.get("joints", []):
         print(f"  {j}")
+    _sim_print_vib(r.get("vibration") or {})
+    for k in ("notes", "warnings"):
+        for x in r.get(k) or []:
+            print(f"  {k[:-1].upper()}: {x}")
+    if r.get("left_out"):
+        print("  not printed here: " + ", ".join(f"{n} {k}" for k, n in r["left_out"].items()) + " (see clad sim show)")
     for p in r.get("problems", []):
         print(f"  PROBLEM: {p}")
 
@@ -887,11 +1070,12 @@ def _sim_brief(sid, run=None, detail=False):
 
 
 def cmd_sim(a):
-    """clad sim list|new|set|show|contacts|run|results PROJECT [STUDY] ..."""
+    """clad sim list|new|set|show|contacts|run|results|improve|rounds PROJECT [STUDY] ..."""
     args = a.args
     act = args[0]
     if len(args) < 2:
-        sys.exit("clad: usage: clad sim list|new|set|show|contacts|run|results PROJECT [STUDY] [options] (see clad --help)")
+        sys.exit("clad: usage: clad sim list|new|set|show|contacts|run|results|improve|rounds PROJECT [STUDY] [options] "
+                 "(see clad --help)")
     P = args[1]
     if act == "list":
         studies = die_on_error(call("GET", f"/api/projects/{P}/sims"))
@@ -909,6 +1093,17 @@ def cmd_sim(a):
         r = die_on_error(call("POST", f"/api/projects/{P}/sims/setup", {"spec": _sim_spec(a)}))
         _sim_print_setup(r["result"])
         return
+    if act == "rounds" and len(args) < 3:                  # no study named: the ones with a goal
+        found = 0
+        for x in die_on_error(call("GET", f"/api/projects/{P}/sims")) or []:
+            r = x["type"] == "vibration" and die_on_error(call("GET", f"/api/sims/{x['id']}/rounds"))
+            if r and r["goal"]:
+                found += 1
+                g = r["goal"]
+                print(f"{x['id']:>4}  {x['name']}: {g['metric']} {g.get('output') or ''} {'' if g.get('target') is None else g['target']}".rstrip()
+                      + f"; {len(r['rounds'])} rounds, {r['status']}" + (f", best round {r['best']}" if r["best"] else ""))
+        print(f"clad sim rounds {P} STUDY shows the table" if found else "no study with a goal")
+        return
     if len(args) < 3:
         sys.exit(f"clad: usage: clad sim {act} PROJECT STUDY")
     study = _sim_find(P, args[2])
@@ -918,6 +1113,10 @@ def cmd_sim(a):
         spec["study"] = str(sid)
         r = die_on_error(call("POST", f"/api/projects/{P}/sims/setup", {"spec": spec}))
         _sim_print_setup(r["result"])
+    elif act == "improve":
+        _sim_improve(sid, a.note, a.revert)
+    elif act == "rounds":
+        _sim_rounds(sid)
     elif act == "show":
         s = die_on_error(call("GET", f"/api/sims/{sid}"))
         print(f"study {s['id']} '{s['name']}' ({s['type']}), {len(s['bodies'])} bod{'y' if len(s['bodies']) == 1 else 'ies'}"
@@ -928,11 +1127,24 @@ def cmd_sim(a):
                   f" (now v{bi.get('version_num')}) {mat.get('key')}" + (f" knock-down {mat.get('knockdown')}" if mat.get("knockdown") is not None else ""))
         lab = {bi["id"]: bi["label"] for bi in s.get("body_info") or []}
         for c in s["bcs"]:
-            extra = (f" {c['magnitude']:g} {'N' if c['kind'] == 'force' else 'MPa' if c['kind'] == 'pressure' else 'g'}"
+            unit = {"force": "N", "pressure": "MPa", "gravity": "g", "mass": "kg", "unbalance": "g mm", "torque": "N mm"}
+            extra = (f" {c['magnitude']:g} {unit.get(c['kind'], '')}"
                      + (f" {c['dir']}" if c.get("dir") else "")) if c["kind"] != "fixed" else ""
             print(f"  {c['kind']:<8} {c['name']} on {lab.get(c.get('body'), c.get('body'))}: faces {c['face_ids']} ({c['area']:g} mm2){extra}  [{c.get('status')}]")
         if s["gravity"]["on"]:
             print(f"  gravity along {s['gravity']['dir']}")
+        if s["type"] == "vibration":
+            v = s["vib"]
+            print(f"  range {v['range'][0]:g}-{v['range'][1]:g} Hz, {v['modes']} modes, damping {v['damping'] or 'auto'}")
+            for x in v["speeds"]:
+                print(f"  speed {x['name']} {x['min_rpm']:g}-{x['max_rpm']:g} rpm, orders {x['orders']}")
+            for o in v["outputs"]:
+                print(f"  watch {o['name']} on {lab.get(o['body'], o['body'])}: faces {o['face_ids']}  [{o.get('status')}]")
+            for k in ("relative", "base", "joints", "links", "goal"):
+                if v.get(k):
+                    print(f"  {k}: {json.dumps(v[k], separators=(',', ':'))}")
+        for x in s.get("notes") or []:
+            print(f"  NOTE: {x}")
         print(f"  mesh {s['mesh']['level']}" + (f", element size {s['mesh']['size']} mm" if s["mesh"]["size"] else "")
               + (f"; estimate {s['estimate']['elements']} elements, ~{s['estimate']['mem_mb']} MB" if s.get("estimate") else ""))
         if s.get("contacts"):
@@ -1064,8 +1276,338 @@ def cmd_lib(a):
                  "add PROJECT SLUG [--at x,y,z] [--rot rx,ry,rz] [--name N] | download SLUG out.step")
 
 
+def _render_line(r):
+    c, st = r["config"], r.get("stats") or {}
+    v = c["view"]
+    view = v.get("name") or ("viewer camera" if "camera" in v else f"{v['az']:g},{v['el']:g}")
+    text = f"{r['id']:>4}  {r['status']:<9} {c['part'] or 'assembly'} {c['width']}x{c['height']} {c['look']} {view}"
+    k = c.get("clip")
+    if k:
+        text += f" {k['type']} {k['seconds']:g}s@{k['fps']} {k['format']}"
+    if c.get("explode"):
+        text += f" explode {c['explode']:g}"
+    if st:
+        text += f"  {st['seconds']:g} s, {st['bytes'] / 1e6:.1f} MB"
+    if r["status"] == "failed":
+        text += f"  ({r['error']})"
+    return text
+
+
+def cmd_render(a):
+    """clad render PROJECT [options] | list PROJECT | cancel PROJECT [ID] | material PROJECT [PART [PRESET]]"""
+    args = a.args
+    if args[0] == "list" and len(args) == 2:
+        rows = die_on_error(call("GET", f"/api/projects/{args[1]}/renders"))
+        for r in rows:
+            print(_render_line(r))
+        if not rows:
+            print("no renders")
+        return
+    if args[0] == "cancel" and len(args) in (2, 3):
+        P = args[1]
+        rows = die_on_error(call("GET", f"/api/projects/{P}/renders"))
+        live = [r["id"] for r in rows if r["status"] not in ("done", "failed", "cancelled")]
+        if len(args) == 3 and not args[2].isdigit():
+            sys.exit("clad: usage: clad render cancel PROJECT [ID]")
+        ids = [int(args[2])] if len(args) == 3 else live
+        if not ids:
+            sys.exit("clad: nothing to cancel")
+        for i in ids:
+            ok = die_on_error(call("POST", f"/api/projects/{P}/renders/{i}/cancel"))["cancelled"]
+            print(f"render {i} cancelled" if ok else f"render {i} had already finished")
+        return
+    if args[0] == "material" and 2 <= len(args) <= 4:
+        P = args[1]
+        if len(args) > 2 and (len(args) == 4 or a.color):
+            if len(args) == 3:                  # only a colour: keep the preset that was set
+                cur = die_on_error(call("GET", f"/api/projects/{P}/render-materials"))
+                preset = next((x["preset"] for x in cur if x["part"] == args[2] and x["source"] == "set"), None)
+            else:
+                preset = args[3]
+            x = die_on_error(call("PUT", f"/api/projects/{P}/render-materials",
+                                  {"part": args[2], "preset": preset, "color": a.color}))
+            rows = [x]
+        else:
+            rows = die_on_error(call("GET", f"/api/projects/{P}/render-materials"))
+            if len(args) == 3:
+                rows = [x for x in rows if x["part"] == args[2]]
+                if not rows:
+                    sys.exit(f"clad: no part {args[2]!r} in {P}")
+        for x in rows:
+            print(f"{x['part']:<28} {x['preset']:<14} {x['color']}  ({x['source']})")
+        return
+    if len(args) != 1:
+        sys.exit("clad: usage: clad render PROJECT [options] | list PROJECT | cancel PROJECT [ID] | material PROJECT [PART [PRESET]]")
+    P = args[0]
+    body = {k: v for k, v in (("part", a.part), ("view", a.view), ("size", a.size), ("look", a.look), ("explode", a.explode),
+                              ("quality", a.quality), ("samples", a.samples), ("cut", a.cut)) if v is not None}
+    clip = None
+    if a.clip:
+        clip = {k: v for k, v in (("type", a.clip), ("seconds", a.seconds), ("fps", a.fps), ("mates", a.mates),
+                                  ("format", "gif" if a.gif else None), ("together", a.together or None)) if v is not None}
+        body["clip"] = clip
+    elif a.mates or a.seconds or a.fps or a.gif or a.together:
+        sys.exit("clad: --mates, --seconds, --fps, --gif and --together belong to a clip: add --clip spin|explode|motion|cut")
+    q = {k: v for k, v in body.items() if k != "clip"}
+    if clip:
+        q.update({("clip" if k == "type" else k): v for k, v in clip.items()})
+    q = urllib.parse.urlencode(q)
+    est = call("GET", f"/api/projects/{P}/renders/estimate?{q}")
+    if isinstance(est, dict) and est.get("seconds"):          # a bad request is reported by the POST below
+        print(f"takes about {est['seconds']:.0f} s" + (" after what is running now" if est.get("waiting") else ""), flush=True)
+    r = die_on_error(call("POST", f"/api/projects/{P}/renders", body))
+    if not (a.wait or a.out):
+        print(f"started render {r['id']} (clad render list {P})")
+        return
+    t0 = time.time()
+    try:
+        while r["status"] not in ("done", "failed", "cancelled"):
+            if time.time() - t0 > (6 * 3600 if a.clip else 3600):
+                sys.exit(f"clad: gave up waiting; render {r['id']} is still {r['status']}")
+            time.sleep(1.0)
+            r = die_on_error(call("GET", f"/api/projects/{P}/renders/{r['id']}"))
+    except KeyboardInterrupt:
+        call("POST", f"/api/projects/{P}/renders/{r['id']}/cancel")
+        sys.exit("clad: cancelled")
+    if r["status"] != "done":
+        sys.exit(f"clad: render {r['id']} {r['status']}: {r['error']}")
+    ext = os.path.splitext(r["files"][0])[1] if r.get("files") else ".png"
+    out = os.path.abspath(a.out or f"{re.sub(r'[^A-Za-z0-9._-]+', '-', P)}-render-{r['id']}{ext}")
+    req = urllib.request.Request(f"{URL}/api/projects/{P}/renders/{r['id']}/file", headers=_headers())
+    try:
+        with urllib.request.urlopen(req, timeout=600) as resp:
+            data = resp.read()
+    except urllib.error.HTTPError as e:
+        sys.exit(f"clad: {e.code} {e.read().decode(errors='replace')[:300]}")
+    with open(out, "wb") as f:
+        f.write(data)
+    st = r["stats"]
+    print(f"{out}  {st['seconds']:g} s, {len(data) / 1e6:.2f} MB, {r['config']['width']}x{r['config']['height']}")
+    if st.get("skipped"):
+        print("left out (no successful build): " + ", ".join(st["skipped"]))
+    for note in st.get("clamped") or []:
+        print("spring: " + note)
+    if st.get("uncapped"):
+        print("not watertight, cut without a closed face: " + ", ".join(st["uncapped"]))
+
+
 def cmd_url(a):
     print(f"{PUBLIC}/#/{a.project}")
+
+
+def _gen_find(project, ref):
+    """A generative study by id or (unique) name."""
+    studies = die_on_error(call("GET", f"/api/projects/{project}/gens"))
+    hit = [x for x in studies if str(x["id"]) == str(ref)] or [x for x in studies if x["name"].lower() == str(ref).lower()]
+    if len(hit) != 1:
+        sys.exit(f"clad: {'no' if not hit else 'several'} generative study {ref!r} in {project}. Studies: "
+                 + (", ".join(f"{x['id']}={x['name']}" for x in studies) or "none"))
+    return hit[0]
+
+
+class _Ordered(argparse.Action):
+    """--case and the loads keep their command line order in one list: a load belongs to the last --case before it."""
+
+    def __call__(self, parser, ns, value, option=None):
+        ns.gen_loads = (getattr(ns, "gen_loads", None) or []) + [(option[2:], value)]
+
+
+def _gen_spec(a):
+    """Command line options -> the setup spec of server/gen/agent.py."""
+    spec = {}
+    for key, val in (("name", a.name), ("part", a.part), ("material", a.material), ("fix", a.fix), ("keep", a.keep),
+                     ("keepout", a.keepout), ("fraction", a.fraction), ("safety_factor", a.sf), ("min_member", a.member),
+                     ("print_dir", a.print_dir), ("quality", a.quality)):
+        if val is not None:
+            spec[key] = val
+    if a.mass_target is not None:
+        mm = re.fullmatch(r"(\d+\.?\d*|\.\d+)\s*(g|kg)?", a.mass_target.strip(), re.I)
+        if not mm:
+            sys.exit("clad: --mass-target wants grams, e.g. 45g")
+        spec["mass_g"] = float(mm.group(1)) * (1000 if (mm.group(2) or "").lower() == "kg" else 1)
+    cases = []
+    for kind, value in getattr(a, "gen_loads", None) or []:
+        if kind == "case":
+            name, _, weight = value.rpartition(":")
+            try:
+                w = float(weight)
+            except ValueError:
+                name, w = value, None
+            if w is None or not name:
+                name, w = value, None
+            cases.append({"name": name, **({} if w is None else {"weight": w}), "loads": []})
+        else:
+            if not cases:
+                cases.append({"name": "Load case 1", "loads": []})
+            cases[-1]["loads"].append({"kind": kind, "text": value})
+    if cases:
+        spec["cases"] = cases
+    return spec
+
+
+def _gen_print_setup(r):
+    print(f"study {r['study']} '{r['name']}' {'created' if r.get('created') else 'updated'}  "
+          f"{'READY' if r.get('ready') else 'NOT READY'}")
+    print(f"  design {r.get('design')}, {r.get('material')}; {r.get('settings')}")
+    for k in ("regions", "supports", "cases"):
+        for line in r.get(k, []):
+            print(f"  {'case ' if k == 'cases' else ''}{line}")
+    if r.get("size"):
+        print(f"  size: {r['size']}")
+    for w in r.get("warnings", []):
+        print(f"  warning: {w}")
+    for x in r.get("problems", []):
+        print(f"  PROBLEM: {x}")
+
+
+def _gen_brief(sid, run=None, detail=False):
+    q = f"?detail={'true' if detail else 'false'}" + (f"&run={run}" if run else "")
+    r = die_on_error(call("GET", f"/api/gens/{sid}/brief{q}"))
+    return r["text"], r["error"]
+
+
+def _gen_print_sections(n, r):
+    print(f"sections across {r['axis']} of run {n} (u = {r['u']}, v = {r['v']}, mm; the shape spans {r['axis']} "
+          f"{r['range'][0]:g} to {r['range'][1]:g})")
+    for s in r["sections"]:
+        print(f"{r['axis']}={s['at']:g}: area {s['area']:g} mm2, {len(s['outlines'])} outline{'' if len(s['outlines']) == 1 else 's'}")
+        for o in s["outlines"][:12]:
+            u, v = [p[0] for p in o["points"]], [p[1] for p in o["points"]]
+            print(f"   {'hole ' if o['hole'] else 'outer'} area {o['area']:g}, centroid ({o['centroid'][0]:g}, {o['centroid'][1]:g}), "
+                  f"size {max(u) - min(u):.2f} x {max(v) - min(v):.2f}, {len(o['points'])} points")
+        if len(s["outlines"]) > 12:
+            print(f"   ... and {len(s['outlines']) - 12} smaller ones (--json)")
+
+
+def cmd_gen(a):
+    """clad gen list|new|set|show|run|results|cancel|stl PROJECT [STUDY] ..."""
+    args = a.args
+    act = args[0]
+    acts = ("list", "new", "set", "show", "run", "results", "cancel", "stl", "sections", "verify")
+    if act not in acts:
+        sys.exit(f"clad: unknown gen action {act!r} ({', '.join(acts)})")
+    if len(args) < 2:
+        sys.exit(f"clad: usage: clad gen {'|'.join(acts)} PROJECT [STUDY] [options] (see clad --help)")
+    P = args[1]
+    if act == "list":
+        studies = die_on_error(call("GET", f"/api/projects/{P}/gens"))
+        for x in studies or []:
+            r = x.get("last_run")
+            st = "never run" if not r else f"run {r['n']} {r['status']}" + (f", {r['mass_g']:g} g" if r.get("mass_g") else "") \
+                + (f", SF {r['safety_factor']}" if r.get("safety_factor") else ", no SF" if r["status"] == "done" else "")
+            cases = x["config"]["cases"]
+            print(f"{x['id']:>4}  {x['name']}  [{x['config']['design']['part']}, {len(cases)} load case{'s' if len(cases) > 1 else ''}]  "
+                  f"{st}" + ("  (part changed since the last run)" if x.get("part_changed") else ""))
+        if not studies:
+            print("no generative studies")
+        return
+    if act == "new":
+        spec = _gen_spec(a)
+        if len(args) > 2:                              # `clad gen new PROJECT NAME`
+            spec.setdefault("name", args[2])
+        r = die_on_error(call("POST", f"/api/projects/{P}/gens/setup", {"spec": spec}))
+        _gen_print_setup(r["result"])
+        return
+    if len(args) < 3:
+        sys.exit(f"clad: usage: clad gen {act} PROJECT STUDY")
+    study = _gen_find(P, args[2])
+    sid = study["id"]
+    if act == "set":
+        spec = _gen_spec(a)
+        spec["study"] = str(sid)
+        r = die_on_error(call("POST", f"/api/projects/{P}/gens/setup", {"spec": spec}))
+        _gen_print_setup(r["result"])
+    elif act == "show":
+        s = die_on_error(call("GET", f"/api/gens/{sid}"))
+        cfg, st = s["config"], s["config"]["settings"]
+        d = s.get("design_info") or {}
+        print(f"study {s['id']} '{s['name']}': design {cfg['design']['part']}" + (f" v{d['version_num']}" if d else "")
+              + f", {st['material'].get('key')}, {st['quality']} quality, safety factor {st['safety_factor']:g}")
+        for x in cfg["regions"]:
+            where = f"part:{x['part']}" if x["source"] == "part" else f"faces {x['face_ids_now']} [{x['status']}]"
+            print(f"  {x['kind']} {x['name']}: {where}")
+        for x in cfg["supports"]:
+            print(f"  support {x['name']}: faces {x['face_ids_now']} [{x['status']}]")
+        for c in cfg["cases"]:
+            print(f"  case {c['name']} (weight {c['weight']:g})")
+            for ld in c["loads"]:
+                val = f"{ld['kg']:g} kg at {ld['point']}" if ld["kind"] == "mass" else f"{ld['magnitude']:g} " + \
+                    {"force": "N", "pressure": "MPa", "torque": "N·m"}[ld["kind"]] if ld["kind"] != "weight" else f"along {ld['dir']}"
+                on = f" on faces {ld['face_ids_now']} [{ld['status']}]" if ld["kind"] != "weight" else ""
+                print(f"    {ld['kind']} {val}{on}")
+        if s.get("estimate"):
+            print(f"  estimate ~{s['estimate']['cells']} cells of {s['estimate']['cell_mm']:.2f} mm, ~{s['estimate']['memory_mb']} MB")
+        for x in s["problems"]:
+            print(f"  PROBLEM: {x}")
+        for r in s["runs"][:5]:
+            what = f"check of {r['verify']['part']} v{r['verify']['version_num']}" if r["kind"] == "verify" else f"v{r['version_num']}"
+            print(f"  run {r['n']}: {r['status']} {what}" + (f" {r['mass_g']:g} g" if r.get("mass_g") else "")
+                  + (f" SF {r['safety_factor']}" if r.get("safety_factor") else " no SF" if r["status"] == "done" else "")
+                  + (f" ({r['error']})" if r.get("error") and r["status"] == "failed" else ""))
+        if s.get("last_done"):
+            print(_gen_brief(sid)[0])
+        print(f"  window: {PUBLIC}/gen.html#/{P}/{sid}")
+    elif act in ("run", "verify"):
+        if act == "verify":
+            if not a.part:
+                sys.exit("clad: verify needs --part SLUG (your re-modelled part)")
+            body = {"part": a.part, **({"version_num": a.version} if a.version is not None else {})}
+            r = die_on_error(call("POST", f"/api/gens/{sid}/verify", body))
+            print(f"started run {r['n']}: check of {r['verify']['part']} v{r['verify']['version_num']} for '{study['name']}'")
+        else:
+            r = die_on_error(call("POST", f"/api/gens/{sid}/run"))
+            print(f"started run {r['n']} of '{study['name']}'")
+        if a.wait:
+            t0 = time.time()
+            while True:
+                cur = die_on_error(call("GET", f"/api/gens/{sid}/runs/{r['n']}"))
+                if cur["status"] in ("done", "failed", "cancelled"):
+                    break
+                if time.time() - t0 > 7200:
+                    sys.exit("clad: gave up waiting")
+                time.sleep(1.5)
+            print(_gen_brief(sid, r["n"], a.detail)[0])
+            if cur["status"] != "done":
+                sys.exit(1)
+    else:
+        runs = die_on_error(call("GET", f"/api/gens/{sid}/runs"))
+        if act == "cancel":
+            run = next((x for x in runs if x["n"] == a.run or (a.run is None and x["status"] not in ("done", "failed", "cancelled"))),
+                       None)
+            if not run:
+                sys.exit("clad: nothing to cancel")
+            ok = die_on_error(call("POST", f"/api/gens/{sid}/runs/{run['n']}/cancel"))["cancelled"]
+            print(f"run {run['n']} cancelled" if ok else f"run {run['n']} had already finished")
+            return
+        run = next((x for x in runs if (a.run is None and x["status"] == "done" and x["kind"] == "design") or x["n"] == a.run), None)
+        if not run or run["status"] != "done":
+            sys.exit("clad: no finished run" + (f" {a.run}" if a.run else "") + ". Start one with `clad gen run`.")
+        if act == "sections":
+            if not a.axis:
+                sys.exit("clad: sections needs --axis x|y|z")
+            q = {"axis": a.axis, **({"at": a.at} if a.at else {"count": a.count or 8})}
+            r = die_on_error(call("GET", f"/api/gens/{sid}/runs/{run['n']}/sections?{urllib.parse.urlencode(q)}"))
+            if a.json:
+                print(json.dumps(r, separators=(",", ":")))
+                return
+            _gen_print_sections(run["n"], r)
+            return
+        if act == "results":
+            if a.json:
+                print(json.dumps(die_on_error(call("GET", f"/api/gens/{sid}/runs/{run['n']}/results")), indent=1))
+            else:
+                print(_gen_brief(sid, run["n"], a.detail)[0])
+            return
+        out = a.out or (re.sub(r"[^A-Za-z0-9._-]+", "-", f"{P}-{study['name']}").strip("-.") + ".stl")
+        req = urllib.request.Request(f"{URL}/api/gens/{sid}/runs/{run['n']}/stl", headers=_headers())
+        try:
+            with urllib.request.urlopen(req, timeout=600) as r:
+                data = r.read()
+        except urllib.error.HTTPError as e:
+            sys.exit(f"clad: {e.code} {e.read().decode(errors='replace')[:300]}")
+        with open(out, "wb") as f:
+            f.write(data)
+        print(f"wrote {out} ({len(data)} bytes, run {run['n']})")
 
 
 def main():
@@ -1093,6 +1635,9 @@ def main():
     s = sub.add_parser("mates"); s.add_argument("project"); s.set_defaults(f=cmd_mates)
     s = sub.add_parser("ground"); s.add_argument("project"); s.add_argument("instance", type=int); s.add_argument("--off", action="store_true")
     s.set_defaults(f=cmd_ground)
+    s = sub.add_parser("spring"); s.add_argument("project"); s.add_argument("instance", type=int, nargs="?")
+    s.add_argument("--length", type=float); s.add_argument("--between", nargs=2, metavar=("A-REF", "B-REF")); s.add_argument("--force", type=float)
+    s.add_argument("--free", action="store_true"); s.add_argument("--fit", type=float, metavar="GAP"); s.set_defaults(f=cmd_spring)
     s = sub.add_parser("build"); s.add_argument("project"); s.add_argument("file")
     s.add_argument("-m", "--message"); s.add_argument("-a", "--addresses"); s.add_argument("--part"); s.set_defaults(f=cmd_build)
     s = sub.add_parser("comments"); s.add_argument("project"); s.add_argument("-s", "--status")
@@ -1103,18 +1648,82 @@ def main():
     for name, fn in (("report", cmd_report), ("source", cmd_source)):
         s = sub.add_parser(name); s.add_argument("project"); s.add_argument("-v", "--version", type=int); s.add_argument("--part"); s.set_defaults(f=fn)
     s = sub.add_parser("failed"); s.add_argument("project"); s.add_argument("--part"); s.set_defaults(f=cmd_failed)
-    s = sub.add_parser("sim"); s.add_argument("args", nargs="+")
-    s.add_argument("--wait", action="store_true"); s.add_argument("--run", type=int); s.add_argument("--json", action="store_true")
-    s.add_argument("--detail", action="store_true"); s.add_argument("--name"); s.add_argument("--type", choices=["static", "modal"])
-    s.add_argument("--bodies"); s.add_argument("--material", action="append"); s.add_argument("--fix", action="append")
-    s.add_argument("--force", action="append"); s.add_argument("--pressure", action="append")
-    s.add_argument("--gravity", action="append", nargs="?", const="-")
-    s.add_argument("--mesh", choices=["coarse", "medium", "fine"]); s.add_argument("--size", type=float)
-    s.add_argument("--modes", type=int); s.add_argument("--fmin", type=float); s.add_argument("--fmax", type=float)
-    s.add_argument("--from-comment", type=int); s.add_argument("--tie", action="store_true")
-    s.add_argument("--allow-interference", action="store_true"); s.add_argument("--off"); s.add_argument("--on")
-    s.add_argument("--mate", action="append")
+    s = sub.add_parser("sim", description="clad sim list|new|set|show|contacts|run|results|improve|rounds PROJECT [STUDY]. "
+                       "For new and set; vibration options only with --type vibration. Lengths mm; targets like \"inst:3 face:6\".")
+    s.add_argument("args", nargs="+", help="action, project, study")
+
+    def opt(name, text, **kw):
+        s.add_argument(name, help=text.replace("%", "%%"), **kw)
+    keeps = "not given: stays as it is"
+    opt("--name", "study name")
+    opt("--type", "study type (default static; vibration when vibration options are given)", choices=["static", "modal", "vibration"])
+    opt("--bodies", f"assembly, inst:3,inst:4 or a part slug; replaces the bodies ({keeps})")
+    opt("--material", "all=PLA or inst:3=S235; changes the named bodies only", action="append")
+    opt("--fix", "faces held rigidly; --fix and --soft together replace all fixtures", action="append")
+    opt("--soft", "flexible fixture \"inst:1 face:2 500N/mm\" (total over the faces, or x,y,z) [damping= basis=]; replaces all "
+        "fixtures, with --fix", action="append")
+    opt("--force", "\"face:9 200N push|pull|-z|x,y,z\"; vibration: amplitude, phase= degrees. All load options together replace all "
+        "loads", action="append")
+    opt("--pressure", "\"face:4 0.5MPa\" (not in vibration); replaces all loads", action="append")
+    opt("--gravity", "[inst:3 | -z]; replaces all loads", action="append", nargs="?", const="-")
+    opt("--unbalance", "\"inst:5 face:3 30gmm z\": g mm; the axis is the spin axis (default: the face's cylinder axis); replaces all "
+        "loads", action="append")
+    opt("--torque", "\"inst:5 face:3 200Nmm z\": N mm amplitude about the axis; replaces all loads", action="append")
+    opt("--base", "shaking base \"1g z\": value in g, mm/s2 or um, then the direction; replaces; none removes")
+    opt("--mass", "attached mass \"inst:4 face:8 1.2kg\" (kg or g) [cog x,y,z mm, world]; replaces all attached masses; not counted "
+        "by the mass limit", action="append")
+    opt("--speed", "\"spindle 8000-12000 orders=1,2\": rpm; orders = multiples of the speed; replaces all speeds", action="append")
+    opt("--watch", "point to judge \"tool=inst:5 face:9\"; replaces all watched points", action="append")
+    opt("--relative", "pair of watched points \"tool-bed\" (motion of one against the other); replaces all pairs", action="append")
+    opt("--joint", "\"MATE trans= drive= (N/mm) rot= drive_rot= (N mm/rad) damping= basis=\" or \"MATE none\"; changes only that mate",
+        action="append")
+    opt("--link", "\"inst:2 face:4 to inst:3 face:1 axial=N/mm [lateral= tilt=N mm/rad damping= name= basis= axis=x,y,z]\" or "
+        "spring=ID; replaces all links", action="append")
+    opt("--damping", "one damping ratio for every mode (0.02 = 2%), or auto; replaces")
+    opt("--range", "frequency range in Hz \"20-600\", or auto")
+    opt("--goal", "\"at_speed NAME 15um\", \"peak NAME 20um\", \"margin 25%\" or \"stress 5MPa\"; replaces; none removes")
+    opt("--parts", "part slugs that may change while improving; replaces the list")
+    opt("--limit", "mass_pct= sf_min= static_disp_pct= size_pct= (none removes one); changes the named limits", action="append")
+    opt("--static-study", "static study (name or id) for bending and safety factor limits; replaces; none removes")
+    opt("--max-rounds", "design rounds after the first baseline; more needs --user-ok", type=int)
+    opt("--min-gain", "a round that gains less than this many % counts as flat; lower needs --user-ok", type=float)
+    opt("--user-ok", "the user's own words, needed to loosen anything")
+    opt("--note", "improve: what was changed in this round")
+    opt("--revert", "improve: write the best round's part.py files (builds nothing)", action="store_true")
+    opt("--mesh", "mesh level; replaces", choices=["coarse", "medium", "fine"])
+    opt("--size", "element size in mm (0: from the level); replaces", type=float)
+    opt("--modes", "number of modes (vibration: default 20, at most 40); replaces", type=int)
+    opt("--fmin", "modal/vibration: lower frequency, Hz; replaces", type=float)
+    opt("--fmax", "modal/vibration: upper frequency, Hz; replaces", type=float)
+    opt("--mate", "ID=free|locked|at_limit|spring: how a moving mate counts; changes only that mate", action="append")
+    opt("--from-comment", "comment number: its faces are the target of options that name none", type=int)
+    opt("--tie", "mesh bodies apart and tie the touching faces", action="store_true")
+    opt("--allow-interference", "run although bodies overlap", action="store_true")
+    opt("--off", "contacts: ids to switch off (comma separated)")
+    opt("--on", "contacts: ids to switch on again")
+    opt("--wait", "run: wait and print the result", action="store_true")
+    opt("--run", "results: run number (default: the latest)", type=int)
+    opt("--json", "results: the full JSON", action="store_true")
+    opt("--detail", "results: everything, not the short text", action="store_true")
     s.set_defaults(f=cmd_sim)
+    s = sub.add_parser("gen"); s.add_argument("args", nargs="+")
+    s.add_argument("--name"); s.add_argument("--part"); s.add_argument("--material"); s.add_argument("--fix", action="append")
+    for opt in ("--case", "--force", "--pressure", "--torque", "--mass", "--weight"):
+        s.add_argument(opt, action=_Ordered, dest="gen_loads", metavar="TEXT")
+    s.add_argument("--keep", action="append"); s.add_argument("--keepout", action="append")
+    s.add_argument("--fraction", type=float); s.add_argument("--mass-target"); s.add_argument("--sf", type=float)
+    s.add_argument("--member", type=float); s.add_argument("--print-dir"); s.add_argument("--quality", choices=["draft", "normal", "fine"])
+    s.add_argument("--wait", action="store_true"); s.add_argument("--run", type=int); s.add_argument("--json", action="store_true")
+    s.add_argument("--detail", action="store_true"); s.add_argument("-o", "--out")
+    s.add_argument("--axis", choices=["x", "y", "z"]); s.add_argument("--at"); s.add_argument("--count", type=int)
+    s.add_argument("--version", type=int); s.set_defaults(f=cmd_gen)
+    s = sub.add_parser("render"); s.add_argument("args", nargs="+"); s.add_argument("--part"); s.add_argument("--view")
+    s.add_argument("--size"); s.add_argument("--look", choices=["light", "dark", "transparent"]); s.add_argument("--explode", type=float)
+    s.add_argument("--samples", type=int); s.add_argument("--cut")
+    s.add_argument("--clip", choices=["spin", "explode", "motion", "cut"]); s.add_argument("--mates"); s.add_argument("--together", action="store_true")
+    s.add_argument("--seconds", type=float); s.add_argument("--fps", type=int); s.add_argument("--gif", action="store_true")
+    s.add_argument("--quality", choices=["draft", "standard", "high"]); s.add_argument("--color"); s.add_argument("--wait", action="store_true")
+    s.add_argument("-o", "--out"); s.set_defaults(f=cmd_render)
     s = sub.add_parser("lib"); s.add_argument("args", nargs="+"); s.add_argument("--folder"); s.add_argument("--category", dest="folder")
     s.add_argument("--at"); s.add_argument("--rot"); s.add_argument("--name"); s.set_defaults(f=cmd_lib)
     s = sub.add_parser("url"); s.add_argument("project"); s.set_defaults(f=cmd_url)
@@ -1132,7 +1741,21 @@ def main():
     s.add_argument("--part"); s.add_argument("--comments"); s.set_defaults(f=cmd_activity)
     s = sub.add_parser("measure"); s.add_argument("project"); s.add_argument("a"); s.add_argument("b", nargs="?")
     s.add_argument("-v", "--version", type=int); s.add_argument("--part"); s.set_defaults(f=cmd_measure)
-    a = ap.parse_args()
+    argv = sys.argv[1:]
+    if argv[:1] == ["gen"]:
+        i = 0
+        while i < len(argv) - 1:
+            if argv[i] in ("--weight", "--print-dir", "--at") and re.fullmatch(r"-[xyzXYZ]|-?[\d.]+(,-?[\d.]+)*", argv[i + 1]):
+                argv[i:i + 2] = [f"{argv[i]}={argv[i + 1]}"]
+            i += 1
+    if argv[:1] == ["render"]:                  # "--view -30,20", "--cut -x": the value is not an option
+        i = 0
+        while i < len(argv) - 1:
+            if (argv[i] == "--view" and re.fullmatch(r"-[\d.]+,-?[\d.]+", argv[i + 1])) or \
+                    (argv[i] == "--cut" and re.fullmatch(r"-[xyz](=.*)?", argv[i + 1])):
+                argv[i:i + 2] = [f"{argv[i]}={argv[i + 1]}"]
+            i += 1
+    a = ap.parse_args(argv)
     if a.cmd not in ("wait", "activity", "build"):      # those send their own presence updates
         heartbeat(getattr(a, "project", None))
     a.f(a)

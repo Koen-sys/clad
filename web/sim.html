@@ -27,7 +27,7 @@
     <section id="s-study">
       <h3>Study</h3>
       <input id="sname" maxlength="80" aria-label="Study name">
-      <div class="seg" id="stype" style="margin-top:8px"><button data-type="static" title="Stress and deflection under loads">Static</button><button data-type="modal" title="Natural frequencies and mode shapes (no loads)">Modal</button></div>
+      <div class="seg" id="stype" style="margin-top:8px"><button data-type="static" title="Stress and deflection under loads">Static</button><button data-type="modal" title="Natural frequencies and mode shapes (no loads)">Modal</button><button data-type="vibration" title="How strongly it shakes when a motor or spindle runs">Vibration</button></div>
       <div class="row" style="margin-top:8px;flex-wrap:wrap">
         <button id="sdup" title="Copy this study with all its settings">Duplicate</button>
         <button id="sdel" title="Delete this study and its results">Delete</button>
@@ -36,10 +36,16 @@
     <section id="s-body"><div class="row"><h3 class="grow">Bodies</h3><span id="bodybtns" class="row"></span></div><div id="bodybox"></div></section>
     <section id="s-contacts" hidden><div class="row"><h3 class="grow">Contacts</h3><span class="mute mini" id="contactnote"></span></div><div id="contactbox"></div></section>
     <section id="s-fix"><div class="row"><h3 class="grow">Fixtures</h3><button id="addfix" title="Fix all degrees of freedom of some faces">+ Fixture</button></div><div id="fixlist" class="blist"></div><div id="freenote" class="mute mini" hidden></div></section>
-    <section id="s-load"><div class="row"><h3 class="grow">Loads</h3><button id="addforce">+ Force</button><button id="addpress">+ Pressure</button></div><div id="loadlist" class="blist"></div><div id="gravbox"></div><div id="loadnote" class="mute mini" hidden>Loads are ignored in a modal study.</div></section>
+    <section id="s-load"><div class="row"><h3 class="grow">Loads</h3><button id="addforce">+ Force</button><button id="addpress">+ Pressure</button><button id="addunb" hidden title="A spinning part that is not perfectly balanced">+ Unbalance</button><button id="addtorque" hidden title="A torque that swings back and forth">+ Torque</button></div><div id="loadlist" class="blist"></div><div id="basebox" hidden></div><div id="gravbox"></div><div id="loadnote" class="mute mini" hidden>Loads are ignored in a modal study.</div></section>
+    <section id="s-mass" hidden><div class="row"><h3 class="grow">Added mass</h3><button id="addmass" title="A motor, spindle or payload that is not modelled">+ Mass</button></div><div id="masslist" class="blist"></div></section>
+    <section id="s-speeds" hidden></section>
+    <section id="s-watch" hidden></section>
+    <section id="s-conn" hidden></section>
+    <section id="s-vdamp" hidden></section>
     <section id="s-modal" hidden><h3>Modes</h3><div id="modalbox"></div></section>
     <section id="s-mesh"><h3>Mesh</h3><div id="meshbox"></div></section>
     <section id="s-runs"><h3>Runs</h3><div id="runlist" class="runlist"></div></section>
+    <section id="s-rounds" hidden></section>
   </aside>
 
   <div id="scenter">
@@ -72,6 +78,7 @@
       <div id="slegend" hidden><div class="lt"></div><canvas width="16" height="200"></canvas><div class="lb"></div></div>
       <div id="shint" class="mute"></div>
     </div>
+    <div id="vchart" hidden></div>
   </div>
 
   <aside id="sright">

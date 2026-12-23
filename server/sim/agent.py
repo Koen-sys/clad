@@ -5,6 +5,7 @@ Target strings (`on`), words separated by spaces, commas allowed inside a face l
     inst:3 face:6          a face of assembly instance 3          part:bracket face:4,5   faces of a part without assembly
     face:6                 the only body of the study             comment:5 / message:7   what the user pointed at
     inst:3                 a whole part (gravity only)
+Vibration studies take the extra settings in one object `vibration` (vibspec.py; goal and limits: improve.py).
 Everything is resolved against the CURRENT version of the part, so the same text keeps working after a rebuild.
 """
 import json
@@ -14,7 +15,7 @@ import time
 from fastapi import HTTPException
 
 from .. import anchors
-from . import estimate, materials, multibody, store, summary as summ
+from . import estimate, known, materials, multibody, store, summary as summ, vibration, vibspec
 from .store import SimError
 
 WAIT_DEFAULT = 240
@@ -261,9 +262,17 @@ def _setup(m, pid, inp):
         elif name:
             row = next((r for r in rows if r["name"].lower() == name.lower()), None)
         old = store.load_config(row["config"]) if row else None
-        stype = inp.get("type") or (row["type"] if row else "static")
+        vin = inp.get("vibration")
+        vin = {} if vin is None else vin
+        if not isinstance(vin, dict) or set(vin) - set(vibspec.KEYS):
+            raise AgentError(f"vibration takes an object with: {', '.join(vibspec.KEYS)}")
+        stype = inp.get("type") or (row["type"] if row else "vibration" if vin else "static")
         if stype not in store.TYPES:
-            raise AgentError("type must be static or modal")
+            raise AgentError("type must be static, modal or vibration")
+        if stype != "vibration":
+            if vin:
+                raise AgentError(f"this is a {stype} study: add type vibration, or leave `vibration` out")
+        kinds = ("force", "pressure", "gravity", "unbalance", "torque")
         # bodies
         if inp.get("bodies"):
             refs = []
@@ -303,12 +312,12 @@ def _setup(m, pid, inp):
             lab = f"inst:{b['instance']}" if b["instance"] is not None else f"part:{b['part']}"
             info.append({"id": b["id"], "part": b["part"], "instance": b["instance"], "label": lab})
         bcs = None
-        if "fixtures" in inp or "loads" in inp:
+        if "fixtures" in inp or "loads" in inp or "mass" in vin:
             bcs = [dict(b) for b in (old["bcs"] if old else [])]
             if "fixtures" in inp:
                 bcs = [b for b in bcs if b["kind"] != "fixed"]
             if "loads" in inp:
-                bcs = [b for b in bcs if b["kind"] == "fixed"]
+                bcs = [b for b in bcs if b["kind"] in ("fixed", "mass")]
         gravity = None
         n = 0
         for fx in inp.get("fixtures") or []:
@@ -316,12 +325,19 @@ def _setup(m, pid, inp):
                 if faces is None:
                     raise AgentError(f"fixture on {body['label']}: a whole part cannot be a fixture here; pick its faces (face:N)")
                 n += 1
-                bcs.append({"id": f"fx{n}", "kind": "fixed", "name": f"Fixture {n}", "body": body["id"], "face_ids": faces})
+                bc = {"id": f"fx{n}", "kind": "fixed", "name": f"Fixture {n}", "body": body["id"], "face_ids": faces}
+                if fx.get("stiffness") not in (None, ""):
+                    bc.update(stiffness=vibspec.stiffness(fx["stiffness"]), damping=fx.get("damping"), basis=fx.get("basis"))
+                bcs.append(bc)
         nl = 0
         for ld in inp.get("loads") or []:
             kind = ld.get("kind")
-            if kind not in ("force", "pressure", "gravity"):
-                raise AgentError("load kind must be force, pressure or gravity")
+            if kind not in kinds:
+                raise AgentError(f"load kind must be {', '.join(kinds[:-1])} or {kinds[-1]}")
+            if kind in vibration.KINDS and stype != "vibration":
+                raise AgentError(f"{kind} only works in a vibration study: add type vibration")
+            if kind == "pressure" and stype == "vibration":
+                raise AgentError("a vibration study has no pressure loads: use kind force (value = amplitude in N)")
             val = ld.get("value")
             if kind == "gravity":
                 dirv = parse_direction(ld.get("direction") or "-z")
@@ -335,8 +351,9 @@ def _setup(m, pid, inp):
                     bcs.append({"id": f"ld{nl}", "kind": "gravity", "name": f"Gravity {body['label']}", "body": body["id"],
                                 "dir": {"mode": "vector", "vec": vec}, "magnitude": float(val or 1.0)})
                 continue
+            unit = {"force": "N", "pressure": "MPa", "unbalance": "g mm", "torque": "N mm"}[kind]
             if val is None:
-                raise AgentError(f"{kind} needs a value ({'N' if kind == 'force' else 'MPa'})")
+                raise AgentError(f"{kind} needs a value ({unit})")
             for body, faces in resolve_on(ctx, ld.get("on"), info, kind):
                 if faces is None:
                     raise AgentError(f"{kind} on a whole part ({body['label']}): a {kind} acts on faces. Use face:N, or kind "
@@ -346,7 +363,20 @@ def _setup(m, pid, inp):
                       "magnitude": float(val)}
                 if kind == "force":
                     bc["dir"] = parse_direction(ld.get("direction"))
+                elif kind in ("unbalance", "torque") and ld.get("direction"):      # the axis; none = the face's cylinder axis
+                    d = parse_direction(ld["direction"])
+                    if d["mode"] != "vector":
+                        raise AgentError(f"{kind}: its direction is the axis: write x, y, z or 'x,y,z'")
+                    bc["axis"] = d["vec"]
+                if ld.get("phase"):
+                    bc["phase"] = ld["phase"]
                 bcs.append(bc)
+        if "mass" in vin:
+            bcs = [b for b in bcs if b["kind"] != "mass"]
+            for i, text in enumerate(vibspec.as_list(vin["mass"]), 1):
+                body, faces, kg, cog = vibspec.mass(text, lambda on, what: _faces(ctx, info, on, what))
+                bcs.append({"id": f"ms{i}", "kind": "mass", "name": f"Mass {i}", "body": body, "face_ids": faces, "magnitude": kg,
+                            "cog": cog})
         cfg_in = {"bodies": bodies_in}
         if bcs is not None:
             cfg_in["bcs"] = bcs
@@ -364,9 +394,12 @@ def _setup(m, pid, inp):
         cfg_in["mesh"] = mesh
         modal = dict((old or {}).get("modal") or store.default_modal())
         for k_in, k in (("modes", "modes"), ("fmin", "fmin"), ("fmax", "fmax")):
-            if inp.get(k_in) is not None:
+            if inp.get(k_in) is not None and stype != "vibration":
                 modal[k] = inp[k_in]
         cfg_in["modal"] = modal
+        joint_mates = []
+        if stype == "vibration":
+            cfg_in["vib"], joint_mates = _vib_input(con, p, ctx, info, inp, vin, (old or {}).get("vib") or vibration.default_vib())
         if inp.get("contacts_off") is not None or inp.get("tie") is not None:
             cc = dict((old or {}).get("contacts") or store.default_contacts())
             if inp.get("tie") is not None:
@@ -383,11 +416,31 @@ def _setup(m, pid, inp):
                 k, v = str(k).strip().lstrip("#"), str(v).strip().lower().replace("-", "_").replace(" ", "_")
                 if v in ("at_limit", "atlimit", "limit"):
                     v = "at_limit"
-                if v not in ("free", "locked", "at_limit"):
-                    raise AgentError(f"mate {k}: say free, locked or at_limit")
+                if v not in ("free", "locked", "at_limit", "spring"):
+                    raise AgentError(f"mate {k}: say free, locked, at_limit or spring")
                 mt[k] = v
+        if inp.get("mates") is None:
+            for k in joint_mates:                   # a joint given a stiffness now is a spring, whatever it was before
+                mt.pop(k, None)
         cfg_in["mates"] = mt
         cfg = store.normalize(m, con, p, cfg_in, old=old)
+        if stype == "vibration":                    # the goal, and what it is measured on, pass the improvement loop's gate
+            from . import improve
+            try:
+                gave = known.confirm(con, p["id"], old, cfg, vin.get("user_ok"))
+            except ValueError as ex:
+                raise AgentError(str(ex)) from None
+            if any(k in vin for k in vibspec.GOAL_KEYS if not (k == "user_ok" and gave)):
+                if not improve.ENABLED:
+                    raise AgentError(improve.OFF)
+                goal = improve.parse_goal(con, p, cfg["vib"]["goal"], vin)
+                cfg["vib"]["goal"] = goal and improve.check_goal(con, p, cfg, goal)
+            try:                                    # words that only give a value are no wish for a fresh count
+                improve.authorize(m, con, p, old, cfg, "" if gave else vin.get("user_ok"))
+            except SimError:
+                if not gave:
+                    raise
+                improve.authorize(m, con, p, old, cfg, vin.get("user_ok"))
         now = time.time()
         if row:
             con.execute("UPDATE sim_studies SET name=?, type=?, config=?, updated=? WHERE id=?",
@@ -405,6 +458,45 @@ def _setup(m, pid, inp):
 def _keep_bc(b):
     """An unchanged stored boundary condition: no face_ids, so normalize keeps its anchors (and the version they were made on)."""
     return {k: v for k, v in b.items() if k != "faces"}
+
+
+def _faces(ctx, info, on, what):
+    """A target that must be faces of one body -> (body id, [face ids])."""
+    hits = resolve_on(ctx, on, info, what)
+    if len({b["id"] for b, _ in hits}) != 1 or any(f is None for _, f in hits):
+        raise AgentError(f"{what}: pick faces on one body, e.g. 'inst:3 face:6' (got {on!r})")
+    return hits[0][0]["id"], sorted({x for _, f in hits for x in f})
+
+
+def _vib_input(con, p, ctx, info, inp, vin, old):
+    """The keys of the study's vib block that this call changes -> (vib dict, mate ids that were given a stiffness)."""
+    target = lambda on, what: _faces(ctx, info, on, what)                                          # noqa: E731
+    out, touched = {}, []
+    if "watch" in vin:
+        out["outputs"] = vibspec.watch(vin["watch"], target, old["outputs"])
+    if "relative" in vin:
+        have = out.get("outputs", old["outputs"])
+        out["relative"] = vibspec.relative(vin["relative"], have)
+    if "speeds" in vin:
+        out["speeds"] = [vibspec.speed(x) if isinstance(x, str) else x for x in vibspec.as_list(vin["speeds"])]
+    if "base" in vin:
+        out["base"] = vibspec.base(vin["base"])
+    if "joints" in vin:
+        mates = {str(r["id"]): r["type"] for r in con.execute("SELECT id, type FROM mates WHERE project_id=?", (p["id"],))}
+        out["joints"], touched = vibspec.joints(vin["joints"], mates, old["joints"])
+    if "links" in vin:
+        out["links"] = vibspec.links(vin["links"], target)
+    if "damping" in vin:
+        d = vin["damping"]
+        out["damping"] = None if d in (None, "", "auto") else vibspec.number(d, "damping", "damping 0.02")
+    if "range" in vin:
+        out["fmin"], out["fmax"] = vibspec.freq_range(vin["range"])
+    for k in ("fmin", "fmax", "modes"):
+        if inp.get(k) is not None:
+            out[k] = inp[k]
+    if vin.get("modes") is not None:
+        out["modes"] = vin["modes"]
+    return out, touched
 
 
 def ctx_body(ctx, bodies_in, who):
@@ -441,11 +533,19 @@ def describe_setup(m, con, p, row, created=False):
             for fid in bc["face_ids_now"]:
                 f = mesh["faces"][fid]
                 faces.append(f"face:{fid} {f['type'].lower()} {f['area']:.0f}mm2")
-        val = "" if bc["kind"] == "fixed" else (f" {bc['magnitude']:g}{'N' if bc['kind'] == 'force' else 'MPa'}"
+        val = "" if bc["kind"] == "fixed" else (f" {bc['magnitude']:g}{BC_UNITS[bc['kind']]}"
                                                + (f" {bc['dir'].get('mode') if bc['dir']['mode'] != 'vector' else bc['dir']['vec']}" if bc.get("dir") else ""))
+        if bc.get("stiffness"):
+            val = f" stiffness {bc['stiffness']} N/mm"
+        if bc.get("phase"):
+            val += f" phase {bc['phase']:g}"
+        if bc["kind"] in ("unbalance", "torque"):
+            val += f" axis {bc['axis'] or 'of the face'}"
+        if bc.get("cog"):
+            val += f" cog {bc['cog']}"
         bcs.append(f"{bc['kind']}{val} on {lab_short.get(bc['body'], '?')} " + ", ".join(faces) + (f" [{bc['status']}]" if bc.get("status") not in (None, "exact") else ""))
     out["bcs"] = bcs
-    if cfg["gravity"]["on"]:
+    if cfg["gravity"]["on"] and row["type"] != "vibration":
         out["bcs"].append(f"gravity {cfg['gravity']['dir']} on all bodies")
     est = s.get("estimate") or {}
     out["size"] = f"~{est.get('elements', '?')} elements, {est.get('dof', '?')} DOF, ~{est.get('mem_mb', '?')} MB ({cfg['mesh']['level']} mesh)"
@@ -453,10 +553,18 @@ def describe_setup(m, con, p, row, created=False):
     if len(s["body_info"]) > 1:
         out["contacts"] = f"{sum(1 for c in ct if c.get('enabled', True))}/{len(ct)} bonded face pairs"
     jl = [f"mate {x['id']} {x['type']} {lab_short.get(x['a'], x['a'])}-{lab_short.get(x['b'], x['b'])}: "
-          + ("joint, free to " + x["free"] if x["effect"] == "joint" else f"bonded ({x['treatment']})" if x["type"] != "fastened" else "bonded")
+          + ("spring joint (stiffness given in the study)" if x["effect"] == "joint" and x["treatment"] == "spring" else
+             "joint, free to " + x["free"] if x["effect"] == "joint" else f"bonded ({x['treatment']})" if x["type"] != "fastened" else "bonded")
           + (f" [{x['note']}]" if x.get("note") else "") for x in (s.get("mates") or [])]
     if jl:
         out["joints"] = jl
+    if any(b.get("geom_key") for b in s["body_info"]):
+        out["spring_note"] = store.SPRING_NOTE
+    if row["type"] == "vibration":
+        out["vibration"] = _describe_vib(m, con, p, s)
+        out["warnings"] = s.get("warnings")
+    glued = row["type"] == "vibration" and any(c.get("enabled", True) and not (c.get("mate") or {}).get("joint") for c in ct)
+    out["notes"] = (s.get("notes") or []) + ([summ.GLUED] if glued else [])
     problems = list(s.get("checks") or [])
     for bc in s["bcs"]:
         if bc.get("blocked"):
@@ -467,7 +575,74 @@ def describe_setup(m, con, p, row, created=False):
         problems += [x for x in ex.problems if x not in problems]
     out["problems"] = [x for x in problems if x]
     out["ready"] = not out["problems"]
-    return json.dumps({k: v for k, v in out.items() if v not in (None, [], "")}, separators=(",", ":"))[:2500]
+    return _fit({k: v for k, v in out.items() if v not in (None, [], "")})
+
+
+BC_UNITS = {"force": "N", "pressure": "MPa", "unbalance": " g mm", "torque": " N mm", "mass": " kg"}
+
+
+def _describe_vib(m, con, p, s):
+    vib = s["vib"]
+    part = {b["id"]: (b["label"], b["part"]) for b in s.get("body_info") or []}
+    meshes = {}
+
+    def faces(x):
+        label, slug = part.get(x["body"], (x["body"], None))
+        if slug and slug not in meshes:
+            meshes[slug] = Ctx(m, con, p).latest_mesh(slug)[1]
+        out = []
+        for fid in x["face_ids_now"]:
+            f = meshes[slug]["faces"][fid]
+            out.append(f"face:{fid} {f['type'].lower()} {f['area']:.0f}mm2")
+        return f"{label} " + ", ".join(out) + (f" [{x['status']}]" if x["status"] != "exact" else "")
+    given = lambda d, keys: " ".join(f"{k}={d[k]:g}" for k in keys if d.get(k) is not None)        # noqa: E731
+    names = {o["id"]: o["name"] for o in vib["outputs"]}
+    goal = vib["goal"]
+    out = {"range": f"{vib['range'][0]:g}-{vib['range'][1]:g} Hz", "modes": vib["modes"],
+           "damping": vib["damping"] if vib["damping"] is not None else "auto (estimates)",
+           "speeds": [f"{x['name']} {x['min_rpm']:g}" + (f"-{x['max_rpm']:g}" if x["max_rpm"] != x["min_rpm"] else "") + " rpm"
+                      + (f" orders {','.join(f'{o:g}' for o in x['orders'])}" if x["orders"] != [1] else "") for x in vib["speeds"]],
+           "watch": [f"{o['name']} = {faces(o)}" for o in vib["outputs"]],
+           "relative": [f"{r['name']} = {names[r['a']]} - {names[r['b']]}" for r in vib["relative"]],
+           "base": vib["base"] and f"{vib['base']['value']:g}{vib['base']['unit']} along {vib['base']['axis']}",
+           "joints": [f"mate {k} {given(j, ('trans', 'rot', 'drive', 'drive_rot', 'damping'))} ({j['basis'] or 'no basis'})"
+                      for k, j in vib["joints"].items()],
+           "links": [f"{x['name']}: " + (" to ".join(faces(x[side]) for side in ("a", "b") if x[side]) or "")
+                     + (f" spring {x['spring']}" if x["spring"] is not None else "") + " "
+                     + given(x, ("axial", "lateral", "tilt", "damping")) for x in vib["links"]]}
+    rows = known.overview(con, p["id"], store.load_config(con.execute("SELECT config FROM sim_studies WHERE id=?", (s["id"],)).fetchone()["config"]))
+    out["stiffness_sources"] = [f"{r['value']} of {', '.join(r['names'])}: {r['source']}" for r in rows]
+    if goal:
+        from . import improve
+        lim = " ".join(f"{k}={v:g}" for k, v in goal["limits"].items() if isinstance(v, (int, float)))
+        out["goal"] = (f"{improve.goal_line(goal)}; may change {', '.join(goal.get('parts') or []) or 'nothing'}; "
+                       f"limits {lim or 'none'}; static_study {goal['static_study'] or 'none'}; "
+                       f"max_rounds {goal['max_rounds']} (design rounds after the baseline), min_gain_pct {goal['min_gain_pct']:g}")
+    return {k: v for k, v in out.items() if v not in (None, [], "")}
+
+
+def _fit(out, limit=2500):
+    """The answer as JSON of at most `limit` characters: the longest lists are shortened (never the problems first)."""
+    dump = lambda: json.dumps(out, separators=(",", ":"))                                          # noqa: E731
+    dicts = [out, out.get("vibration") or {}]
+    cut = {}
+    while len(dump()) > limit:
+        lists = [(len(json.dumps(v)) * (0.25 if k == "problems" else 1), k, i) for i, d in enumerate(dicts)
+                 for k, v in d.items() if isinstance(v, list) and len(v) > 1]
+        if lists:
+            _, key, i = max(lists)
+            dicts[i][key].pop()
+            cut[key] = out.setdefault("left_out", {}).get(key, 0) + 1
+            out["left_out"] = dict(cut)
+            continue
+        long = [(len(x), k, i, n) for i, d in enumerate(dicts) for k, v in d.items() if isinstance(v, list)
+                for n, x in enumerate(v) if len(str(x)) > 120]
+        if not long:
+            return json.dumps({k: out[k] for k in ("study", "name", "type", "ready") if k in out}
+                              | {"note": "too long to list: read the study in the sim window or with `clad sim show`"})
+        _, key, i, n = max(long)
+        dicts[i][key][n] = str(dicts[i][key][n])[:117] + "..."
+    return dump()
 
 
 # ---------------------------------------------------------------------- results

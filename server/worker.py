@@ -283,30 +283,42 @@ def main():
     result = {"ok": False, "error": None}
     try:
         from server import libruntime              # library("slug") for part code (contract 13)
-        ns = runpy.run_path(part_py, init_globals=libruntime.init_globals(part_py), run_name="__clad__")
+        from server import springs_runtime         # flex() / compression_spring() (contract 18)
+        flex = springs_runtime.Flex(Path(part_py).resolve().parent)
+        ns = runpy.run_path(part_py, init_globals={**libruntime.init_globals(part_py), **flex.globals()}, run_name="__clad__")
         shape = find_shape(ns)
+        length_build = flex.request is not None     # a compressed shape of an already built version: viewer/check geometry only
         print("@@stage exporting", flush=True)      # progress lines for the live activity UI (server/activity.py)
         from build123d import export_step, export_stl, Mesher
-        export_step(shape, str(outdir / "part.step"))
+        if not length_build:
+            export_step(shape, str(outdir / "part.step"))
         try:
             from build123d import export_brep
             export_brep(shape, str(outdir / "part.brep"))
         except Exception as ex:
             print("brep export failed:", ex, file=sys.stderr)
-        export_stl(shape, str(outdir / "part.stl"), tolerance=0.01, angular_tolerance=0.1)
-        try:
-            m = Mesher()
-            m.add_shape(shape, linear_deflection=0.01, angular_deflection=0.1)
-            m.write(str(outdir / "part.3mf"))
-        except Exception as ex:
-            print("3mf export failed:", ex, file=sys.stderr)
+        # a spring's sweep at the usual tolerances is ~350k triangles and slow everywhere: coarser for flexible parts
+        lin, ang = (0.02, 0.3) if flex.spec else (0.01, 0.1)
+        export_stl(shape, str(outdir / "part.stl"), tolerance=lin, angular_tolerance=ang)
+        if not length_build:
+            try:
+                m = Mesher()
+                m.add_shape(shape, linear_deflection=lin, angular_deflection=ang)
+                m.write(str(outdir / "part.3mf"))
+            except Exception as ex:
+                print("3mf export failed:", ex, file=sys.stderr)
         print("@@stage meshing", flush=True)
         faces, mesh = tessellate(shape)
         (outdir / "mesh.json").write_text(json.dumps(mesh, separators=(",", ":")))
-        print("@@stage checks", flush=True)
-        report = printability(shape, faces, mesh, printer, str(outdir / "part.stl"))
-        (outdir / "report.json").write_text(json.dumps(report, separators=(",", ":")))
-        result.update(ok=True, stats=report["stats"])
+        if flex.spec:
+            flex.check(mesh["positions"])
+        if length_build:
+            result.update(ok=True, stats={})
+        else:
+            print("@@stage checks", flush=True)
+            report = printability(shape, faces, mesh, printer, str(outdir / "part.stl"))
+            (outdir / "report.json").write_text(json.dumps(report, separators=(",", ":")))
+            result.update(ok=True, stats={**report["stats"], **({"flex": flex.spec} if flex.spec else {})})
     except BaseException:
         result["error"] = traceback.format_exc(limit=8)
     (outdir / "result.json").write_text(json.dumps(result))

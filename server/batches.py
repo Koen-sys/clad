@@ -75,7 +75,7 @@ def send_batch(ref: str, body: SendIn):
         # resident Claude is woken by the batch event, not by this message; the built-in designer reads it as context
         con.execute("""INSERT INTO messages(project_id, author, text, selections, version_id, read_by_claude, created, batch_id)
                        VALUES(?,?,?,?,?,?,?,?)""",
-                    (p["id"], "user", text, "[]", None, 1 if p["assistant"] == "resident" else 0, now, bid))
+                    (p["id"], "user", text, "[]", None, 1 if p["assistant"] in ("resident", "own") else 0, now, bid))
         mid = con.execute("SELECT last_insert_rowid()").fetchone()[0]
         msg = _app.message_json(con, con.execute("SELECT * FROM messages WHERE id=?", (mid,)).fetchone())
         res = batch_json(con, con.execute("SELECT * FROM batches WHERE id=?", (bid,)).fetchone())

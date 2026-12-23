@@ -24,7 +24,8 @@ const ta = q('.et-text'), file = q('.et-file');
 
 const cur = () => T.id != null ? A().S.comments.find(c => c.id === T.id) : null;
 const sameImgs = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
-const selKey = s => JSON.stringify([s.kind, s.id ?? null, s.instance ?? null, s.point ? s.point.map(v => +(+v).toFixed(3)) : null, s.axis ?? null]);
+// (the point only tells "point" picks apart: a click on a saved face again has to match it)
+const selKey = s => JSON.stringify([s.kind, s.id ?? null, s.instance ?? null, s.kind === 'point' && s.point ? s.point.map(v => +(+v).toFixed(3)) : null, s.axis ?? null]);
 const selsChanged = () => !!T.c && T.sels.map(selKey).join('|') !== (T.c.selections || []).map(selKey).join('|');
 const dirty = () => !!T.c && (ta.value.trim() !== T.c.text.trim() || !sameImgs(T.images, T.c.images || []) || selsChanged());
 
@@ -116,14 +117,25 @@ function pick(p) {
   if (T.id == null || !T.adding || !T.c) return false;
   const a = A(), asm = a.S.view === 'asm';
   if (!p) return true;
-  if (asm && p.kind !== 'part' && p.inst !== T.c.instance_id) {
-    a.toast(`Faces, edges and points must be on this comment's instance (#${T.c.instance_id}). Use Part mode (5) to add other parts or components`, true);
-    return true;
-  }
-  const out = { ...a.selOut(p, asm), _txt: a.describe(p) }, k = selKey(out), i = T.sels.findIndex(x => selKey(x) === k);
+  const out = { ...a.selOut(p, asm, T.c.instance_id), _txt: a.describe(p) }, k = selKey(out), i = T.sels.findIndex(x => selKey(x) === k);
   if (i >= 0) T.sels.splice(i, 1); else T.sels.push(out);
   drawHead(); a.repaint?.();
   return true;
+}
+// lasso.js via app.js (contract 16): while adding, the lasso only adds; returns how many did not fit under the cap
+const target = () => T.id != null && T.adding && !!T.c;
+function add(picks, cap) {
+  if (!target()) return 0;
+  const a = A(), asm = a.S.view === 'asm', have = new Set(T.sels.map(selKey));
+  let left = 0;
+  for (const p of picks) {
+    const out = { ...a.selOut(p, asm, T.c.instance_id), _txt: a.describe(p) }, k = selKey(out);
+    if (have.has(k)) continue;
+    if (T.sels.length >= cap) { left++; continue; }
+    have.add(k); T.sels.push(out);
+  }
+  drawHead(); a.repaint?.();
+  return left;
 }
 q('.et-save').onclick = save;
 q('.et-cancel').onclick = close; q('.et-x').onclick = close;
@@ -147,4 +159,4 @@ document.addEventListener('keydown', e => {
 }, true);
 
 const canLeave = id => T.id == null || T.id === id || !dirty() || confirm(`Discard the unsaved changes to comment #${T.id}?`);
-window.CladEditTray = { pick, sels: () => (T.id != null ? T.sels : null), canLeave, open, close, sync, addFiles, isOpen: () => T.id != null, id: () => T.id };
+window.CladEditTray = { pick, target, add, sels: () => (T.id != null ? T.sels : null), canLeave, open, close, sync, addFiles, isOpen: () => T.id != null, id: () => T.id };

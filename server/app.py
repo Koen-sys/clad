@@ -24,7 +24,9 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import activity, anchors, asks, assembly, auth, batches, commentimages, designer, library, mates, projthumb, retention, sandbox, tokens
+from . import activity, anchors, asks, assembly, auth, batches, commentimages, designer, library, mates, mcp_server, projthumb, retention, sandbox, springs, tokens, viewmesh
+from .gen import routes as genroutes
+from .render import routes as renderroutes
 from .sim import routes as simroutes
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -181,6 +183,12 @@ def migrate():
             con.execute("ALTER TABLE comments ADD COLUMN instance_id INTEGER")
         if "world_point" not in ccols:
             con.execute("ALTER TABLE comments ADD COLUMN world_point TEXT")
+        # parts.unplaced: the last instance was removed on purpose (library_add leaves it out). When the column is added,
+        # a part without instances in a project that has some was removed: new parts get one there automatically
+        if "unplaced" not in [r[1] for r in con.execute("PRAGMA table_info(parts)")]:
+            con.execute("ALTER TABLE parts ADD COLUMN unplaced INTEGER NOT NULL DEFAULT 0")
+            con.execute("UPDATE parts SET unplaced=1 WHERE project_id IN (SELECT project_id FROM instances) "
+                        "AND id NOT IN (SELECT part_id FROM instances)")
         # build plates are gone: multi-part projects get one instance per placed part (at the origin), then drop them
         if con.execute("SELECT 1 FROM sqlite_master WHERE name='placements'").fetchone():
             for p in con.execute("SELECT * FROM projects").fetchall():
@@ -197,6 +205,7 @@ def migrate():
         if "ground" not in [r[1] for r in con.execute("PRAGMA table_info(instances)")]:
             con.execute("ALTER TABLE instances ADD COLUMN ground INTEGER NOT NULL DEFAULT 0")     # mates: fixed reference
         con.execute("CREATE INDEX IF NOT EXISTS ix_versions_part ON versions(part_id)")
+        springs.migrate(con)                   # instances.flex (contract 18)
         retention.migrate(con, vdir_row)       # versions.pruned/source (contract 9)
         tokens.migrate(con)                    # versions.tokens_*
         con.execute("COMMIT")
@@ -260,8 +269,11 @@ def slugify(name):
 
 
 def project_row(con, ref):
-    row = con.execute("SELECT * FROM projects WHERE id=? OR slug=?",
-                      (int(ref) if str(ref).isdigit() else -1, str(ref))).fetchone()
+    if isinstance(ref, int) and not isinstance(ref, bool):     # an int is an id, never a slug (a project named "7")
+        row = con.execute("SELECT * FROM projects WHERE id=?", (ref,)).fetchone()
+    else:
+        row = con.execute("SELECT * FROM projects WHERE id=? OR slug=?",
+                          (int(ref) if str(ref).isdigit() else -1, str(ref))).fetchone()
     if not row:
         raise HTTPException(404, f"project {ref!r} not found")
     return row
@@ -306,7 +318,9 @@ def part_row(con, p, ref=None, create=False):
             work_dir(p["slug"], part["slug"]).mkdir(parents=True, exist_ok=True)
             return part
         raise HTTPException(404, "project has no parts yet")
-    row = con.execute("SELECT * FROM parts WHERE project_id=? AND slug=?", (p["id"], str(ref))).fetchone()
+    row = None
+    if not isinstance(ref, int) or isinstance(ref, bool):      # an int is an id, never a slug (like project_row)
+        row = con.execute("SELECT * FROM parts WHERE project_id=? AND slug=?", (p["id"], str(ref))).fetchone()
     if not row and str(ref).isdigit():
         row = con.execute("SELECT * FROM parts WHERE project_id=? AND id=?", (p["id"], int(ref))).fetchone()
     if not row:
@@ -362,7 +376,8 @@ def part_json(con, p, part):
             thumb = f"/api/versions/{v['id']}/thumbnail"
             break
     g = part_geom(last)
-    return {"id": part["id"], "slug": part["slug"], "name": part["name"], "kind": part["kind"], "idx": part["idx"],
+    flex = springs.spec_of(last)
+    return {**({"flex": flex} if flex else {}), "id": part["id"], "slug": part["slug"], "name": part["name"], "kind": part["kind"], "idx": part["idx"],
             "created": part["created"], "status": status, "thumbnail": thumb,
             "work_dir": str(work_dir(p["slug"], part["slug"])), "version_count": len(vers),
             "tokens_total": tokens.sum_tokens(all_rows),
@@ -377,7 +392,7 @@ def part_json(con, p, part):
 def project_thumb_url(con, p, pj, asm):
     """Iso thumbnail of the whole assembly (or of the single part). Current -> its URL; stale/missing -> render it in the
     background (projthumb) and return None for now (the caller falls back to a part thumbnail)."""
-    items = [(i["version_id"], i["matrix"]) for i in asm["instances"] if i["visible"] and i["version_id"]]
+    items = [(i.get("geom_key") or i["version_id"], i["matrix"]) for i in asm["instances"] if i["visible"] and i["version_id"]]
     if not items:
         if asm["instances"] or len([x for x in pj if x["latest"]]) != 1:
             return None
@@ -393,9 +408,10 @@ def project_thumb_url(con, p, pj, asm):
         pass
     jobs = []
     for vid, M in items:
+        vid, _, length = str(vid).partition(":")        # "id:length[~]" for a flexible part
         v = con.execute("SELECT * FROM versions WHERE id=?", (vid,)).fetchone()
         if v and (vdir_row(v) / "mesh.json").is_file():
-            jobs.append((vdir_row(v), M))
+            jobs.append((springs.thumb_dir(vdir_row(v), length), M))
     projthumb.schedule(d, sig, jobs)
     return None
 
@@ -484,9 +500,11 @@ def list_projects():
 
 def new_project(con, name, description="", printer=None):
     base, n = slugify(name), 2
+    if base.isdigit():                       # an all-digit slug would read as another project's id
+        base = f"project-{base}"[:60]
     slug = base
     while con.execute("SELECT 1 FROM projects WHERE slug=?", (slug,)).fetchone():
-        slug, n = f"{base}-{n}", n + 1
+        slug, n = f"{base[:59 - len(str(n))].rstrip('-')}-{n}", n + 1          # at most 60 with the number
     printer = {**DEFAULT_PRINTER, **(printer or {})}
     cur = con.execute("INSERT INTO projects(name, slug, description, printer, created) VALUES(?,?,?,?,?)",
                       (name, slug, description, json.dumps(printer), time.time()))
@@ -516,6 +534,13 @@ def get_project(ref: str):
 def patch_project(ref: str, body: ProjectPatch):
     if body.assistant is not None:
         auth.check_assistant(body.assistant, auth.current())
+        if body.assistant == "own":                     # "your own Claude" is the owner's: there must be one
+            with db() as con:
+                row = project_row(con, ref)
+                if row["owner_id"] is None:
+                    if auth.current_user_id() is None:
+                        raise HTTPException(400, "this project has no owner: a user must switch it in the app")
+                    con.execute("UPDATE projects SET owner_id=? WHERE id=?", (auth.current_user_id(), row["id"]))
         designer.switch_assistant(ref, body.assistant)
     with db() as con:
         p = project_row(con, ref)
@@ -544,7 +569,7 @@ def _limits():
     os.setsid()
 
 
-RESERVED = set(DOWNLOADS) | {"mesh.json", "result.json", "printer.json", "geom.json", "thumb.png", "part.brep"}
+RESERVED = set(DOWNLOADS) | {"mesh.json", "result.json", "printer.json", "geom.json", "thumb.png", "part.brep", viewmesh.SIDECAR}
 
 
 def link_aux(outdir, aux):
@@ -575,6 +600,7 @@ def run_build(source, outdir, printer, aux=None, on_line=None):
     log = r.stdout + r.stderr
     sandbox.sanitize_dir(outdir)
     library.cleanup_build(outdir)
+    (outdir / viewmesh.SIDECAR).unlink(missing_ok=True)     # only the server writes it, never part code
     if r.sandbox_error:
         (outdir / "build.log").write_text(log)
         return {"ok": False, "error": r.sandbox_error, "log": log[-5000:]}
@@ -591,6 +617,11 @@ def run_build(source, outdir, printer, aux=None, on_line=None):
             raise ValueError("mesh.json missing")
     except Exception:
         res = {"ok": False, "error": "Worker crashed (out of memory or killed by the sandbox?)\n" + log[-3000:]}
+    if res.get("ok"):
+        try:
+            viewmesh.build(outdir, _scratch_root())
+        except Exception:                                   # never a reason to fail the build
+            logging.getLogger("clad").exception("view mesh failed (the viewer gets the full mesh)")
     res["log"] = log[-5000:]
     res["seconds"] = round(time.time() - t0, 2)
     if used and res.get("ok"):
@@ -611,6 +642,7 @@ def commit_version(con, p, part, num, message, res, addresses=(), author="claude
     vid = cur.lastrowid
     moved = reanchor(con, part["id"], vid, mesh)
     mates.safe_after_build(con, p, part, mesh)        # mates: re-find reference geometry, re-solve the assembly
+    springs.safe_after_build(con, p, part, mesh)      # springs: re-find their seats, new length
     for cid in addresses:
         c = con.execute("""SELECT c.* FROM comments c JOIN versions v ON v.id=c.version_id
                            WHERE c.id=? AND v.part_id=?""", (cid, part["id"])).fetchone()
@@ -704,12 +736,27 @@ def prune_part_safe(part_id):
         logging.getLogger("clad").exception("retention failed (part %s)", part_id)
 
 
+MATCH_ORDER = ["exact", "moved", "weak", "lost"]
+
+
+def worst_match(statuses):
+    return max(statuses, key=MATCH_ORDER.index, default="exact")
+
+
 def fingerprint_sels(con, p, v, sels, instance_id=None):
-    """Fingerprint selections made on version row v; "part" selections get part/instance context (they may name other instances)."""
+    """Fingerprint selections made on version row v; "part" selections get part/instance context (they may name other instances).
+    A face/edge/vertex/point naming an instance other than instance_id is fingerprinted against that instance's part."""
     mesh, out = json.loads((vdir_row(v) / "mesh.json").read_text()), []
-    for s in sels:
+    for s in springs.safe_selections(con, p, sels, instance_id):
         if s.get("kind") != "part":
-            out.append(anchors.fingerprint(s, mesh))
+            iid = s.get("instance")
+            s = {k: x for k, x in s.items() if k not in ("instance", "instanceName", "part", "partName", "version_id", "anchor")
+                 or (k == "version_id" and iid is not None and iid != instance_id)}
+            if iid is None or iid == instance_id or s.get("kind") not in ("face", "edge", "vertex", "point"):
+                s.pop("version_id", None)
+                out.append(anchors.fingerprint(s, mesh))
+            else:
+                out.append(fingerprint_foreign(con, p, v, mesh, s, iid))
             continue
         iid = s.get("instance", instance_id)
         row = con.execute("SELECT i.*, pt.slug AS pslug, pt.name AS pname, pt.kind AS pkind FROM instances i JOIN parts pt ON pt.id=i.part_id "
@@ -730,29 +777,89 @@ def fingerprint_sels(con, p, v, sels, instance_id=None):
     return out
 
 
+def fingerprint_foreign(con, p, v, mesh, sel, iid):
+    """A non-part pick on another instance. Ids end up referring to the latest mesh of that instance's part
+    (to v's mesh when it is the same part as v, so that it re-anchors with the comment)."""
+    vid = sel.pop("version_id", None)
+    row = con.execute("SELECT i.*, pt.slug AS pslug, pt.name AS pname FROM instances i JOIN parts pt ON pt.id=i.part_id "
+                      "WHERE i.id=? AND i.project_id=?", (iid, p["id"])).fetchone() if isinstance(iid, int) else None
+    if not row:
+        raise HTTPException(400, f"unknown instance {iid} in selection")
+    if not isinstance(sel.get("id"), int) or sel["id"] < 0:
+        raise HTTPException(400, f"bad selection: id {sel.get('id')!r}")
+    target = v if row["part_id"] == v["part_id"] else latest_version(con, row["part_id"])
+    src = con.execute("SELECT * FROM versions WHERE id=? AND part_id=? AND pruned=0",
+                      (vid, row["part_id"])).fetchone() if isinstance(vid, int) else None
+    src = src or target
+    if not src:
+        raise HTTPException(400, f"instance {iid} has no built version")
+    load = lambda x: mesh if x["id"] == v["id"] else json.loads((vdir_row(x) / "mesh.json").read_text())
+    m = load(src)
+    out = anchors.fingerprint(sel, m)
+    if sel["kind"] == "point":                  # keep the face too: the pick has to follow rebuilds of the other part
+        out["geom"] = m["faces"][sel["id"]]
+    status = "exact"
+    if target and target["id"] != src["id"]:
+        out, status = anchors.rematch(out, load(target))
+    return {**out, "instance": row["id"], "instanceName": row["name"], "part": row["pslug"], "partName": row["pname"],
+            "anchor": status}
+
+
+def rematch_tagged(sel, mesh, mixed):
+    """anchors.rematch; in comments with picks on other instances (mixed) every such pick, and every lost one, records its
+    status in "anchor", so a loss is not forgotten when another part is rebuilt."""
+    new, st = anchors.rematch(sel, mesh)
+    if mixed:
+        new = {k: x for k, x in new.items() if k != "anchor"}
+        if st == "lost" or new.get("instance") is not None and new.get("kind") != "part":
+            new["anchor"] = st
+    return new, st
+
+
+def rematch_part(sels, mesh, pslug):
+    """Re-attach the selections that belong to part pslug; those of other parts stay as they are."""
+    mixed, new, statuses = any("anchor" in s for s in sels), [], []
+    for s in sels:
+        if s.get("part") not in (None, pslug):      # another part of a multi-part selection
+            new.append(s)
+            statuses.append(s.get("anchor", "exact"))
+            continue
+        ns, st = rematch_tagged(s, mesh, mixed)
+        new.append(ns)
+        statuses.append(st)
+    return new, worst_match(statuses)
+
+
 def reanchor(con, part_id, vid, mesh):
-    """Re-attach every comment of the part to the new version's geometry."""
+    """Re-attach every comment of the part to the new version's geometry, and picks on this part in other parts' comments."""
     summary = {}
-    pslug = (con.execute("SELECT slug FROM parts WHERE id=?", (part_id,)).fetchone() or {"slug": None})["slug"]
+    part = con.execute("SELECT slug, project_id FROM parts WHERE id=?", (part_id,)).fetchone()
+    pslug = part["slug"] if part else None
     for c in con.execute("""SELECT c.* FROM comments c JOIN versions v ON v.id=c.version_id
                             WHERE v.part_id=?""", (part_id,)).fetchall():
         prev = con.execute("""SELECT ca.selections FROM comment_anchors ca JOIN versions v ON v.id=ca.version_id
                               WHERE ca.comment_id=? ORDER BY v.num DESC LIMIT 1""", (c["id"],)).fetchone()
-        sels = json.loads(prev["selections"] if prev else c["selections"])
-        new, statuses = [], []
-        for s in sels:
-            if s.get("kind") == "part" and s.get("part") not in (None, pslug):     # another part of a multi-part selection
-                new.append(s)
-                statuses.append("exact")
-                continue
-            ns, st = anchors.rematch(s, mesh)
-            new.append(ns)
-            statuses.append(st)
-        order = ["exact", "moved", "weak", "lost"]
-        worst = max(statuses, key=order.index) if statuses else "exact"
+        new, worst = rematch_part(json.loads(prev["selections"] if prev else c["selections"]), mesh, pslug)
         con.execute("INSERT OR REPLACE INTO comment_anchors(comment_id, version_id, selections, match) VALUES(?,?,?,?)",
                     (c["id"], vid, json.dumps(new), worst))
         summary[c["id"]] = worst
+    if not part:
+        return summary
+    for c in con.execute("""SELECT c.id FROM comments c JOIN versions v ON v.id=c.version_id
+                            WHERE c.project_id=? AND v.part_id!=?""", (part["project_id"], part_id)).fetchall():
+        row = con.execute("""SELECT ca.version_id, ca.selections, ca.match FROM comment_anchors ca JOIN versions v ON v.id=ca.version_id
+                             WHERE ca.comment_id=? ORDER BY v.num DESC LIMIT 1""", (c["id"],)).fetchone()
+        sels = json.loads(row["selections"]) if row else []
+        new, statuses = [], []
+        for s in sels:
+            if s.get("kind") != "part" and s.get("part") == pslug:
+                s, st = rematch_tagged(s, mesh, True)
+                statuses.append(st)
+            new.append(s)
+        if statuses:
+            summary[c["id"]] = worst_match([row["match"], *statuses])
+            con.execute("UPDATE comment_anchors SET selections=?, match=? WHERE comment_id=? AND version_id=?",
+                        (json.dumps(new), summary[c["id"]], c["id"], row["version_id"]))
     return summary
 
 
@@ -768,10 +875,31 @@ def get_version(vid: int):
 
 
 @app.get("/api/versions/{vid}/mesh")
-def get_mesh(vid: int):
+def get_mesh(vid: int, length: float | None = None):
     with db() as con:
         v = live_version(con, vid)
+        if length is not None:                  # a flexible part at another length (contract 18)
+            try:
+                return springs.mesh_response(con, v, vdir_row(v), length)
+            except springs.FlexError as ex:
+                raise HTTPException(ex.status, str(ex))
     return FileResponse(vdir_row(v) / "mesh.json", media_type="application/json")
+
+
+@app.get("/api/versions/{vid}/mesh.bin")
+def get_mesh_bin(vid: int, request: Request, length: float | None = None):
+    with db() as con:
+        v = live_version(con, vid)
+    vdir = vdir_row(v)
+    try:
+        if length is not None:                  # only a length that is built; the viewer falls back to /mesh?length=
+            vdir = springs.built_dir(v, vdir, length)
+        status, body, headers = viewmesh.response(vdir, request.headers)
+    except springs.FlexError as ex:
+        raise HTTPException(ex.status, str(ex))
+    except FileNotFoundError:
+        raise HTTPException(404)
+    return Response(body, status, headers, media_type="application/octet-stream")
 
 
 def _file_response(v, name):
@@ -961,9 +1089,33 @@ def post_groups(ref: str, body: GroupsIn, request: Request):
                 "parts": [{"slug": x["slug"], "group": x["grp"]} for x in part_rows(con, p["id"])]}
 
 
+def check_delete_ref(con, ref):
+    """409 when a number is one project's id and another's slug: deleting cannot be undone, so never guess.
+    Only projects the caller may see count, so the message names nothing of another user."""
+    if not ref.isdigit():
+        return
+    by_id = con.execute("SELECT * FROM projects WHERE id=?", (int(ref),)).fetchone()
+    by_slug = con.execute("SELECT * FROM projects WHERE slug=?", (ref,)).fetchone()
+    if not by_id or not by_slug or by_id["id"] == by_slug["id"] or len(auth.visible_projects([by_id, by_slug])) < 2:
+        return
+
+    def only(p):                             # a ref that means only p: its slug, or its id with zeros in front
+        if not p["slug"].isdigit():
+            return p["slug"]
+        r = str(p["id"])
+        while con.execute("SELECT 1 FROM projects WHERE slug=?", (r,)).fetchone():
+            r = "0" + r
+        return r
+    raise HTTPException(409, f"Nothing was deleted: {ref!r} is the id of project {by_id['name']!r} and the slug of project "
+                             f"{by_slug['name']!r}. To delete {by_id['name']!r} use {only(by_id)!r}, to delete "
+                             f"{by_slug['name']!r} use {only(by_slug)!r} (clad delete REF --yes).")
+
+
 @app.delete("/api/projects/{ref}", status_code=204)
 def delete_project_route(ref: str):
     from . import projectdelete
+    with db() as con:
+        check_delete_ref(con, ref)
     projectdelete.delete_project(sys.modules[__name__], ref)
     return Response(status_code=204)
 
@@ -982,11 +1134,17 @@ def delete_part(ref: str, part: str):
                 commentimages.remove_files(p["id"], commentimages.names_of(c))
                 con.execute("DELETE FROM comments WHERE id=?", (c["id"],))
         simroutes.forget_part(sys.modules[__name__], con, p, pt["slug"])       # contract 11: studies on this part
+        genroutes.forget_part(sys.modules[__name__], con, p, pt["slug"])       # contract 19: generative studies of this part
+        gone = {r[0] for r in con.execute("SELECT id FROM instances WHERE part_id=?", (pt["id"],))}
         con.execute("DELETE FROM instances WHERE part_id=?", (pt["id"],))
+        springs.forget_seats(con, p["id"], gone)
         con.execute("DELETE FROM versions WHERE part_id=?", (pt["id"],))
         con.execute("DELETE FROM parts WHERE id=?", (pt["id"],))
+        con.commit()                                       # rows first: no new request can schedule a length build
+        springs.forget_cache(part_dir(p["id"], pt["id"]))  # ids and paths are reused: running builds are dropped
         shutil.rmtree(part_dir(p["id"], pt["id"]), ignore_errors=True)
         shutil.rmtree(work_dir(p["slug"], pt["slug"]), ignore_errors=True)
+        assembly.forget_geometry(part_dir(p["id"], pt["id"]))  # also what an older request scheduled or cached meanwhile
 
 
 # ------------------------------------------------------------------ STEP import
@@ -1110,7 +1268,9 @@ def import_into(ref, uploads, name, split, plate_id):
                 if want_asm:
                     # parts that were already in the project but not in an assembly yet go next to the imported ones
                     for part in part_rows(con, p["id"]):
-                        if not con.execute("SELECT 1 FROM instances WHERE part_id=?", (part["id"],)).fetchone():
+                        # (not the ones whose last instance was removed on purpose)
+                        if not part["unplaced"] and not con.execute(
+                                "SELECT 1 FROM instances WHERE part_id=?", (part["id"],)).fetchone():
                             assembly.insert_instance(con, p, part)
                     n_inst = con.execute("SELECT COUNT(*) FROM instances WHERE project_id=?", (p["id"],)).fetchone()[0]
                     con.execute("INSERT INTO messages(project_id, author, text, selections, version_id, read_by_claude, created)"
@@ -1191,21 +1351,31 @@ class ReplyIn(BaseModel):
     author: str = "user"
 
 
+def lost_sels(sels):
+    """Ids in a lost anchor refer to an older version; don't point at random geometry. With picks on other instances only
+    the picks marked lost are stripped."""
+    mixed = any("anchor" in s for s in sels)
+    return [s if mixed and s.get("anchor") != "lost" else {k: v for k, v in s.items() if k != "id"} | {"lostFrom": s.get("id")}
+            for s in sels]
+
+
 def comment_json(con, c, version_id=None):
     sels, match = json.loads(c["selections"]), "exact"
     if not version_id:         # no view version: the newest anchor (the creation-time ids may be stale after rebuilds)
         la = con.execute("SELECT ca.selections, ca.match FROM comment_anchors ca JOIN versions vv ON vv.id=ca.version_id "
                          "WHERE ca.comment_id=? ORDER BY vv.num DESC LIMIT 1", (c["id"],)).fetchone()
+        newest = json.loads(la["selections"]) if la else []
         if la and la["match"] != "lost":
-            sels = json.loads(la["selections"])
+            sels = newest
+        elif any("anchor" in s for s in newest):      # the creation-time ids of picks on other parts may be stale
+            sels, match = lost_sels(newest), "lost"
     if version_id:
         a = con.execute("SELECT * FROM comment_anchors WHERE comment_id=? AND version_id=?",
                         (c["id"], version_id)).fetchone()
         if a:
             sels, match = json.loads(a["selections"]), a["match"]
             if match == "lost":
-                # ids in a lost anchor refer to an older version; don't point at random geometry
-                sels = [{k: v for k, v in s.items() if k != "id"} | {"lostFrom": s.get("id")} for s in sels]
+                sels = lost_sels(sels)
         elif version_id != c["version_id"]:
             match = "not-yet"          # comment made on a later version than the one viewed
     v = con.execute("SELECT v.num, v.pruned, pt.slug AS pslug, pt.id AS pid FROM versions v JOIN parts pt ON pt.id=v.part_id "
@@ -1283,7 +1453,7 @@ def create_comment(ref: str, body: CommentIn, part: str | None = None):
         if body.draft:
             con.execute("UPDATE comments SET status='draft' WHERE id=?", (cid,))
         con.execute("INSERT INTO comment_anchors(comment_id, version_id, selections, match) VALUES(?,?,?,?)",
-                    (cid, v["id"], json.dumps(sels), "exact"))
+                    (cid, v["id"], json.dumps(sels), worst_match([s.get("anchor", "exact") for s in sels])))
         if body.instance_id is not None:
             if not con.execute("SELECT 1 FROM instances WHERE id=? AND project_id=? AND part_id=?",
                                (body.instance_id, p["id"], v["part_id"])).fetchone():
@@ -1323,7 +1493,7 @@ def _patch_selections(con, c, body):
             raise HTTPException(400, "bad selection")
         try:
             if s.get("geom") is not None and s["kind"] != "part":
-                new.append(s)
+                new.append({k: x for k, x in s.items() if k != "version_id"})
             elif s["kind"] == "part" and s.get("geom") is not None:
                 if s.get("instance") is not None and not con.execute("SELECT 1 FROM instances WHERE id=? AND project_id=?",
                                                                       (s["instance"], p["id"])).fetchone():
@@ -1339,19 +1509,14 @@ def _patch_selections(con, c, body):
     changed = [_sel_key(x) for x in old] != [_sel_key(x) for x in new]
     if changed:
         con.execute("UPDATE comments SET selections=?, updated=? WHERE id=?", (json.dumps(new), time.time(), c["id"]))
-        con.execute("INSERT OR REPLACE INTO comment_anchors(comment_id, version_id, selections, match) VALUES(?,?,?,'exact')",
-                    (c["id"], v["id"], json.dumps(new)))
+        con.execute("INSERT OR REPLACE INTO comment_anchors(comment_id, version_id, selections, match) VALUES(?,?,?,?)",
+                    (c["id"], v["id"], json.dumps(new), worst_match([s.get("anchor", "exact") for s in new])))
         if v["id"] != latest["id"]:        # picks were made on an older version: carry them to the newest one
-            mesh, out = json.loads((vdir_row(latest) / "mesh.json").read_text()), []
+            mesh = json.loads((vdir_row(latest) / "mesh.json").read_text())
             pslug = (con.execute("SELECT slug FROM parts WHERE id=?", (cv["part_id"],)).fetchone() or {"slug": None})["slug"]
-            statuses = []
-            for s in new:
-                if s.get("kind") == "part" and s.get("part") not in (None, pslug):
-                    out.append(s); statuses.append("exact"); continue
-                ns, st = anchors.rematch(s, mesh); out.append(ns); statuses.append(st)
-            order = ["exact", "moved", "weak", "lost"]
+            out, worst = rematch_part(new, mesh, pslug)
             con.execute("INSERT OR REPLACE INTO comment_anchors(comment_id, version_id, selections, match) VALUES(?,?,?,?)",
-                        (c["id"], latest["id"], json.dumps(out), max(statuses, key=order.index) if statuses else "exact"))
+                        (c["id"], latest["id"], json.dumps(out), worst))
     return changed
 
 
@@ -1706,6 +1871,7 @@ def _measure(d, body):
 sandbox.startup_log()
 mates.register(app, sys.modules[__name__])         # /api/projects/{ref}/mates... (agent-only writes, drive for users)
 assembly.register(app, sys.modules[__name__])      # /api/projects/{ref}/assembly... (must precede the static mount)
+springs.register(app, sys.modules[__name__])       # PATCH .../instances/{iid}/flex (contract 18)
 batches.register(app, sys.modules[__name__])       # edit batches (contract 8)
 asks.register(app, sys.modules[__name__])          # questions in the chat (kind=question, reply_to)
 with db() as _con:
@@ -1713,8 +1879,11 @@ with db() as _con:
     library.migrate(_con)                          # component library tables + parts.library_ref/rev (contract 13)
 activity.register(app, sys.modules[__name__])      # live activity: SSE events, steps, diff (contract 6)
 simroutes.register(app, sys.modules[__name__])      # simulations: studies, runs, results (contract 11)
+genroutes.register(app, sys.modules[__name__])      # generative design: studies, runs, results (contract 19)
+renderroutes.register(app, sys.modules[__name__])   # still renders (contract 21)
 library.register(app, sys.modules[__name__])       # component library (contract 13)
 app.router.on_startup.append(library.startup_seed)
+mcp_server.register(app, sys.modules[__name__])     # /mcp + OAuth for users' own Claude (contract 17; before the static mount)
 
 
 @app.get("/healthz")

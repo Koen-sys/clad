@@ -4,6 +4,8 @@ import { icon } from './icons.js';
 const A = window.CladAccount;
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const NAMES = { own: 'Your own', resident: 'Resident', builtin: 'Built-in' };
+const choices = () => ['own', ...(A?.user?.can_use_resident ? ['resident'] : []), 'builtin'];
 const toast = (m, bad) => { const t = $('#toast'); if (!t) return alert(m); t.textContent = m; t.className = bad ? 'bad' : ''; t.hidden = false; setTimeout(() => t.hidden = true, 4000); };
 const hashSlug = () => { const s = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean)[0]; return ['login', 'signup', 'settings'].includes(s) ? null : s; };
 
@@ -14,8 +16,8 @@ function openMenu(anchor, slug, name, { fromProject }) {
   closeMenu();
   menu = document.createElement('div'); menu.className = 'pmenu'; menu.setAttribute('role', 'menu');
   const cur = window.CLAD?.S?.project?.assistant;
-  const asst = fromProject && A?.user?.can_use_resident && cur ? ['resident', 'builtin'].map(v =>
-    `<button role="menuitemradio" aria-checked="${cur === v}" data-assist="${v}">${cur === v ? icon('check') + ' ' : '&emsp;'}Claude: ${v === 'resident' ? 'Resident' : 'Built-in'}</button>`).join('') : '';
+  const asst = fromProject && A?.user && cur ? choices().map(v =>
+    `<button role="menuitemradio" aria-checked="${cur === v}" data-assist="${v}">${cur === v ? icon('check') + ' ' : '&emsp;'}Claude: ${NAMES[v]}</button>`).join('') : '';
   menu.innerHTML = asst + '<button role="menuitem" class="danger" data-del>Delete project…</button>';
   document.body.appendChild(menu);
   if (anchor.getBoundingClientRect) {
@@ -31,7 +33,7 @@ function openMenu(anchor, slug, name, { fromProject }) {
     try {
       const p = await A.jfetch(`/api/projects/${encodeURIComponent(slug)}`, { method: 'PATCH', body: { assistant: b.dataset.assist } });
       if (window.CLAD?.S?.project?.slug === slug) window.CLAD.S.project = p;      // pollers repaint the pills and status
-      toast(`Claude: ${b.dataset.assist === 'resident' ? 'Resident' : 'Built-in'}`);
+      toast(`Claude: ${NAMES[b.dataset.assist]}`);
     } catch (ex) { toast('Switch failed: ' + ex.message, true); }
   });
   menu.querySelector('[data-del]').onclick = e => { e.stopPropagation(); closeMenu(); confirmDelete(slug, name, fromProject); };
@@ -48,6 +50,7 @@ function confirmDelete(slug, name, fromProject) {
     <p>This deletes all parts, versions, comments and chat. It can't be undone.</p>
     <label class="mute" for="delconfirm">Type <b>${esc(name)}</b> to confirm</label>
     <input id="delconfirm" autocomplete="off" spellcheck="false" style="width:100%;margin:6px 0 12px">
+    <p data-err role="alert" hidden style="color:var(--err)"></p>
     <div class="row" style="justify-content:flex-end;gap:8px"><button data-cancel>Cancel</button><button class="dangerbtn" data-ok disabled>Delete</button></div></div>`;
   document.body.appendChild(d);
   const inp = d.querySelector('#delconfirm'), ok = d.querySelector('[data-ok]');
@@ -62,7 +65,11 @@ function confirmDelete(slug, name, fromProject) {
     ok.disabled = true; ok.textContent = 'Deleting…';
     try {
       await A.jfetch(`/api/projects/${encodeURIComponent(slug)}`, { method: 'DELETE' });
-    } catch (ex) { ok.textContent = 'Delete'; ok.disabled = false; return toast('Delete failed: ' + ex.message, true); }
+    } catch (ex) {
+      ok.textContent = 'Delete'; ok.disabled = false;
+      if (ex.status !== 409) return toast('Delete failed: ' + ex.message, true);
+      const err = d.querySelector('[data-err]'); err.textContent = ex.message; err.hidden = false; return;
+    }
     close(); toast(`Deleted ${name}`);
     document.querySelectorAll('#projlist a.card.proj').forEach(c => { if (c.getAttribute('href') === `#/${slug}`) c.remove(); });
     if (fromProject || hashSlug() === slug) location.hash = '#/';
@@ -97,8 +104,8 @@ function fillUserMenu() {
   um.querySelector('.umproj')?.remove();
   const slug = hashSlug(); if (!(slug && $('#proj') && !$('#proj').hidden)) return;
   const S = window.CLAD?.S, name = S?.project?.slug === slug ? S.project.name || slug : slug, cur = S?.project?.assistant;
-  const asst = A?.user?.can_use_resident && cur ? ['resident', 'builtin'].map(v =>
-    `<button class="linkbtn" role="menuitemradio" aria-checked="${cur === v}" data-assist="${v}">${cur === v ? icon('check') + ' ' : '&emsp;'}Claude: ${v === 'resident' ? 'Resident' : 'Built-in'}</button>`).join('') : '';
+  const asst = A?.user && cur ? choices().map(v =>
+    `<button class="linkbtn" role="menuitemradio" aria-checked="${cur === v}" data-assist="${v}">${cur === v ? icon('check') + ' ' : '&emsp;'}Claude: ${NAMES[v]}</button>`).join('') : '';
   const sec = document.createElement('div'); sec.className = 'umproj';
   sec.innerHTML = `<div class="mute umhead">Project: ${esc(name)}</div>${asst}<button class="linkbtn umdanger" data-del>Delete project…</button><hr>`;
   um.insertBefore(sec, um.firstChild);
@@ -108,7 +115,7 @@ function fillUserMenu() {
     try {
       const p = await A.jfetch(`/api/projects/${encodeURIComponent(slug)}`, { method: 'PATCH', body: { assistant: b.dataset.assist } });
       if (window.CLAD?.S?.project?.slug === slug) window.CLAD.S.project = p;
-      toast(`Claude: ${b.dataset.assist === 'resident' ? 'Resident' : 'Built-in'}`);
+      toast(`Claude: ${NAMES[b.dataset.assist]}`);
     } catch (ex) { toast('Switch failed: ' + ex.message, true); }
   });
   sec.querySelector('[data-del]').onclick = e => { e.stopPropagation(); um.hidden = true; confirmDelete(slug, name, true); };

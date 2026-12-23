@@ -217,6 +217,7 @@ export function createAsmMove(ctx) {
 
   return {
     busy: () => !!dragging || tcs.some(t => t.tc.axis !== null),
+    dragging: () => !!dragging || tcs.some(t => t.tc.dragging),
     placeTriad, setTriad, undoLast, get triad() { return triadOn; },
     _undo: undo, _proxy: proxy, _tcs: tcs,
   };

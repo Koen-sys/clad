@@ -51,7 +51,9 @@ publishing agents to do the work. When editing a comment, I want to be able to s
 - **Adding selections:** while the tray is open, a toggle "Add to this edit" (on by default once the tray is open; Esc or Cancel ends
   it). Clicking geometry adds the pick to the edited comment instead of to the new-comment selection. That covers faces, edges,
   vertices, points, and **whole parts/instances ("Part" mode, key 5)**, including library components placed in the assembly (contract
-  13, `kind: library` parts: they are the "reference components"). Shift-click adds several.
+  13, `kind: library` parts: they are the "reference components"). Shift-click adds several. Picks of any type on any
+  instance can be mixed; a face/edge/vertex/point on another instance than the comment's carries `instance` and is
+  fingerprinted against that instance's part.
   - The tray chips update live, and the viewer highlights the edited comment's selections in the edit colour.
   - Keep the "kept as is" wording only when nothing changed.
 - **Save** sends `selections` together with text and images in `PATCH /api/comments/{cid}`. Server:

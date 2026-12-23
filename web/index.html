@@ -50,6 +50,7 @@
 <!-- Project view -->
 <main id="proj" hidden>
   <aside id="left">
+   <section id="secprofile" hidden></section>
    <div id="lp-asm" hidden>
     <section id="checksec">
       <div class="row"><h3 class="grow">Check</h3><button id="runcheck" title="Interference check">Run check</button></div>
@@ -137,7 +138,7 @@
     <section id="composer">
       <h3>New comment</h3>
       <div id="selchips"><span class="mute">Nothing selected: comment applies to the whole part</span></div>
-      <textarea id="ctext" placeholder="What should change? (Ctrl+Enter adds it to the edits)"></textarea>
+      <textarea id="ctext" placeholder="What should change? (Enter adds it to the edits, Shift+Enter newline)"></textarea>
       <div id="cimgs" class="thumbs" hidden></div><input type="file" id="cfile" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
       <div class="row"><button id="cattach" type="button" title="Attach images (or paste / drop them, or snip with C)">Attach image</button><span class="spacer"></span><button id="cnow" title="Send only this edit to Claude right away">Send now</button><button id="cpost" class="primary" title="Collect it in the Edits tray (Ctrl+Enter)">Add to edits</button></div>
     </section>
@@ -161,5 +162,7 @@
 <script type="module" src="/chatux.js"></script>
 <script type="module" src="/snip.js"></script>
 <script type="module" src="/simentry.js"></script>
+<script type="module" src="/genentry.js"></script>
+<script type="module" src="/renderentry.js"></script>
 </body>
 </html>

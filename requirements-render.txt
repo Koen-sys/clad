@@ -1,0 +1,5 @@
+# Renders (contract 21): LuxCore, Apache 2.0 (keep its notice when redistributing). Install WITHOUT dependencies: its only one
+# is an unused NVIDIA CUDA helper.   uv pip install --python .venv/bin/python --no-deps -r requirements-render.txt
+pyluxcore==2.11.2
+# MP4 clips: ffmpeg as a separate program (the package holds a GPL build; it is only called, never linked).
+imageio-ffmpeg==0.8.2

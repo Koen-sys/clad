@@ -98,6 +98,8 @@ def _emit(prefix, obj=None):
 
 def _main(spec_path):
     from build123d import Matrix, import_brep
+    gc.collect()
+    gc.freeze()          # the CAD imports never become garbage: keeping them out of the per-pair collect halves the run
     spec = json.loads(Path(spec_path).read_text())
     items, pairs, min_vol = spec["items"], spec["pairs"], spec.get("min_vol", MIN_VOL)
     parts, placed = {}, {}
@@ -137,6 +139,7 @@ def _main(spec_path):
                             "bbox": {"min": lo, "max": hi}, "error": str(ex)[:120]})
         gc.collect()
         _emit(f"@@pair {n} {total}")
+    gc.unfreeze()        # or nanobind reports them as leaked at exit
     _emit("@@done")
 
 

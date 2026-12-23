@@ -189,7 +189,8 @@ def process(rundir, mesh, fields, snapshot, timings, solver_name, face_info=None
         "reaction": react,
         "mesh": {"nodes": int(len(nodes)), "elements": int(len(mesh["tets"])), "element_size": mesh.get("element_size"),
                  "mode": mi.get("mode", "fragment"), "fallback": mi.get("fallback")},
-        "solver": solver_name, "timings": timings, "caveat": CAVEAT, "joints": joint_notes(snapshot),
+        "solver": solver_name, "timings": timings, "caveat": " ".join(filter(None, [CAVEAT, snapshot.get("spring_note")])),
+        "spring_note": snapshot.get("spring_note"), "joints": joint_notes(snapshot),
     }
     layout = {"vertices": int(len(pos)), "triangles": int(len(sv["idx"])), "has_body": True, "bodies": len(bodies),
               "bbox": [pos.min(axis=0).round(4).tolist(), pos.max(axis=0).round(4).tolist()]}
@@ -247,8 +248,10 @@ def process_modal(rundir, mesh, fields, snapshot, timings, solver_name, rigid_ex
         "mesh": {"nodes": int(len(nodes)), "elements": int(len(mesh["tets"])), "element_size": mesh.get("element_size"),
                  "mode": (mesh.get("info") or {}).get("mode", "fragment"), "fallback": (mesh.get("info") or {}).get("fallback")},
         "solver": solver_name, "timings": timings, "joints": joint_notes(snapshot),
+        "spring_note": snapshot.get("spring_note"),
         "caveat": "Mode shapes are relative: their scale is arbitrary. Natural frequencies assume the fixtures are rigid and "
-                  "bodies are bonded (no joint flexibility), so real assemblies are usually a little lower.",
+                  "bodies are bonded (no joint flexibility), so real assemblies are usually a little lower."
+                  + (" " + snapshot["spring_note"] if snapshot.get("spring_note") else ""),
     }
     layout = {"vertices": int(len(pos)), "triangles": int(len(sv["idx"])), "has_body": True, "bodies": len(bb), "modes": len(modes),
               "bbox": [pos.min(axis=0).round(4).tolist(), pos.max(axis=0).round(4).tolist()]}

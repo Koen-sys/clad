@@ -161,11 +161,14 @@ def set_cookie(resp, token):
                     secure=os.environ.get("CLAD_SECURE_COOKIES") == "1")
 
 
-ASSISTANTS = ("resident", "builtin")
+ASSISTANTS = ("resident", "builtin", "own")
 
 
 def effective_assistant(is_admin, stored):
-    """Resident mode runs on the VM owner's subscription: admins only. Everyone else is always builtin."""
+    """Resident mode runs on the VM owner's subscription: admins only. `own` (the user's own Claude over MCP) is for
+    everyone. Otherwise builtin for users, resident for admins."""
+    if stored == "own":
+        return "own"
     if not is_admin:
         return "builtin"
     return "builtin" if stored == "builtin" else "resident"
@@ -181,7 +184,7 @@ def user_json(u):
 def check_assistant(value, principal):
     """Validate an `assistant` value from a request (400 unknown, 403 resident for a non-admin)."""
     if value not in ASSISTANTS:
-        raise HTTPException(400, "assistant must be 'resident' or 'builtin'")
+        raise HTTPException(400, "assistant must be 'resident', 'builtin' or 'own'")
     if value == "resident" and not principal["is_admin"]:
         raise HTTPException(403, "The resident Claude is only available to admins")
     return value
@@ -229,6 +232,9 @@ def identify(scope):
     if cookie:
         return _principal_from_cookie(cookie)
     authz = _hdr(headers, b"authorization") or ""
+    from . import oauth
+    if any(p in authz for p in oauth.TOKEN_PREFIXES):
+        return None, False                  # MCP tokens never work on /api, loopback included
     if authz[:7].lower() == "bearer " and _service_token and hmac.compare_digest(authz[7:].strip(), _service_token):
         return SERVICE, False
     client = scope.get("client")
@@ -320,8 +326,8 @@ def authorize(principal, method, path):
                 return 404
             rest = seg[3:]
             if method not in ("GET", "HEAD") and not principal["service"] and (
-                    (rest[:1] == ["mates"] and rest[1:] != ["drive"]) or rest[-1:] == ["ground"]):
-                return 403                               # mates are set by the agent only; users only drive them
+                    (rest[:1] == ["mates"] and rest[1:] != ["drive"]) or rest[-1:] == ["ground"] or rest[-1:] == ["flex"]):
+                return 403                               # mates and springs are set by the agent only; users only drive mates
             return None
         if area in ("versions", "comments", "messages") and len(seg) >= 3:
             if not seg[2].isdigit():
@@ -338,6 +344,14 @@ def authorize(principal, method, path):
             if not seg[2].isdigit():
                 return 404
             row = con.execute("SELECT p.owner_id FROM sim_studies t JOIN projects p ON p.id=t.project_id WHERE t.id=?",
+                              (int(seg[2]),)).fetchone()
+            if not row:
+                return None
+            return None if _can(principal, row[0]) else 404
+        if area == "gens" and len(seg) >= 3:           # contract 19: /api/gens/{id}/... belongs to the study's project owner
+            if not seg[2].isdigit():
+                return 404
+            row = con.execute("SELECT p.owner_id FROM gen_studies t JOIN projects p ON p.id=t.project_id WHERE t.id=?",
                               (int(seg[2]),)).fetchone()
             if not row:
                 return None
@@ -612,6 +626,8 @@ def change_password(body: PasswordIn, request: Request):
         con.execute("UPDATE users SET pw_hash=? WHERE id=?", (hash_password(body.new), p["id"]))
         cookie = request.cookies.get(COOKIE)
         con.execute("DELETE FROM sessions WHERE user_id=? AND token_hash<>?", (p["id"], _sha(cookie or "")))
+        from . import oauth
+        oauth.revoke_user(con, p["id"])          # connected apps must sign in again
     return {"ok": True}
 
 

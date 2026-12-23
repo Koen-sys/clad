@@ -15,10 +15,11 @@ import uuid
 from pathlib import Path
 
 import anthropic
+import jsonschema
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 
-from . import anchors, auth, keys
+from . import activity, anchors, auth, keys, springs
 
 log = logging.getLogger("clad.designer")
 router = APIRouter()
@@ -51,14 +52,21 @@ How to work:
 - When the user just chats or asks a question, answer without building anything.
 - Keep every part in a sensible functional group (e.g. Frame, Drive, Electronics, Fasteners): the user sees the parts tree as these groups and cannot regroup it. Pass `group` to `build_part` when you create a part, and call `set_part_groups` to regroup when the structure changes. Reuse existing group names.
 - Build with `build_part` (a new part slug creates a part). If the build fails you get the error: fix it and build again. Read the print checks in the result and fix errors (too thin, too big) before you hand back. Pass the ids of the comments you address in `addresses`.
-- Never run a simulation unasked: use `sim_setup`, `sim_run` and `sim_results` only when the user asks whether something holds, how stiff or how it vibrates ("will this hold 200 N?", "make it stiffer and check it"); then you may redesign, rebuild and re-run, using the hotspot `face:N` that `sim_results` names with `measure` and `build_part`.
+- Never run a simulation unasked: use `sim_setup`, `sim_run`, `sim_results` and `sim_improve` only when the user asks whether something holds, how stiff or how it vibrates ("will this hold 200 N?", "make it stiffer and check it"), or check vibration after changing a part when the user set a vibration goal for the project (otherwise at most suggest it in one sentence); then you may redesign, rebuild and re-run, using the hotspot `face:N` that `sim_results` names with `measure` and `build_part`.
+- Place parts in the assembly with `assembly_add` and `assembly_move`, use mates for parts that relate to each other, and run `assembly_check` before you hand back an assembly.
 - Assemble moving machines with mates (`mate_add`, `mate_update`, `mate_list`, `mate_remove`, `instance_ground`): slider for linear axes, revolute for hinges and pulleys, fastened for bolted parts; set travel limits; fully constrain static parts (check DOF 0 in the result). The user never sees mates; they only drag the parts along the free directions. Broken mates are reported in tool results after a rebuild: fix them.
+- Model springs with `compression_spring(od, wire, free, coils)` or `flex(free=, min=)` in part.py (both built in, no import), never as a rigid solid. For a bought spring use the datasheet values and say in chat when you estimated any.
+- Never size a housing or gap from a spring's free length: choose the installed length (20-70% of the travel, or from the force), leave radial clearance for the coils, place it with `spring_set` (between_a/between_b so it follows the assembly) and check the result at both ends of the motion.
 - When you need a decision or information from the user, ask with `ask_user` in the chat (one clear question, offer options when there are obvious choices); never guess on important choices; don't ask about things you can measure or look up. Asking ends your run: the user's answer starts the next one, so do the parts that don't depend on the answer first. Use `reply_comment` only to answer or explain something on one comment, never to ask. Never resolve comments: the user does that.
 - Comments may carry images the user attached (snips, screenshots); they are shown to you next to the snapshots.
 - If the project still has its automatic name (the project info says so), call `rename_project` once with a short descriptive name.
 - Keep every chat message and comment reply short: at most 2 sentences (about 300 characters), plain text, no headings and no lists unless the user asks for them. Say what you changed and anything they should check.
 """
 
+_VEC = {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}
+
+# `strict` only on the critical tools: over all strict tools of a request the API allows 20 tools, 24 optional
+# parameters and 16 union types. run_tool checks every input against its schema anyway.
 TOOLS = [
     {"name": "build_part", "strict": True,
      "description": "Write the complete part.py source for a part and build it. A new slug creates a new part. "
@@ -72,7 +80,7 @@ TOOLS = [
                           "addresses": {"type": "array", "items": {"type": "integer"},
                                         "description": "Ids of the comments this version addresses"}},
                       "required": ["part", "code", "message"]}},
-    {"name": "set_part_groups", "strict": True,
+    {"name": "set_part_groups",
      "description": "Put parts into functional groups shown as folders in the user's parts tree (e.g. Frame, Drive, Electronics, Fasteners). "
                     "One call can regroup many parts; parts not mentioned keep their group; an empty group name ungroups them.",
      "input_schema": {"type": "object", "additionalProperties": False,
@@ -86,8 +94,9 @@ TOOLS = [
                       "properties": {"part": {"type": "string"},
                                      "refs": {"type": "array", "items": {"type": "string"}}},
                       "required": ["part", "refs"]}},
-    {"name": "sim_setup", "strict": True,
-     "description": "Create or update a whole simulation study in ONE call (static stress/deflection, or modal vibration). Only when the "
+    {"name": "sim_setup",
+     "description": "Create or update a whole simulation study in ONE call (static stress/deflection, modal = natural frequencies, or "
+                    "vibration = response to a motor/spindle or shaking base; settings in `vibration`). Only when the "
                     "user asks for a simulation. Omit `study` to create (or reuse the study with the same `name`). `bodies`: 'assembly', "
                     "'inst:3' or a part slug. Targets (`on`): 'inst:3 face:6', 'face:6,9' (single-body study), 'comment:5' or "
                     "'message:7' (what the user pointed at), 'inst:3' alone only for gravity. Face numbers are the Clad face indices "
@@ -99,7 +108,7 @@ TOOLS = [
                       "properties": {
                           "study": {"type": "string", "description": "id or name of an existing study to update"},
                           "name": {"type": "string"},
-                          "type": {"type": "string", "enum": ["static", "modal"]},
+                          "type": {"type": "string", "enum": ["static", "modal", "vibration"]},
                           "bodies": {"type": "array", "items": {"type": "string"}},
                           "materials": {"type": "array", "items": {
                               "type": "object", "additionalProperties": False,
@@ -107,12 +116,14 @@ TOOLS = [
                                              "material": {"type": "string"}}, "required": ["body", "material"]}},
                           "fixtures": {"type": "array", "items": {
                               "type": "object", "additionalProperties": False,
-                              "properties": {"on": {"type": "string"}}, "required": ["on"]}},
+                              "properties": {"on": {"type": "string"},
+                                             "stiffness": {"type": "string", "description": "vibration: flexible support, N/mm total: '500' or 'x,y,z'"},
+                                             "basis": {"type": "string"}}, "required": ["on"]}},
                           "loads": {"type": "array", "items": {
                               "type": "object", "additionalProperties": False,
-                              "properties": {"kind": {"type": "string", "enum": ["force", "pressure", "gravity"]},
+                              "properties": {"kind": {"type": "string", "enum": ["force", "pressure", "gravity", "unbalance", "torque"]},
                                              "on": {"type": "string"}, "value": {"type": "number"},
-                                             "direction": {"type": "string"}}, "required": ["kind"]}},
+                                             "direction": {"type": "string"}, "phase": {"type": "number"}}, "required": ["kind"]}},
                           "mesh": {"type": "string", "enum": ["coarse", "medium", "fine"]},
                           "element_size": {"type": "number", "description": "mm, overrides the automatic size"},
                           "modes": {"type": "integer", "description": "modal: number of modes, 1 to 20 (default 6)"},
@@ -121,15 +132,27 @@ TOOLS = [
                           "mates": {"type": "array", "items": {"type": "string"},
                                     "description": "per-study treatment of moving mates (sliders, hinges ...) as 'MATEID=free|locked|at_limit'; "
                                                    "free (default) keeps the mate's free directions free in the simulation, locked/at_limit bond it. "
-                                                   "A free joint that the loads push along its free direction is reported as a problem"}},
+                                                   "A free joint that the loads push along its free direction is reported as a problem"},
+                          "vibration": {"type": "object", "description":
+                              "vibration only; strings as written here; a given list replaces that list. loads: force value = N amplitude "
+                              "(phase deg), unbalance = g mm, torque = N mm, direction = axis (none: the face's cylinder axis). Keys: "
+                              "speeds ['spindle 8000-12000 orders=1,2'] (rpm), watch ['tool=inst:5 face:9'] (points to judge), relative "
+                              "['tool-bed'], mass ['inst:4 face:8 1.2kg cog 0,0,40'] (motor, payload), base '1g z', joints "
+                              "['7 trans=30000 rot=2e8 drive=8000 basis=estimate'] (mate id, N/mm, N mm/rad), links ['inst:2 face:4 to "
+                              "inst:3 face:1 axial=9000 lateral=3000 basis=datasheet' | 'spring=12'], damping 0.02, range '20-600' Hz, "
+                              "modes. For sim_improve: goal 'at_speed tool-bed 15um' (or peak, margin 25%, stress 5MPa), parts 'gantry,rib' "
+                              "(required: only the parts the user named may change), limits 'mass_pct=10 sf_min=2 static_disp_pct=10 "
+                              "size_pct=0', static_study, max_rounds 8 (design rounds after the baseline). user_ok: the user's own words, only "
+                              "after they agreed; needed to loosen a limit or the target, change the metric or judged point, lower "
+                              "min_gain_pct, add a part or bought component, or get more rounds"}},
                       "required": []}},
-    {"name": "sim_run", "strict": True,
+    {"name": "sim_run",
      "description": "Run a study and wait for it (including any queue ahead), up to `wait_s` seconds (default 240). Returns the "
                     "compact result, or 'still running: call sim_results later'. One run per user at a time.",
      "input_schema": {"type": "object", "additionalProperties": False,
                       "properties": {"study": {"type": "string", "description": "id or name"},
                                      "wait_s": {"type": "integer"}}, "required": ["study"]}},
-    {"name": "sim_results", "strict": True,
+    {"name": "sim_results",
      "description": "Compact summary (about 1,200 characters) of the latest finished run of a study, or of run N: max stress, "
                     "displacement, safety factor of the weakest body, the top 3 stress hotspots as face:N on a body (edit that "
                     "geometry, `measure` it), and a mesh-quality/singularity note; modal: the frequencies. detail=true adds a "
@@ -137,30 +160,67 @@ TOOLS = [
      "input_schema": {"type": "object", "additionalProperties": False,
                       "properties": {"study": {"type": "string"}, "run": {"type": "integer"}, "detail": {"type": "boolean"}},
                       "required": ["study"]}},
-    {"name": "library_search", "strict": True,
+    {"name": "sim_improve",
+     "description": "One round of improving a design against a vibration study's goal: solves it and the linked static study, checks the "
+                    "assembly and compares with the baseline and best round. Only when the user asks, or after a part changes if the user "
+                    "set a vibration goal. First call = baseline; then change "
+                    "one thing, build, call again with a `note`. It never edits parts. May answer 'still running': call again. "
+                    "revert=true writes the best round's part.py files.",
+     "input_schema": {"type": "object", "additionalProperties": False,
+                      "properties": {"study": {"type": "string"}, "note": {"type": "string", "description": "what you changed"},
+                                     "revert": {"type": "boolean"}, "wait_s": {"type": "number"}},
+                      "required": ["study"]}},
+    {"name": "library_search",
      "description": "Search the component library (motors, bearings, screws, rails ...). Returns at most 15 lines: slug, name, folder path, size, key specs. `folder` limits the search to a folder (name or path, subfolders included).",
      "input_schema": {"type": "object", "additionalProperties": False,
                       "properties": {"query": {"type": "string"}, "folder": {"type": "string"}}, "required": ["query"]}},
-    {"name": "library_get", "strict": True,
+    {"name": "library_get",
      "description": "Specs, bounding box, revision and the main faces (face:N with type, radius, centre, normal) of one library component.",
      "input_schema": {"type": "object", "additionalProperties": False,
                       "properties": {"slug": {"type": "string"}}, "required": ["slug"]}},
-    {"name": "library_measure", "strict": True,
+    {"name": "library_measure",
      "description": "Exact measurement on a library component, like `measure`: one ref gives properties, two refs the distance and angle.",
      "input_schema": {"type": "object", "additionalProperties": False,
                       "properties": {"slug": {"type": "string"},
                                      "refs": {"type": "array", "items": {"type": "string"}}},
                       "required": ["slug", "refs"]}},
-    {"name": "library_add", "strict": True,
+    {"name": "library_add",
      "description": "Add a library component to this project as a read-only part with an assembly instance (position `at` mm, rotation `rot` degrees).",
      "input_schema": {"type": "object", "additionalProperties": False,
-                      "properties": {"slug": {"type": "string"}, "at": {"type": "array", "items": {"type": "number"}},
-                                     "rot": {"type": "array", "items": {"type": "number"}}, "name": {"type": "string"}},
+                      "properties": {"slug": {"type": "string"}, "at": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
+                                     "rot": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}, "name": {"type": "string"}},
                       "required": ["slug"]}},
-    {"name": "mate_list", "strict": True,
+    {"name": "assembly_list",
+     "description": "Assembly instances with id, name, part, position `at` (mm), rotation `rot` (degrees) and world bounding box; springs with range, length and force.",
+     "input_schema": {"type": "object", "additionalProperties": False, "properties": {}}},
+    {"name": "assembly_add",
+     "description": "Add an instance of an existing part to the assembly (`at` mm, `rot` degrees about X, Y, Z; without `at` it goes next to the assembly).",
+     "input_schema": {"type": "object", "additionalProperties": False,
+                      "properties": {"part": {"type": "string", "description": "Part slug"}, "name": {"type": "string"},
+                                     "at": _VEC, "rot": _VEC},
+                      "required": ["part"]}},
+    {"name": "assembly_move",
+     "description": "Move, rotate or rename an instance (give `at`, `rot` and/or `name`). Instances positioned by mates move with mate_update.",
+     "input_schema": {"type": "object", "additionalProperties": False,
+                      "properties": {"instance": {"type": "integer"}, "name": {"type": "string"}, "at": _VEC, "rot": _VEC},
+                      "required": ["instance"]}},
+    {"name": "assembly_remove",
+     "description": "Remove an instance from the assembly (the part stays).",
+     "input_schema": {"type": "object", "additionalProperties": False,
+                      "properties": {"instance": {"type": "integer"}}, "required": ["instance"]}},
+    {"name": "assembly_check",
+     "description": "Check the assembly: interference, failed builds, floating instances, broken mates and springs that do not fit.",
+     "input_schema": {"type": "object", "additionalProperties": False, "properties": {}}},
+    {"name": "measure_assembly",
+     "description": "Exact measurement on assembly instances in world coordinates, like `measure`: one ref gives its properties, "
+                    "two give distance and angle. Refs: INSTANCE:face:5, INSTANCE:edge:3, INSTANCE:vertex:2.",
+     "input_schema": {"type": "object", "additionalProperties": False,
+                      "properties": {"refs": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 2}},
+                      "required": ["refs"]}},
+    {"name": "mate_list",
      "description": "List the assembly mates (type, refs, joint values, limits, status) and the remaining degrees of freedom per instance. Broken mates show a NOTE.",
      "input_schema": {"type": "object", "additionalProperties": False, "properties": {}}},
-    {"name": "mate_add", "strict": True,
+    {"name": "mate_add",
      "description": "Mate two assembly instances so they are positioned relative to each other and move only along the free directions. "
                     "The connector Z axes are made opposite (face against face). Type: fastened (0 DOF), revolute (rotates about Z), slider (moves along Z), "
                     "cylindrical, planar (slides in XY + spins), ball; also coincident (planar), concentric (cylindrical), distance (planar + offset), angle. "
@@ -173,20 +233,32 @@ TOOLS = [
                                      "limits": {"type": "string"}, "value": {"type": "string", "description": "initial joint value(s), comma separated"},
                                      "flip": {"type": "boolean", "description": "turn connector B's Z around"}, "rotate": {"type": "number"}, "name": {"type": "string"}},
                       "required": ["type", "a", "b"]}},
-    {"name": "mate_update", "strict": True,
+    {"name": "mate_update",
      "description": "Change a mate: joint value(s) (moves the instances), limits, offset, angle, type, name or refs.",
      "input_schema": {"type": "object", "additionalProperties": False,
                       "properties": {"id": {"type": "integer"}, "type": {"type": "string"}, "a": {"type": "string"}, "b": {"type": "string"},
                                      "offset": {"type": "number"}, "angle": {"type": "number"}, "limits": {"type": "string"},
                                      "value": {"type": "string"}, "flip": {"type": "boolean"}, "rotate": {"type": "number"}, "name": {"type": "string"}},
                       "required": ["id"]}},
-    {"name": "mate_remove", "strict": True,
+    {"name": "mate_remove",
      "description": "Delete a mate (the instances stay where they are).",
      "input_schema": {"type": "object", "additionalProperties": False, "properties": {"id": {"type": "integer"}}, "required": ["id"]}},
-    {"name": "instance_ground", "strict": True,
+    {"name": "instance_ground",
      "description": "Make an instance the fixed reference of its mated group (it stays; the others follow mates), or ungrounded with ground=false.",
      "input_schema": {"type": "object", "additionalProperties": False,
                       "properties": {"instance": {"type": "integer"}, "ground": {"type": "boolean"}}, "required": ["instance"]}},
+    {"name": "spring_set",      # not strict: the API caps optional parameters over all strict tools; springs.set_flex validates
+     "description": "Set the installed length of a flexible part (spring: its part.py uses compression_spring() or flex()). Give exactly one of: "
+                    "length, between_a + between_b, force, or free. between_a / between_b are the two seats (refs like mates, e.g. `4:face:2`): "
+                    "the spring sits on A, runs towards B and follows both. The result says whether it fits.",
+     "input_schema": {"type": "object", "additionalProperties": False,
+                      "properties": {"instance": {"type": "integer", "description": "instance id of the spring"},
+                                     "length": {"type": "number", "description": "installed length in mm"},
+                                     "between_a": {"type": "string", "description": "seat A: INSTANCE:face:N of a rigid instance"},
+                                     "between_b": {"type": "string", "description": "seat B"},
+                                     "force": {"type": "number", "description": "N; the length follows from the spring rate"},
+                                     "free": {"type": "boolean", "description": "true: back to the free length"}},
+                      "required": ["instance"]}},
     {"name": "rename_project", "strict": True,
      "description": "Give the project a name. Only works while it still has its automatic name.",
      "input_schema": {"type": "object", "additionalProperties": False,
@@ -485,6 +557,19 @@ def notify(ref):
     return True
 
 
+_PICKED: dict = {}                                   # project id -> (message ids, comment ids) of the run in progress
+
+
+def _requeue(pid):
+    """A run stopped by a switch of assistant gives its input back, so the new assistant gets it."""
+    mids, cids = _PICKED.pop(pid, ((), ()))
+    with _app().db() as con:
+        for i in mids:
+            con.execute("UPDATE messages SET read_by_claude=0 WHERE id=?", (i,))
+        for i in cids:
+            con.execute("UPDATE comments SET seen_by_claude=0 WHERE id=? AND status='open'", (i,))
+
+
 def switch_assistant(ref, assistant):
     """PATCH assistant: stop a built-in run when handing over to the resident Claude, tell the chat, and let the new
     assistant pick up the unread items (builtin: start a run; resident: they show up in `clad inbox` / `/api/wait`)."""
@@ -493,12 +578,24 @@ def switch_assistant(ref, assistant):
         p = appmod.project_row(con, ref)
         if p["assistant"] == assistant:
             return
-    pid = p["id"]
-    if assistant == "resident":
+    pid, old = p["id"], p["assistant"]
+    if assistant in ("resident", "own") and old == "builtin":
+        with _LOCK:
+            running = pid in _RUNNING
         cancel(pid)
-        post_chat(pid, "system", "Switched to the resident Claude; the built-in run was stopped.")
+        if running:
+            _requeue(pid)
+    if assistant == "resident":
+        post_chat(pid, "system", "Switched to the resident Claude; the built-in run was stopped." if old == "builtin"
+                  else "Switched to the resident Claude.")
     with appmod.db() as con:
         con.execute("UPDATE projects SET assistant=? WHERE id=?", (assistant, pid))
+    if "own" in (old, assistant):
+        from . import activity
+        activity.hold_stop(pid)                       # the old assistant's working state is over
+        activity.end_work(pid, "Switched Claude", force=True)
+    if assistant == "own":
+        post_chat(pid, "system", "Switched to your own Claude: messages wait until it is connected.")
     if assistant == "builtin":
         post_chat(pid, "system", "Switched to the built-in Claude.")
         notify(pid)
@@ -652,6 +749,36 @@ def _report_summary(v):
     return "\n".join(lines)
 
 
+MAX_CONTEXT_INSTANCES = 60
+
+
+def _assembly_context(con, p):
+    from . import assembly, mates
+    rows = assembly.inst_rows(con, p["id"])
+    if not rows:
+        return "\nASSEMBLY: no instances."
+    try:
+        blk = mates.instance_block(con, p)
+    except Exception:
+        log.exception("mate state for the designer context failed")
+        blk = {}
+    num = lambda *v: "[" + ", ".join(f"{round(x, 2) + 0:g}" for x in v) + "]"   # noqa: E731  (+ 0: no "-0")
+    lines = [f"\nASSEMBLY ({len(rows)} instance{'' if len(rows) == 1 else 's'}):"]
+    try:
+        flex = {r["id"]: s for r, s in springs.rows_with_state(con, p["id"])}
+    except Exception:
+        log.exception("spring state for the designer context failed")
+        flex = {}
+    for r in rows[:MAX_CONTEXT_INSTANCES]:
+        flags = [w for w, on in (("mated", (blk.get(r["id"]) or {}).get("mated")), ("grounded", r["ground"])) if on]
+        lines.append(f"- #{r['id']} {r['name']!r} part {r['pslug']} at {num(r['tx'], r['ty'], r['tz'])} "
+                     f"rot {num(r['rx'], r['ry'], r['rz'])}" + (" " + ", ".join(flags) if flags else "")
+                     + (f" spring {flex[r['id']]['length']:g} of {flex[r['id']]['free']:g} mm [{flex[r['id']]['status']}]" if r["id"] in flex else ""))
+    if len(rows) > MAX_CONTEXT_INSTANCES:
+        lines.append(f"... {len(rows) - MAX_CONTEXT_INSTANCES} more: call assembly_list")
+    return "\n".join(lines)
+
+
 def build_first_message(con, p, new_msgs, new_cms):
     """-> content blocks: image blocks first, then one text block."""
     appmod = _app()
@@ -684,6 +811,7 @@ def build_first_message(con, p, new_msgs, new_cms):
             except Exception:
                 err = None
             out.append("Last build FAILED: " + _trim(err or "unknown error", 3000))
+    out.append(_assembly_context(con, p))
     # open comments
     new_ids = {c["id"] for c in new_cms}
     open_cms = con.execute("SELECT * FROM comments WHERE project_id=? AND status='open' ORDER BY id", (p["id"],)).fetchall()
@@ -725,7 +853,10 @@ def build_first_message(con, p, new_msgs, new_cms):
                 images.append(blk)
                 labels.append(f"image {len(images)}: attached by the user to comment #{c['id']}")
     # chat
-    hist = con.execute("SELECT * FROM messages WHERE project_id=? ORDER BY id DESC LIMIT 20", (p["id"],)).fetchall()[::-1]
+    # system notices ("Assembly updated: ...") have their own limit, so many of them do not push the conversation out
+    hist = con.execute("SELECT * FROM (SELECT * FROM messages WHERE project_id=? AND author!='system' ORDER BY id DESC LIMIT 20) "
+                       "UNION ALL SELECT * FROM (SELECT * FROM messages WHERE project_id=? AND author='system' ORDER BY id DESC LIMIT 10) "
+                       "ORDER BY id", (p["id"], p["id"])).fetchall()
     new_mids = {m["id"] for m in new_msgs}
     out.append("\nCHAT (oldest first; NEW marks what you answer in this run):")
     for m in hist:
@@ -775,14 +906,19 @@ def tool_build_part(pid, inp):
     with appmod.db() as con:
         p = appmod.project_row(con, pid)
         exists = con.execute("SELECT 1 FROM parts WHERE project_id=? AND slug=?", (p["id"], slug)).fetchone()
+    new_inst = None
     if not exists:
-        created = appmod.create_part(p["slug"], appmod.PartIn(name=slug.replace("-", " ").title(),
-                                                              group=str(inp.get("group") or "") or None))
+        created = appmod.create_part(p["id"], appmod.PartIn(name=slug.replace("-", " ").title(),
+                                                            group=str(inp.get("group") or "") or None))
         slug = created["slug"] if isinstance(created, dict) else created.slug
+        with appmod.db() as con:
+            r = con.execute("SELECT i.id FROM instances i JOIN parts pt ON pt.id=i.part_id WHERE pt.project_id=? AND pt.slug=?",
+                            (p["id"], slug)).fetchone()
+        new_inst = r["id"] if r else None
     addr = [int(x) for x in (inp.get("addresses") or []) if isinstance(x, int)]
     body = appmod.BuildIn(source=code, message=str(inp.get("message") or "")[:300], addresses=addr, author="claude")
     try:
-        res = appmod.create_version(p["slug"], body, part=slug)
+        res = appmod.create_version(p["id"], body, part=slug)
     except HTTPException as ex:
         return f"Build not possible: {ex.detail}", True
     if not isinstance(res, dict):                       # JSONResponse 422
@@ -790,15 +926,19 @@ def tool_build_part(pid, inp):
             r = json.loads(res.body)
         except Exception:
             r = {}
-        return _tool_result_text("Build FAILED.\n" + (r.get("error") or "") + "\n--- log ---\n" + (r.get("log") or "")), True
+        note = f" (The new part has assembly instance #{new_inst}.)" if new_inst else ""
+        return _tool_result_text(f"Build FAILED.{note}\n" + (r.get("error") or "") + "\n--- log ---\n" + (r.get("log") or "")), True
     st = res.get("stats") or {}
     try:
         from . import mates
         with appmod.db() as con:
             mp = mates.problems(mates.load(con, pid)[1])
+            spr = springs.tool_lines(con, pid)
     except Exception:
-        mp = []
-    return _tool_result_text({"ok": True, **({"mate_problems": mp} if mp else {}), "part": res.get("part", slug), "version": res["version"]["num"],
+        mp, spr = [], ""
+    return _tool_result_text({"ok": True, **({"mate_problems": mp} if mp else {}), **({"springs": spr} if spr else {}),
+                              **({"flex": st["flex"]} if st.get("flex") else {}), "part": res.get("part", slug),
+                              **({"instance": new_inst} if new_inst else {}), "version": res["version"]["num"],
                               "size_mm": st.get("size_mm"), "volume_mm3": st.get("volume_mm3"), "mass_g": st.get("mass_g"),
                               "faces": st.get("faces"), "checks": [{"level": c.get("level"), "title": c.get("title"),
                                                                     "detail": c.get("detail")} for c in res.get("checks", [])]}), False
@@ -825,9 +965,7 @@ def tool_measure(pid, inp):
     except ValueError as ex:
         return f"{ex} (use face:3, edge:7, vertex:2, point:x,y,z@face:3)", True
     try:
-        with appmod.db() as con:
-            slug = appmod.project_row(con, pid)["slug"]
-        v = appmod._latest_for(slug, appmod.slugify(str(inp.get("part") or "")))
+        v = appmod._latest_for(pid, appmod.slugify(str(inp.get("part") or "")))
         res = appmod._measure(appmod.vdir_row(v), appmod.MeasureIn(a=sels[0], b=sels[1] if len(sels) > 1 else None))
     except HTTPException as ex:
         return f"measure failed: {ex.detail}", True
@@ -888,7 +1026,110 @@ def tool_ask(pid, inp):
     return "Question posted in the chat. This run ends now; the user's answer starts the next run.", False
 
 
+_JSON_TYPES = {dict: "object", list: "array", str: "string", bool: "boolean", int: "integer", float: "number", type(None): "null"}
+
+
+def check_input(name, schema, inp):
+    """-> None, or a short message saying which field of the input is wrong and what is expected. Never raises."""
+    try:
+        ex = jsonschema.exceptions.best_match(jsonschema.Draft202012Validator(schema).iter_errors(inp))
+        if ex is None:
+            return None
+        where = ".".join(str(x) for x in ex.absolute_path)[:80]
+        field = f"field {where!r}" if where else "the input"
+        at = f" in {where!r}" if where else ""
+        listed = lambda keys: ", ".join(repr(str(k)[:40]) for k in list(keys)[:6])     # noqa: E731
+        if ex.validator == "required":
+            what = f"missing required field {listed(k for k in ex.validator_value if k not in ex.instance)}{at}"
+        elif ex.validator == "additionalProperties" and ex.validator_value is False:
+            allowed = ex.schema.get("properties", {})
+            what = (f"unknown field {listed(k for k in ex.instance if k not in allowed)}{at} "
+                    f"(allowed: {', '.join(allowed) or 'none'})")
+        elif ex.validator == "type":
+            got = _JSON_TYPES.get(type(ex.instance), type(ex.instance).__name__)
+            what = f"{field} must be of type {ex.validator_value}, got {got}"
+        elif ex.validator == "enum":
+            what = f"{field} must be one of {', '.join(map(str, ex.validator_value))}"
+        elif ex.validator in ("minItems", "maxItems"):
+            lo, hi = ex.schema.get("minItems", 0), ex.schema.get("maxItems")
+            want = f"exactly {lo}" if lo == hi else f"at least {lo}" if hi is None else f"{lo} to {hi}"
+            what = f"{field} must have {want} items, got {len(ex.instance)}"
+        else:
+            what = f"{field}: {ex.message[:200]}"
+        return f"{name}: {what}"
+    except Exception:
+        log.warning("could not check the input of %s", name, exc_info=True)
+        return f"{name}: the input could not be read"
+
+
+def _whole_numbers(v, schema):
+    """JSON Schema counts 3.0 as an integer; the tools expect an int."""
+    if schema.get("type") == "integer" and isinstance(v, float):
+        return int(v)
+    if isinstance(v, dict):
+        props = schema.get("properties", {})
+        return {k: _whole_numbers(x, props.get(k) or schema.get("additionalProperties") or {}) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_whole_numbers(x, schema.get("items") or {}) for x in v]
+    return v
+
+
+def _without_improve():
+    """CLAD_SIM_IMPROVE=0: no sim_improve tool, and no word about it."""
+    global SYSTEM_PROMPT
+    TOOLS[:] = [t for t in TOOLS if t["name"] != "sim_improve"]
+    setup = next(t for t in TOOLS if t["name"] == "sim_setup")["input_schema"]["properties"]["vibration"]
+    setup["description"] = setup["description"].split(" For sim_improve:")[0]
+    SYSTEM_PROMPT = SYSTEM_PROMPT.replace("`sim_run`, `sim_results` and `sim_improve`", "`sim_run` and `sim_results`")
+
+
+from .sim import improve as simimprove                                                        # noqa: E402
+
+if not simimprove.ENABLED:
+    _without_improve()
+
+_ASM_TOOLS = {   # tool -> (asmtools function, activity text, result limit)
+    "assembly_list": ("list_instances", "Checking the assembly…", 40000),
+    "assembly_add": ("add", "Placing parts…", None),
+    "assembly_move": ("move", "Placing parts…", None),
+    "assembly_remove": ("remove", "Placing parts…", None),
+    "assembly_check": ("check", "Checking the assembly…", 8000),
+    "measure_assembly": ("measure", "Measuring…", None),
+}
+# what open viewers have to reload after a successful tool of the built-in designer (MCP publishes its own)
+_EVENTS = {**{n: "assembly" for n in ("assembly_add", "assembly_move", "assembly_remove", "mate_add", "mate_update",
+                                      "mate_remove", "instance_ground", "spring_set")}, "library_add": "project"}
+
+
+def tool_assembly(pid, name, inp):
+    from . import asmtools, mcp_server
+    fn, doing, limit = _ASM_TOOLS[name]
+    if name == "assembly_move" and all(inp.get(k) is None for k in ("at", "rot")) and not str(inp.get("name") or "").strip():
+        return "assembly_move: nothing to change, give at, rot and/or name", True
+    set_activity(pid, doing)
+    appmod = _app()
+    try:
+        with appmod.db() as con:
+            p = con.execute("SELECT * FROM projects WHERE id=?", (pid,)).fetchone()
+        out = getattr(asmtools, fn)(appmod, p, inp, **({"limit": limit} if limit else {}))
+    except asmtools.AsmError as ex:
+        return _tool_result_text(mcp_server.scrub(str(ex))), True
+    except Exception:
+        log.exception("designer tool %s failed", name)
+        return f"{name} failed on the server", True
+    return mcp_server.scrub(out), False
+
+
 def run_tool(pid, name, inp):
+    schema = next((t["input_schema"] for t in TOOLS if t["name"] == name), None)
+    if schema is None:
+        return f"unknown tool {name!r}", True
+    bad = check_input(name, schema, inp)
+    if bad:
+        return bad, True
+    inp = _whole_numbers(inp, schema)
+    if name in _ASM_TOOLS:
+        return tool_assembly(pid, name, inp)
     if name == "ask_user":
         return tool_ask(pid, inp)
     if name == "build_part":
@@ -910,6 +1151,17 @@ def run_tool(pid, name, inp):
                                      cancelled=lambda: pid in _CANCELLED,
                                      on_wait=lambda st: set_activity(pid, {"queued": "Simulation queued…", "meshing": "Meshing…",
                                                                            "solving": "Solving…", "post": "Reading results…"}.get(st, "Simulating…")))
+    if name == "sim_improve":
+        from .sim import improve
+        if not improve.ENABLED:
+            return improve.OFF, True
+        study = str(inp.get("study") or "")
+        if inp.get("revert"):
+            return improve.revert(_app(), pid, study, with_source=True)
+        set_activity(pid, "Simulating…")
+        out = improve.step(_app(), pid, study, str(inp.get("note") or ""), wait_s=inp.get("wait_s"),
+                           cancelled=lambda: pid in _CANCELLED, on_wait=lambda phase: set_activity(pid, phase[:1].upper() + phase[1:] + "…"))
+        return out["text"], out["error"]
     if name == "sim_results":
         from .sim import routes as simroutes
         run = inp.get("run")
@@ -924,6 +1176,9 @@ def run_tool(pid, name, inp):
         from . import mates
         set_activity(pid, "Setting mates…")
         return mates.run_tool(_app(), pid, name, inp)
+    if name == "spring_set":
+        set_activity(pid, "Setting a spring…")
+        return springs.run_tool(_app(), pid, inp)
     if name == "rename_project":
         return tool_rename(pid, inp)
     if name == "reply_comment":
@@ -998,6 +1253,7 @@ def run_once(pid):
         con.execute("UPDATE messages SET read_by_claude=1 WHERE id IN (%s)" % ",".join(str(m["id"]) for m in new_msgs)) if new_msgs else None
         con.execute("UPDATE comments SET seen_by_claude=1 WHERE id IN (%s)" % ",".join(str(c["id"]) for c in new_cms)) if new_cms else None
         content = build_first_message(con, p, new_msgs, new_cms)
+        _PICKED[pid] = ([m["id"] for m in new_msgs], [c["id"] for c in new_cms])
         model = owner["model"] if owner["model"] in auth.MODELS else auth.DEFAULT_MODEL
     set_activity(pid, "Thinking…")
     tot = {"in": 0, "out": 0, "cr": 0, "cw": 0}
@@ -1039,8 +1295,10 @@ def run_once(pid):
                 for b in uses:
                     if pid in _CANCELLED:
                         break
-                    sim_used = sim_used or b.name in ("sim_setup", "sim_run")
+                    sim_used = sim_used or b.name in ("sim_setup", "sim_run", "sim_improve")
                     text, is_err = run_tool(pid, b.name, b.input if isinstance(b.input, dict) else {})
+                    if not is_err and b.name in _EVENTS:
+                        activity.publish(pid, _EVENTS[b.name], {})
                     last_summary = f"{b.name}: {_trim(text, 160)}"
                     r = {"type": "tool_result", "tool_use_id": b.id, "content": text}
                     if is_err:

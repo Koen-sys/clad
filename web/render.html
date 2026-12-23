@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0B0D10">
+<title>Clad render</title>
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<script src="/nopaste.js"></script>
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/polish.css">
+<link rel="stylesheet" href="/render.css">
+<script type="importmap">{"imports":{"three":"/vendor/three.module.js","three/addons/":"/vendor/"}}</script>
+</head>
+<body class="renderpage">
+<header id="top">
+  <a href="/" class="brand" title="Back to Clad"><img src="/logo.png" alt="">Clad</a>
+  <span id="crumb"></span>
+</header>
+
+<main id="render">
+  <aside id="setup">
+    <div id="setscroll">
+      <section id="s-kind" hidden>
+        <div class="seg wide" id="kind"><button data-kind="image">Image</button><button data-kind="video">Video</button></div>
+      </section>
+      <section>
+        <h3><label for="what">What</label></h3>
+        <select id="what"></select>
+      </section>
+      <section id="s-type" hidden>
+        <h3>Video type</h3>
+        <div id="types">
+          <button data-type="spin"><b>Turntable</b><span>The model turns once around and loops.</span></button>
+          <button data-type="explode"><b>Exploded view</b><span>The parts move apart and back together.</span></button>
+          <button data-type="motion"><b>Moving parts</b><span>Sliders and hinges run through their travel.</span></button>
+          <button data-type="cut"><b>Cut through</b><span>A cut passes through to show the inside.</span></button>
+        </div>
+        <p id="typenote" class="mute" hidden></p>
+      </section>
+      <section id="s-mates" hidden>
+        <h3>What moves</h3>
+        <div id="matepick"></div>
+        <div class="seg wide" id="together" hidden><button data-together="0">One after another</button><button data-together="1">All together</button></div>
+      </section>
+      <section id="s-vcut" hidden>
+        <h3>Cut direction</h3>
+        <div class="seg wide" id="vaxis"><button data-axis="x">X</button><button data-axis="y">Y</button><button data-axis="z">Z</button></div>
+        <div class="seg wide" id="vflip"><button data-flip="0"></button><button data-flip="1"></button></div>
+      </section>
+      <section id="s-clip" hidden>
+        <h3><label for="seconds">Length</label> <span id="secondsv" class="mute"></span></h3>
+        <input id="seconds" type="range" min="1" max="15" step="1" value="4">
+        <h3 class="sub">File</h3>
+        <div class="seg wide" id="format"><button data-format="mp4" title="A video file, small and sharp">MP4 video</button><button data-format="gif" title="A moving picture, at most 640 px wide">GIF</button></div>
+      </section>
+      <section>
+        <h3>View</h3>
+        <div class="chips" id="views"></div>
+        <button id="recentre" hidden title="Keep this angle and fit the model in the picture again">Fit to picture</button>
+      </section>
+      <section>
+        <h3>Look</h3>
+        <div class="seg wide" id="looks">
+          <button data-look="light">Light</button><button data-look="dark">Dark</button><button data-look="transparent">Transparent</button>
+        </div>
+      </section>
+      <section>
+        <h3><label for="size">Size</label></h3>
+        <select id="size"></select>
+        <div id="custom" hidden>
+          <input id="cw" type="number" min="64" max="3840" step="1" aria-label="Width in pixels"> <span class="mute">x</span>
+          <input id="ch" type="number" min="64" max="3840" step="1" aria-label="Height in pixels"> <span class="mute">px</span>
+        </div>
+        <div id="sizeerr" class="bad" hidden></div>
+      </section>
+      <section id="s-explode">
+        <h3><label for="explode">Explode</label> <span id="explodev" class="mute"></span></h3>
+        <input id="explode" type="range" min="0" max="200" step="5" value="0">
+      </section>
+      <section id="s-cut">
+        <h3><label for="cutpos">Cut</label> <span id="cutv" class="mute"></span></h3>
+        <div class="seg wide" id="cutaxis"><button data-axis="">Off</button><button data-axis="x">X</button><button data-axis="y">Y</button><button data-axis="z">Z</button></div>
+        <div id="cutmore" hidden>
+          <input id="cutpos" type="range" min="0" max="1000" step="1" value="500">
+          <button id="cutflip">Remove the other side</button>
+        </div>
+      </section>
+      <section>
+        <h3>Quality</h3>
+        <div class="seg wide" id="quality">
+          <button data-q="draft">Draft</button><button data-q="standard">Standard</button><button data-q="high">High</button>
+        </div>
+      </section>
+    </div>
+    <div id="go">
+      <div id="estimate" class="mute" hidden></div>
+      <div id="gomsg" class="bad" hidden></div>
+      <button id="renderbtn" class="primary" disabled>Render</button>
+    </div>
+  </aside>
+
+  <div id="center">
+    <div id="engine" role="alert" hidden></div>
+    <div id="stage">
+      <div id="frame"><canvas id="rc"></canvas></div>
+      <div id="busy" hidden></div>
+    </div>
+    <div id="playbar" hidden><button id="play">Play</button><input id="scrub" type="range" min="0" step="1" value="0" aria-label="Position in the video"><span id="ptime" class="mute"></span></div>
+    <div id="rhint" class="mute"><span id="sizelabel"></span><span>Drag to turn &middot; right-drag to move &middot; wheel to zoom &middot; click a part to change its material</span></div>
+  </div>
+
+  <aside id="side">
+    <div class="tabs" role="tablist">
+      <button role="tab" data-tab="materials">Materials</button>
+      <button role="tab" data-tab="results">Results <span id="nres" class="mute"></span></button>
+    </div>
+    <div id="tab-materials">
+      <p class="mute note">Choose a part here or click it in the picture; Ctrl+click or Shift+click for several. Saved with the project.</p>
+      <div id="matmulti" hidden></div>
+      <div id="matlist"></div>
+    </div>
+    <div id="tab-results" hidden><div id="reslist"></div></div>
+  </aside>
+</main>
+<div id="login-ov" hidden><div><b>Login required</b><p>Log in to Clad, then open the render window again.</p><a href="/#/login">Open the login page</a></div></div>
+<div id="playov" hidden><div role="dialog" aria-modal="true" aria-labelledby="playname">
+  <div class="ph"><b id="playname"></b><a id="playdl"></a><button id="playclose">Close</button></div><div class="pv"></div></div></div>
+<div id="toast" hidden></div>
+<script type="module" src="/render.js"></script>
+</body>
+</html>

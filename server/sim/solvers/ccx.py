@@ -291,6 +291,14 @@ class CcxSolver:
         modes = read_modes(rundir / "job.frd", len(mesh["nodes"]))
         return {"modes": modes, "dat": read_modal_dat(rundir / "job.dat")}
 
+    def vibration(self, rundir, mesh, snap, ctl=None, timeout=600, mem_mb=3072, log=print, tie=False):
+        """Unit load cases (*STATIC) and natural modes with their stresses and strain energies (vibdeck.py)."""
+        from .. import vibdeck
+        rundir = Path(rundir)
+        deck = vibdeck.write_inp(self, rundir / "job.inp", mesh, snap, tie=tie)
+        self._run(rundir, ctl, timeout, mem_mb, log)
+        return vibdeck.read(rundir, mesh, snap, deck)
+
 
 # ---------------------------------------------------------------------- result files
 def _vals(line, n):

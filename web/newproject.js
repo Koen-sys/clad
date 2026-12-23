@@ -73,26 +73,28 @@ function openDialog() {
   // describe tab
   const box = d.querySelector('#dlg-describe');
   if (!A.user) { box.innerHTML = '<p>Log in to describe a part to Claude. <a href="#/login" data-close2>Log in</a></p>'; box.querySelector('a').onclick = close; return; }
-  if (!A.user.has_api_key && A.user.default_assistant === 'builtin' && !A.user.can_use_resident) {
-    box.innerHTML = '<p><b>Connect Claude first.</b></p><p class="mute">Describing a part needs your own Anthropic API key. It takes a minute to add.</p><p><a class="btnlink primary" href="#/settings">Open Settings</a></p>';
-    box.querySelector('a').onclick = close; return;
-  }
+  // without an API key the built-in Claude can't answer: offer the user's own Claude first
+  const pick = A.user.default_assistant === 'builtin' && !A.user.has_api_key && !A.user.can_use_resident ? 'own' : A.user.default_assistant;
+  const opt = (v, t) => `<option value="${v}" ${pick === v ? 'selected' : ''}>${t}</option>`;
   box.innerHTML = `<form id="genform" class="acct-col">
     <input name="name" placeholder="Name (optional: Claude proposes one)" maxlength="80">
     <textarea name="prompt" rows="5" required placeholder="Describe the part: what it is for, rough dimensions, how it is printed. Paste or drop pictures for reference."></textarea>
     <div class="imgpick"><div class="dropzone small"><span class="mute">Drop or paste images (up to ${MAX_IMAGES}, 5 MB each)</span> <button type="button" data-pick>Add images</button>
       <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden></div><div class="thumbs"></div></div>
-    ${A.user.can_use_resident ? `<label class="row mute">Claude: <select name="assistant" aria-label="Claude for this project">
-      <option value="resident" ${A.user.default_assistant === 'resident' ? 'selected' : ''}>Resident (your subscription)</option>
-      <option value="builtin" ${A.user.default_assistant === 'builtin' ? 'selected' : ''}>Built-in (your API key)</option></select></label>
-      <div class="mute" id="nokeyhint" hidden>The built-in Claude needs an API key. <a href="#/settings">Open Settings</a></div>` : ''}
+    <label class="row mute">Claude: <select name="assistant" aria-label="Claude for this project">
+      ${opt('own', 'Your own Claude (subscription)')}${A.user.can_use_resident ? opt('resident', 'Resident (on this VM)') : ''}${opt('builtin', 'Built-in (your API key)')}</select></label>
+      <div class="mute" id="nokeyhint" hidden>The built-in Claude needs an API key. <a href="#/settings">Open Settings</a></div>
+      <div class="mute" id="ownhint" hidden>It waits in the chat until your Claude is connected. <a href="#/settings">How to connect</a></div>
     <div class="acct-err" id="generr" hidden></div>
     <div class="row"><span class="spacer"></span><button class="primary" id="genbtn">Create and start</button></div></form>`;
   const form = box.querySelector('#genform'), pk = picker(box.querySelector('.imgpick'));
   form.prompt.addEventListener('paste', pk.pasteHandler);
-  const syncHint = () => { const h = box.querySelector('#nokeyhint'); if (h) h.hidden = !(form.elements.assistant?.value === 'builtin' && !A.user.has_api_key); };
+  const syncHint = () => {
+    box.querySelector('#nokeyhint').hidden = !(form.elements.assistant.value === 'builtin' && !A.user.has_api_key);
+    box.querySelector('#ownhint').hidden = form.elements.assistant.value !== 'own';
+  };
   form.elements.assistant?.addEventListener('change', syncHint); syncHint();
-  box.querySelector('#nokeyhint a')?.addEventListener('click', close);
+  box.querySelectorAll('#nokeyhint a, #ownhint a').forEach(a => a.addEventListener('click', close));
   form.onsubmit = async e => {
     e.preventDefault(); const err = box.querySelector('#generr'); err.hidden = true; box.querySelector('#genbtn').disabled = true;
     const fd = new FormData(); fd.append('prompt', form.prompt.value); if (form.elements.name.value.trim()) fd.append('name', form.elements.name.value.trim());

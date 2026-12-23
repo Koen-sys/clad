@@ -180,6 +180,7 @@ wb.querySelector('.wb-main').onclick = async e => {
 // ---------------------------------------------------------------- presence pill
 function paintPill() {
   if (builtin()) return;
+  if (window.CladAccount?.own?.()) return paintOwn();
   const pill = $('#pill'), p = A()?.S.pres, s = L.state;
   const working = isWork(s) && A().S.project;
   let cls, label, title;
@@ -194,6 +195,23 @@ function paintPill() {
   const cs = $('#cstatus'); if (cs) { cs.dataset.st = cls; if (cls === 'work' || cls === 'build') cs.textContent = `${label}${title ? ': ' + title : ''}`; }
   const lbl = pill.lastElementChild; if (lbl.textContent !== label) lbl.textContent = label;
 }
+
+// the user's own Claude (MCP): this project's live state only, never the resident Claude's presence
+function paintOwn() {
+  const pill = $('#pill'), s = L.state;
+  const [cls, label, status] = isWork(s) && s.state === 'building' ? ['build', 'Your Claude: building', `Your Claude is building: ${s.step || '…'}`]
+    : isWork(s) ? ['work', 'Your Claude: working', `Your Claude is working: ${s.step || '…'}`]
+    : s?.state === 'listening' ? ['on', 'Your Claude: listening', 'Your Claude is listening']
+    : s?.connected ? ['idle', 'Your Claude: connected', 'Your Claude is connected. Ask it to watch Clad to get answers right away']
+    : ['off', 'Your Claude: not connected', 'Your Claude is not connected: messages wait. Connect it in Settings'];
+  pill.className = `pill ${cls}`; pill.title = status;
+  if (pill.lastElementChild.textContent !== label) pill.lastElementChild.textContent = label;
+  const cs = $('#cstatus'); if (!cs) return;
+  cs.dataset.st = cls;
+  const txt = !isWork(s) && document.querySelector('#msgs .qcard.open') ? 'Claude asked a question' : status;
+  if (cs.textContent !== txt) cs.textContent = txt;
+}
+live.connected = () => !!L.state?.connected;
 
 // ---------------------------------------------------------------- chat: receipts, typing indicator
 function decorateChat() {

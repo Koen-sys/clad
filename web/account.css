@@ -10,6 +10,16 @@
 .linkbtn:hover{border:0;color:var(--acc)}
 #acct{overflow-y:auto}
 #acct[hidden]{display:none}
+.mcp-cmd{display:flex;gap:8px;align-items:center;margin:6px 0 10px}
+.mcp-cmd code{flex:1;min-width:0;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:7px 9px;overflow-wrap:anywhere;user-select:all}
+.mcp-steps{padding-left:20px;margin:6px 0}
+.mcp-warn{color:var(--warn)}
+.mcp-app{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0;border-top:1px solid var(--line);color:var(--fg)}
+.acct-card.consent{max-width:460px;margin-top:6vh;margin-bottom:32px}
+.consent ul{padding-left:20px}
+.consent-name,.consent-uri{overflow-wrap:anywhere}
+.consent .consent-row{display:flex;gap:10px;justify-content:flex-end}
+.consent .acct-card form button.primary,.acct-card.consent form button.primary{width:auto;margin-top:0}
 .acct-wrap{max-width:720px;margin:32px auto;padding:0 16px}
 .acct-card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin-bottom:16px}
 .acct-card.auth{max-width:380px;margin:12vh auto 0}
@@ -24,6 +34,7 @@
 .acct-status{font-size:13px;margin-bottom:8px;padding:6px 8px;border-radius:6px;background:var(--bg)}
 .acct-status.ok{color:var(--ok)}.acct-status.bad{color:var(--err)}
 .acct-model{display:flex;gap:10px;align-items:flex-start;padding:6px 0}.acct-model input{margin-top:4px}
+.acct-card label.acct-model{display:flex}.acct-card label.acct-model input{display:inline-block;width:auto;margin:4px 0 0;padding:0;flex:none}
 .acct-banner{display:flex;gap:12px;align-items:center;margin-bottom:16px;padding:12px 16px;border-radius:10px;background:var(--chip);border:1px solid var(--acc)}
 .acct-banner>div{flex:1}.acct-banner a{color:var(--acc)}
 .btnlink{display:inline-block;padding:6px 14px;border-radius:6px;text-decoration:none}.btnlink.primary{background:var(--acc);color:var(--on-acc)}

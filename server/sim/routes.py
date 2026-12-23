@@ -1,18 +1,21 @@
 """REST routes for simulations. register(app, m) with m = the server.app module (db, project_row, ...).
   GET/POST  /api/projects/{ref}/sims                 list / create a study
   GET/PATCH/DELETE /api/sims/{id}                    one study (PATCH replaces name and/or config parts)
-  POST      /api/sims/{id}/duplicate | /run
+  POST      /api/sims/{id}/duplicate | /run | /improve {note, revert, wait}
+  GET       /api/sims/{id}/rounds                    the improvement loop (server/sim/improve.py)
   GET       /api/sims/{id}/runs[/{n}[/log|/results|/surface]]  POST /api/sims/{id}/runs/{n}/cancel, DELETE .../runs/{n}
   GET       /api/sim-materials, /api/sim-status
 Authorization: /api/projects/... by project owner, /api/sims/{id}/... by server.auth.authorize (404 for others)."""
 import json
+import shutil
 import time
 
 from fastapi import HTTPException
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
-from . import agent, materials, store
+from .. import auth
+from . import agent, improve, known, materials, store, vibration
 from .runner import Runner
 from .solvers import available
 
@@ -36,10 +39,37 @@ class StudyPatch(BaseModel):
     contacts: dict | None = None
     modal: dict | None = None
     mates: dict | None = None
+    vib: dict | None = None
 
 
 class SetupIn(BaseModel):
     spec: dict
+
+
+class ImproveIn(BaseModel):
+    note: str = ""
+    revert: bool = False
+    wait: int = 0                      # seconds to wait for the round (0: return at once and poll /rounds)
+
+
+def by_user():
+    """True for a logged-in person (the sim window); agents come with service access or their own tools."""
+    who = auth.CURRENT.get()
+    return bool(who) and not who.get("service") and not who.get("mcp")
+
+
+def guard_goal(m, con, p, old, cfg):
+    """A goal (or what it is measured on) written through REST: the same gate as sim_setup; a logged-in user may set anything."""
+    goal = cfg["vib"].get("goal")
+    if goal and goal != (old and old["vib"].get("goal")):
+        if not improve.ENABLED:
+            raise store.SimError(improve.OFF)
+        cfg["vib"]["goal"] = goal = improve.check_goal(con, p, cfg, goal)
+    try:
+        known.confirm(con, p["id"], old, cfg, by_user=by_user())
+    except ValueError as ex:
+        raise store.SimError(str(ex)) from None
+    improve.authorize(m, con, p, old, cfg, by_user=by_user())
 
 
 def study_context(m, con, sid):
@@ -67,14 +97,15 @@ def forget_part(m, con, p, part_slug):
     for r in con.execute("SELECT * FROM sim_studies WHERE project_id=?", (p["id"],)).fetchall():
         cfg = json.loads(r["config"])
         if any(b.get("part") == part_slug for b in cfg["bodies"]):
-            for run in con.execute("SELECT id FROM sim_runs WHERE study_id=?", (r["id"],)).fetchall():
+            # only running ones: cancelling a queued one writes, and waits for the lock this transaction holds
+            for run in con.execute("SELECT id FROM sim_runs WHERE study_id=? AND status!='queued'", (r["id"],)).fetchall():
                 if RUNNER:
                     RUNNER.cancel(run["id"])
             con.execute("DELETE FROM sim_studies WHERE id=?", (r["id"],))
             store.remove_study_files(m, p["id"], r["id"])
 
 
-def start_run(m, sid):
+def start_run(m, sid, keep_mesh=False):
     """Snapshot the study and queue a run (shared by the route and the designer tool). Raises HTTPException."""
     ok, msg = available()
     if not ok:
@@ -96,20 +127,52 @@ def start_run(m, sid):
             for bc in cfg["bcs"]:
                 if bc["id"] in by_id:
                     bc["faces"], bc["version_id"] = by_id[bc["id"]], body_ver.get(bc["body"], bc.get("version_id"))
+            vibration.remap(cfg, by_id, body_ver)
             con.execute("UPDATE sim_studies SET config=? WHERE id=?", (json.dumps(cfg), sid))
-        n = (con.execute("SELECT MAX(n) FROM sim_runs WHERE study_id=?", (sid,)).fetchone()[0] or 0) + 1
-        cur = con.execute("INSERT INTO sim_runs(study_id, project_id, n, status, snapshot, created) VALUES(?,?,?,?,?,?)",
-                          (sid, p["id"], n, "queued", json.dumps(snap), time.time()))
-        run_id = cur.lastrowid
-        out = store.run_brief(con.execute("SELECT * FROM sim_runs WHERE id=?", (run_id,)).fetchone())
+        if keep_mesh:
+            snap["keep_mesh"] = True
+        run_id, out = _queue(con, sid, p["id"], snap)
     RUNNER.submit(run_id)
     return out
+
+
+def _queue(con, sid, pid, snap):
+    n = (con.execute("SELECT MAX(n) FROM sim_runs WHERE study_id=?", (sid,)).fetchone()[0] or 0) + 1
+    cur = con.execute("INSERT INTO sim_runs(study_id, project_id, n, status, snapshot, created) VALUES(?,?,?,?,?,?)",
+                      (sid, pid, n, "queued", json.dumps(snap), time.time()))
+    return cur.lastrowid, store.run_brief(con.execute("SELECT * FROM sim_runs WHERE id=?", (cur.lastrowid,)).fetchone())
+
+
+def start_check(m, sid, of, groups, factor):
+    """Run `of` once more on its own mesh, with the stiffness of some connections (groups: [[kind, id, what]]) times factor."""
+    with m.db() as con:
+        r = con.execute("SELECT * FROM sim_runs WHERE study_id=? AND n=?", (sid, of)).fetchone()
+        if not r:
+            raise HTTPException(409, "the run to check is gone")
+        snap = known.scaled(json.loads(r["snapshot"]), groups, factor)
+        snap["check_of"] = of
+        snap.pop("keep_mesh", None)
+        run_id, out = _queue(con, sid, r["project_id"], snap)
+    RUNNER.submit(run_id)
+    return out
+
+
+def drop_check(m, sid, n):
+    """A check run is only there for its number: it does not stay in the list of runs."""
+    with m.db() as con:
+        r = con.execute("SELECT * FROM sim_runs WHERE study_id=? AND n=?", (sid, n)).fetchone()
+        if r and json.loads(r["snapshot"]).get("check_of"):
+            con.execute("DELETE FROM sim_runs WHERE id=?", (r["id"],))
+            shutil.rmtree(store.run_dir(m, r["project_id"], sid, n), ignore_errors=True)
 
 
 def register(app, m):
     global RUNNER
     with m.db() as con:
         store.migrate(con)
+        improve.migrate(con)
+        con.executescript(known.SCHEMA)
+        improve.startup(con)
     RUNNER = Runner(m)
     RUNNER.startup()
 
@@ -140,6 +203,7 @@ def register(app, m):
                 cfg_in = store.default_config(part["slug"])
             try:
                 cfg = store.normalize(m, con, p, cfg_in)
+                guard_goal(m, con, p, None, cfg)
             except store.SimError as ex:
                 raise HTTPException(400, str(ex)) from None
             part = m.part_row(con, p, cfg["bodies"][0]["part"])
@@ -161,19 +225,45 @@ def register(app, m):
             p, row = study_context(m, con, sid)
             cfg = store.load_config(row["config"])
             incoming = {k: v for k, v in body.model_dump().items()
-                        if k in ("bodies", "bcs", "gravity", "mesh", "contacts", "modal", "mates") and v is not None}
+                        if k in ("bodies", "bcs", "gravity", "mesh", "contacts", "modal", "mates", "vib") and v is not None}
             stype = body.type or row["type"]
             if stype not in store.TYPES:
                 raise HTTPException(400, f"study type must be one of {', '.join(store.TYPES)}")
             try:
                 if incoming:
+                    old = cfg
                     cfg = store.normalize(m, con, p, {**cfg, **incoming}, old=cfg)
+                    guard_goal(m, con, p, old, cfg)
             except store.SimError as ex:
                 raise HTTPException(400, str(ex)) from None
             name = (body.name.strip()[:80] if body.name is not None else row["name"]) or row["name"]
             con.execute("UPDATE sim_studies SET name=?, type=?, config=?, updated=? WHERE id=?",
                         (name, stype, json.dumps(cfg), time.time(), sid))
             return store.study_json(m, con, p, con.execute("SELECT * FROM sim_studies WHERE id=?", (sid,)).fetchone())
+
+    @app.post("/api/sims/{sid}/improve")
+    def improve_sim(sid: int, body: ImproveIn):
+        """One round of the improvement loop (or the one already running); revert: write the best round's part.py files."""
+        with m.db() as con:
+            p, _ = study_context(m, con, sid)
+        if not improve.ENABLED:
+            raise HTTPException(403, improve.OFF)
+        if body.revert:
+            text, err = improve.revert(m, p["id"], str(sid))
+            out = {"text": text, "error": err, "running": False, "n": None}
+        else:
+            out = improve.step(m, p["id"], str(sid), body.note, wait_s=max(0, min(body.wait, 240)))
+        if out["error"]:
+            raise HTTPException(409, out["text"])
+        return {k: out[k] for k in ("running", "n", "text")}
+
+    @app.get("/api/sims/{sid}/rounds")
+    def rounds(sid: int):
+        with m.db() as con:
+            p, row = study_context(m, con, sid)
+            if not improve.ENABLED:
+                raise HTTPException(403, improve.OFF)
+            return improve.rounds_json(m, con, p, row)
 
     @app.post("/api/sims/{sid}/duplicate", status_code=201)
     def duplicate_sim(sid: int):
@@ -188,7 +278,9 @@ def register(app, m):
     def delete_sim(sid: int):
         with m.db() as con:
             p, row = study_context(m, con, sid)
-            for r in con.execute("SELECT id FROM sim_runs WHERE study_id=? AND status NOT IN ('done','failed','cancelled')", (sid,)):
+            # queued ones go with their rows: cancelling one writes, and this open read would block that write
+            for r in con.execute("SELECT id FROM sim_runs WHERE study_id=? AND status NOT IN ('done','failed','cancelled','queued')",
+                                 (sid,)).fetchall():
                 RUNNER.cancel(r["id"])
             con.execute("DELETE FROM sim_studies WHERE id=?", (sid,))
         store.remove_study_files(m, p["id"], sid)
@@ -253,6 +345,14 @@ def register(app, m):
     @app.get("/api/sims/{sid}/runs/{n}/modes")
     def get_modes(sid: int, n: int):
         return FileResponse(_result_file(sid, n, "modes.bin"), media_type="application/octet-stream")
+
+    @app.get("/api/sims/{sid}/runs/{n}/vib")
+    def get_vib(sid: int, n: int):
+        return FileResponse(_result_file(sid, n, "vib.json"), media_type="application/json")
+
+    @app.get("/api/sims/{sid}/runs/{n}/vib.bin")
+    def get_vib_bin(sid: int, n: int):
+        return FileResponse(_result_file(sid, n, "vib.bin"), media_type="application/octet-stream")
 
     @app.get("/api/sims/{sid}/brief")
     def brief(sid: int, run: int | None = None, detail: bool = False):

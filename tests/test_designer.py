@@ -68,8 +68,9 @@ def test_build_part_loop_posts_text_and_creates_version(appmod, setup):
     assert kw["betas"] == ["server-side-fallback-2026-07-01"]
     assert "temperature" not in kw and "tool_choice" not in kw and "thinking" not in kw
     assert kw["system"][0]["cache_control"] == {"type": "ephemeral"}
-    assert all(t["strict"] and t["input_schema"]["additionalProperties"] is False for t in kw["tools"])
-    assert [t["name"] for t in kw["tools"]] == ["build_part", "set_part_groups", "measure", "sim_setup", "sim_run", "sim_results", "library_search", "library_get", "library_measure", "library_add", "mate_list", "mate_add", "mate_update", "mate_remove", "instance_ground", "rename_project", "ask_user", "reply_comment"]
+    assert [t["name"] for t in kw["tools"] if t.get("strict")] == ["build_part", "measure", "rename_project", "ask_user", "reply_comment"]
+    assert all(t["input_schema"]["additionalProperties"] is False for t in kw["tools"] if t["name"] != "set_part_groups")
+    assert [t["name"] for t in kw["tools"]] == ["build_part", "set_part_groups", "measure", "sim_setup", "sim_run", "sim_results", "sim_improve", "library_search", "library_get", "library_measure", "library_add", "assembly_list", "assembly_add", "assembly_move", "assembly_remove", "assembly_check", "measure_assembly", "mate_list", "mate_add", "mate_update", "mate_remove", "instance_ground", "spring_set", "rename_project", "ask_user", "reply_comment"]
     first = kw["messages"][0]["content"]
     assert first[-1]["type"] == "text" and "make a 20 mm cube" in first[-1]["text"] and "NEW" in first[-1]["text"]
     # usage recorded and shown on the settings page
@@ -275,7 +276,7 @@ def test_sim_tools_in_the_designer_loop(appmod, setup):
     setup_res, run_res = msgs[4]["content"][0], msgs[6]["content"][0]
     assert "is_error" not in setup_res and '"ready":true' in setup_res["content"] and '"type":"modal"' in setup_res["content"]
     assert "is_error" not in run_res and "modes Hz" in run_res["content"] and len(run_res["content"]) < 1300
-    assert [t["name"] for t in calls[0]["tools"]][2:5] == ["sim_setup", "sim_run", "sim_results"]
+    assert [t["name"] for t in calls[0]["tools"]][3:6] == ["sim_setup", "sim_run", "sim_results"]
     from server import designer
     assert "Never run a simulation unasked" in designer.SYSTEM_PROMPT and "at most 2 sentences" in designer.SYSTEM_PROMPT
     assert [m["text"] for m in chat(u, p["slug"]) if m["author"] == "claude"] == ["The cube's first free-free mode is above 50 kHz."]

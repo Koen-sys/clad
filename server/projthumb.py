@@ -8,6 +8,7 @@ differs from the stored thumb.sig. Nobody has to open the project.
 usage (subprocess): python -m server.projthumb <job.json> <out.png>
 """
 import hashlib
+import itertools
 import json
 import logging
 import subprocess
@@ -16,7 +17,9 @@ import threading
 from pathlib import Path
 
 log = logging.getLogger("clad.projthumb")
-_running = set()
+_running = {}                  # project dir -> epoch of the render in progress
+_epochs = {}                   # project dir -> how often it was deleted: older renders are dropped
+_renders = itertools.count()   # names the temp files of one render
 _lock = threading.Lock()
 
 
@@ -33,53 +36,82 @@ def current(proj_dir, sig):
         return False
 
 
+def forget(proj_dir):
+    """The project is being deleted (ids and paths are reused). Never waits for a render."""
+    key = str(proj_dir)
+    with _lock:
+        _epochs[key] = _epochs.get(key, 0) + 1
+        _running.pop(key, None)
+
+
 def schedule(proj_dir, sig, jobs):
     """jobs: [(version_dir, matrix)]. Starts one background render per project at a time; returns immediately."""
     key = str(proj_dir)
     with _lock:
-        if key in _running or not jobs:
+        if key in _running or not jobs or not Path(proj_dir).is_dir():
             return
-        _running.add(key)
-    threading.Thread(target=_run, args=(Path(proj_dir), sig, jobs), daemon=True).start()
+        epoch = _running[key] = _epochs.get(key, 0)
+    threading.Thread(target=_run, args=(Path(proj_dir), sig, jobs, epoch), daemon=True).start()
 
 
-def _run(d, sig, jobs):
-    key = str(d)
+def _run(d, sig, jobs, epoch):
+    key, n = str(d), next(_renders)
+    job, tmp = d / f"thumb.job.{n}.json", d / f"thumb.tmp.{n}.png"
     try:
-        d.mkdir(parents=True, exist_ok=True)
-        job = d / "thumb.job.json"
         job.write_text(json.dumps([[str(v), m] for v, m in jobs]))
-        tmp = d / "thumb.tmp.png"
         r = subprocess.run([sys.executable, "-m", "server.projthumb", str(job), str(tmp)], timeout=180,
                            capture_output=True, cwd=str(Path(__file__).resolve().parent.parent))
-        job.unlink(missing_ok=True)
-        if r.returncode == 0 and tmp.is_file():
-            tmp.replace(d / "thumb.png")
-            (d / "thumb.sig").write_text(sig)
-        else:
-            log.warning("project thumbnail failed: %s", r.stderr.decode(errors="replace")[-400:])
-            (d / "thumb.sig").write_text("failed-" + sig) if not (d / "thumb.png").exists() else None
+        with _lock:                    # no deletion between the check and the replace
+            if _epochs.get(key, 0) != epoch:
+                return
+            if r.returncode == 0 and tmp.is_file():
+                tmp.replace(d / "thumb.png")
+                (d / "thumb.sig").write_text(sig)
+            else:
+                log.warning("project thumbnail failed: %s", r.stderr.decode(errors="replace")[-400:])
+                (d / "thumb.sig").write_text("failed-" + sig) if not (d / "thumb.png").exists() else None
     except Exception:
-        log.exception("project thumbnail failed")
+        if _epochs.get(key, 0) == epoch:
+            log.exception("project thumbnail failed")
     finally:
+        job.unlink(missing_ok=True)
+        tmp.unlink(missing_ok=True)
         with _lock:
-            _running.discard(key)
+            if _running.get(key) == epoch:         # not the entry of a newer project's render
+                del _running[key]
 
 
 def main():
     import numpy as np
     from . import library_thumb
     job = json.loads(Path(sys.argv[1]).read_text())
-    P, I, off = [], [], 0
-    for vd, M in job:
-        m = json.loads((Path(vd) / "mesh.json").read_text())
-        pos = np.asarray(m["positions"], dtype=float).reshape(-1, 3)
-        idx = np.asarray(m["indices"], dtype=np.int64).reshape(-1, 3)
+    # Read and parse each geometry once, not once per instance. It is the version DIRECTORY that names a geometry (one
+    # version can have several, e.g. a spring at two lengths); directories with a byte-identical mesh.json share one.
+    by_dir, by_content = {}, {}
+    for vd, _ in job:
+        if vd in by_dir:
+            continue
+        raw = (Path(vd) / "mesh.json").read_bytes()
+        key = (len(raw), hashlib.sha256(raw).digest())
+        if key not in by_content:
+            m = json.loads(raw)
+            by_content[key] = (np.asarray(m["positions"], dtype=float).reshape(-1, 3),
+                               np.asarray(m["indices"], dtype=np.int32).reshape(-1, 3))
+            del m
+        del raw
+        by_dir[vd] = by_content[key]
+    meshes = [by_dir[vd] for vd, _ in job]
+    pos = np.empty((sum(len(p) for p, _ in meshes), 3))
+    idx = np.empty((sum(len(i) for _, i in meshes), 3), dtype=np.int32)
+    v = t = 0
+    for (p, i), (_, M) in zip(meshes, job):
         M = np.asarray(M, dtype=float)
-        P.append(pos @ M[:3, :3].T + M[:3, 3])
-        I.append(idx + off)
-        off += len(pos)
-    img = library_thumb.render_tris(np.concatenate(P), np.concatenate(I), 320)
+        pos[v:v + len(p)] = p @ M[:3, :3].T + M[:3, 3]
+        idx[t:t + len(i)] = i
+        idx[t:t + len(i)] += v
+        v, t = v + len(p), t + len(i)
+    del by_dir, by_content, meshes
+    img = library_thumb.render_tris(pos, idx, 320)
     img.save(sys.argv[2], optimize=True)
 
 

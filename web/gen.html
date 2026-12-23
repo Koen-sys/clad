@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0B0D10">
+<title>Clad generative design</title>
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<script src="/nopaste.js"></script>
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/polish.css">
+<link rel="stylesheet" href="/sim.css">
+<link rel="stylesheet" href="/gen.css">
+<script type="importmap">{"imports":{"three":"/vendor/three.module.js","three/addons/":"/vendor/"}}</script>
+</head>
+<body class="simpage genpage">
+<header id="top">
+  <a href="/" class="brand" title="Back to Clad"><img src="/logo.png" alt="">Clad</a>
+  <span id="crumb"></span>
+  <span class="spacer"></span>
+  <span id="savestate" class="mute"></span>
+  <span class="pill" id="solverpill" hidden><i></i><span></span></span>
+</header>
+
+<main id="sim">
+  <aside id="stree">
+    <section id="s-study">
+      <h3>Study</h3>
+      <input id="sname" maxlength="80" aria-label="Study name">
+      <div class="row" style="margin-top:8px;flex-wrap:wrap">
+        <button id="sdup" title="Copy this study with all its settings">Duplicate</button>
+        <button id="sdel" title="Delete this study and its results">Delete</button>
+      </div>
+    </section>
+    <section id="s-design"><h3>Design space</h3><div id="designbox"></div></section>
+    <section id="s-regions"><div class="row"><h3 class="grow">Regions</h3><button id="addkeep" title="Material that must stay">+ Keep</button><button id="addkeepout" title="Space that must stay empty">+ Keep-out</button></div><div id="regionlist" class="blist"></div></section>
+    <section id="s-sup"><div class="row"><h3 class="grow">Supports</h3><button id="addsup" title="Faces held still in every load case">+ Support</button></div><div id="suplist" class="blist"></div></section>
+    <section id="s-cases"><h3>Load cases</h3><div id="casetabs" class="casetabs"></div><div id="casebox"></div></section>
+    <section id="s-settings"><h3>Settings</h3><div id="setbox"></div></section>
+    <section id="s-runs"><h3>Runs</h3><div id="runlist" class="runlist"></div></section>
+  </aside>
+
+  <div id="scenter">
+    <div id="stoolbar">
+      <div class="seg" id="smodes">
+        <button data-mode="setup" class="on" title="Pick faces and set loads">Setup</button>
+        <button data-mode="live" title="The shape while it is being computed" hidden>Live</button>
+        <button data-mode="result" title="The finished shape">Result</button>
+      </div>
+      <div class="seg" id="sresctl" hidden>
+        <span id="colorctl" class="row">
+          <select id="scase" title="Load case"></select>
+          <select id="sfield" title="What to colour by"><option value="vm">von Mises</option><option value="disp">Displacement</option></select>
+          <label class="mute" title="Exaggerate the deformation">Deform <input type="range" id="sscale" min="0" max="100" value="0"> <span id="sscalev"></span></label>
+        </span>
+        <button id="sghost" class="on" title="Show the design space as a faint outline">Outline</button>
+      </div>
+      <div class="seg">
+        <button data-view="iso">Iso</button><button data-view="top">Top</button><button data-view="front">Front</button>
+        <button data-view="right">Right</button><button data-view="fit">Fit</button>
+      </div>
+      <span class="spacer"></span>
+      <button id="runbtn" class="primary" disabled>Run</button>
+      <button id="cancelbtn" hidden>Cancel</button>
+    </div>
+    <div id="sviewport">
+      <canvas id="sc"></canvas>
+      <div id="sbanner" hidden></div>
+      <div id="smarks"></div>
+      <div id="sprobe" hidden></div>
+      <div id="slegend" hidden><div class="lt"></div><canvas width="16" height="200"></canvas><div class="lb"></div></div>
+      <div id="shint" class="mute"></div>
+    </div>
+  </div>
+
+  <aside id="sright">
+    <section id="r-card"></section>
+    <section id="r-log" hidden><h3>Log</h3><pre id="logbox"></pre></section>
+  </aside>
+</main>
+<div id="login-ov" hidden><div><b>Login required</b><p>Log in to Clad, then open this study again.</p><a class="primary" href="/#/login" id="loginlink">Open the login page</a></div></div>
+<div id="toast" hidden></div>
+<script type="module" src="/gen.js"></script>
+</body>
+</html>

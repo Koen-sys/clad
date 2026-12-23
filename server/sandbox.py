@@ -162,12 +162,13 @@ class Control:
 
 
 def run(module_args, *, rw_dir, ro_paths=(), timeout=120, mem_mb=4096, cpu_pct=None, tasks=None, env=None,
-        on_line=None, exec_cmd=None, exec_paths=(), exec_env=None, ctl=None):
+        on_line=None, exec_cmd=None, exec_paths=(), exec_env=None, ctl=None, cpu_s=None):
     """Run `python -m <module_args[0]> <rest>` sandboxed. rw_dir is the only writable place (also HOME, cwd, TMPDIR/tmp).
     ro_paths: extra files/dirs the module may read (inputs). exec_cmd (contract 11, simulation solvers): instead of
     the python module, replace the sandboxed process by this trusted binary (argv list) once Landlock and seccomp are
     applied; its directory tree (exec_paths) is readable and executable, execve is the only syscall let through, and the
-    binary runs with exec_env (default: clean env without LD_LIBRARY_PATH). ctl: a Control to cancel from another thread. on_line(line: str) is called from a reader thread for every
+    binary runs with exec_env (default: clean env without LD_LIBRARY_PATH). cpu_s: CPU-seconds rlimit (default timeout+30;
+    multithreaded jobs need more). ctl: a Control to cancel from another thread. on_line(line: str) is called from a reader thread for every
     stdout line as it arrives (stderr stays buffered; the complete log is still returned). Returns Result."""
     rw = Path(rw_dir).resolve()
     rw.mkdir(parents=True, exist_ok=True)
@@ -178,7 +179,7 @@ def run(module_args, *, rw_dir, ro_paths=(), timeout=120, mem_mb=4096, cpu_pct=N
     cg = have_cgroup()
     cfg = {"rw": str(rw), "rw_paths": [str(rw)], "ro": _base_ro(), "ro_data": _existing(ro_paths),
            "dev": _existing(["/dev/null", "/dev/urandom", "/dev/zero"]),
-           "as_mb": mem_mb * 2 if cg else mem_mb, "cpu_s": int(timeout) + 30, "strict": MODE != "permissive",
+           "as_mb": mem_mb * 2 if cg else mem_mb, "cpu_s": int(cpu_s or int(timeout) + 30), "strict": MODE != "permissive",
            "enforce": enforce}
     if exec_cmd:
         cfg["exec"] = [str(a) for a in exec_cmd]

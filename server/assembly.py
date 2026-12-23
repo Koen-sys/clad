@@ -21,6 +21,8 @@ from pathlib import Path
 
 import numpy as np
 
+from . import springs, viewmesh
+
 ROOT = Path(__file__).resolve().parent.parent
 DATA = Path(os.environ.get("CLAD_DATA", ROOT / "data")).resolve()
 FIELDS = ("tx", "ty", "tz", "rx", "ry", "rz")
@@ -52,26 +54,58 @@ def apply(M, pts):
 # ---------------------------------------------------------------- geometry of built versions (cached)
 _mesh_cache = OrderedDict()
 _trimesh_cache = OrderedDict()
+_bbox_cache = OrderedDict()       # (vdir, exact matrix) -> (mesh.json stamp, min, max)
+BBOX_CACHE = 16384
+MESH_CACHE_BYTES = 64 << 20       # vertex arrays kept; a count limit thrashed on assemblies with many different parts
+_cache_lock = threading.Lock()    # guards get/put of the LRUs (request threads share them), never held while computing
+
+
+def _put(cache, key, val, limit):
+    with _cache_lock:
+        cache[key] = val
+        cache.move_to_end(key)
+        while len(cache) > limit:
+            cache.popitem(last=False)
+
+
+def _get(cache, key):
+    with _cache_lock:
+        val = cache.get(key)
+        if val is not None:
+            cache.move_to_end(key)
+        return val
 
 
 def _lru(cache, key, make, limit):
-    if key in cache:
-        cache.move_to_end(key)
-        return cache[key]
-    val = cache[key] = make()
-    while len(cache) > limit:
-        cache.popitem(last=False)
+    val = _get(cache, key)
+    if val is None:
+        val = make()
+        _put(cache, key, val, limit)
     return val
+
+
+def _stamp(path):
+    """Changes whenever the file is rewritten or replaced (ctime cannot be preserved by a copy)."""
+    st = os.stat(path)
+    return st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino
 
 
 def mesh_points(vdir):
     """(N,3) vertex array of a version's mesh.json."""
     vdir = Path(vdir)
-
-    def make():
-        m = json.loads((vdir / "mesh.json").read_text())
-        return np.asarray(m["positions"], dtype=float).reshape(-1, 3)
-    return _lru(_mesh_cache, str(vdir), make, 64)
+    stamp = _stamp(vdir / "mesh.json")
+    hit = _get(_mesh_cache, str(vdir))
+    if hit and hit[0] == stamp:
+        return hit[1]
+    m = json.loads((vdir / "mesh.json").read_text())
+    pts = np.asarray(m["positions"], dtype=float).reshape(-1, 3)
+    with _cache_lock:
+        _mesh_cache[str(vdir)] = (stamp, pts)
+        _mesh_cache.move_to_end(str(vdir))
+        size = sum(v[1].nbytes for v in _mesh_cache.values())
+        while size > MESH_CACHE_BYTES and len(_mesh_cache) > 1:
+            size -= _mesh_cache.popitem(last=False)[1][1].nbytes
+    return pts
 
 
 def compute_geom(vdir):
@@ -95,8 +129,15 @@ def compute_geom(vdir):
 
 
 def world_bbox(vdir, M):
-    p = apply(M, mesh_points(vdir))
-    return {"min": [round(float(v), 4) for v in p.min(axis=0)], "max": [round(float(v), 4) for v in p.max(axis=0)]}
+    """World bbox of a version's mesh under M. Cached until mesh.json changes; every call returns new lists."""
+    key = (str(vdir), np.asarray(M, dtype=float).tobytes())
+    stamp = _stamp(os.path.join(key[0], "mesh.json"))
+    hit = _get(_bbox_cache, key)
+    if not hit or hit[0] != stamp:
+        p = apply(M, mesh_points(vdir))
+        hit = (stamp, tuple(round(float(v), 4) for v in p.min(axis=0)), tuple(round(float(v), 4) for v in p.max(axis=0)))
+        _put(_bbox_cache, key, hit, BBOX_CACHE)
+    return {"min": list(hit[1]), "max": list(hit[2])}
 
 
 def _trimesh(vdir):
@@ -137,12 +178,16 @@ def instance_json(con, p, r, fail_dir=None):
     pd = DATA / "projects" / str(p["id"]) / "parts" / str(r["part_id"]) / "last_failed"
     if pd.exists() and (vd is None or pd.stat().st_mtime > vd.stat().st_mtime):
         failed = True
-    return {"id": r["id"], "name": r["name"], "part_id": r["part_id"], "part": r["pslug"], "part_name": r["pname"],
+    out = {"id": r["id"], "name": r["name"], "part_id": r["part_id"], "part": r["pslug"], "part_name": r["pname"],
             "kind": r["pkind"], **trow(r), "at": [r["tx"], r["ty"], r["tz"]], "rot": [r["rx"], r["ry"], r["rz"]],
             "matrix": [[round(float(x), 6) for x in row] for row in M], "visible": bool(r["visible"]), "idx": r["idx"], "ground": bool(r["ground"]),
             "version": v["num"] if v else None, "version_id": v["id"] if v else None,
             "mesh": f"/api/versions/{v['id']}/mesh" if v else None,
+            "mesh_key": viewmesh.mesh_key(vd) if vd is not None else None,
             "status": "empty" if not v else ("failed" if failed else "ok"), "bbox": bbox}
+    if v is not None:
+        out.update(springs.instance_fields(r, v, vd, M))     # flexible parts only: flex, geom_key, the shown mesh and bbox
+    return out
 
 
 def union_bbox(boxes):
@@ -227,6 +272,46 @@ def _check_lock(pid):
         return _check_locks.setdefault(pid, threading.Lock())
 
 
+_pair_cache = OrderedDict()      # (geometry dir, version, matrix, brep stamp) of both sides -> {} (clean) | {volume_mm3, bbox}
+PAIR_CACHE = 20000
+
+
+def _pair_key(a, b):
+    try:
+        return tuple((str(i["vd"]), i["vid"], i["M"].tobytes(), _stamp(i["vd"] / "part.brep")) for i in (a, b))
+    except OSError:
+        return None
+
+
+def _check_pairs(usable, specs, pairs, **kw):
+    """asmcheck.run() for the pairs not known yet, merged with the cached ones in pair order. Only a run that finished
+    is remembered, and never a pair that errored. .done counts cached pairs too."""
+    from . import asmcheck
+    keys = [_pair_key(usable[a], usable[b]) for a, b in pairs]
+    known = [_get(_pair_cache, k) if k else None for k in keys]
+    todo = [pairs[n] for n, hit in enumerate(known) if hit is None]
+    if todo:
+        out = asmcheck.run(specs, todo, **kw)
+    else:
+        out = asmcheck.Outcome()
+        out.kind = "done"
+    found = {(h["a"], h["b"]): h for h in out.hits}
+    hits = []
+    for (a, b), key, old in zip(pairs, keys, known):
+        A, B = specs[a], specs[b]
+        if old is None:
+            h = found.get((A["id"], B["id"]))
+            if out.kind == "done" and key and not (h and "error" in h):
+                _put(_pair_cache, key, {"volume_mm3": h["volume_mm3"], "bbox": h["bbox"]} if h else {}, PAIR_CACHE)
+            if h:
+                hits.append(h)
+        elif old:
+            hits.append({"a": A["id"], "b": B["id"], "a_name": A["name"], "b_name": B["name"], "volume_mm3": old["volume_mm3"],
+                         "bbox": {k: list(v) for k, v in old["bbox"].items()}})
+    out.hits, out.done, out.total = hits, len(pairs) - len(todo) + out.done, len(pairs)
+    return out
+
+
 def _floating(items):
     out = []
     if len(items) > 1:
@@ -250,10 +335,20 @@ def run_check(con, p, samples=8000, mem_mb=None, timeout=None):
     Raises CheckBusy (one check per project at a time) or CheckError (memory cap / timeout; .partial = results so far).
     `samples` is kept for old callers and ignored."""
     from . import asmcheck
+    data_dir = DATA / "projects" / str(p["id"])
+    epoch, lock = springs._epoch(data_dir), _check_lock(p["id"])     # both of this project, not of a later one with its id
     rows = inst_rows(con, p["id"])
-    items, failed = [], []
+    items, failed, flexed = [], [], []
     for r in rows:
         v, vd = version_dir(con, r["part_id"])
+        s = springs.state(r, v) if vd is not None else None
+        if s is not None:
+            flexed.append((r, s))
+            try:
+                vd = springs.instance_dir(con, r)[1]      # the exact compressed shape, never the scaled stand-in
+            except springs.FlexError as ex:
+                failed.append({"instance": r["id"], "name": r["name"], "part": r["pslug"], "problem": str(ex)})
+                continue
         ij = instance_json(con, p, r)
         if vd is None or ij["status"] == "failed":
             failed.append({"instance": r["id"], "name": r["name"], "part": r["pslug"],
@@ -261,14 +356,10 @@ def run_check(con, p, samples=8000, mem_mb=None, timeout=None):
         if vd is None:
             continue
         items.append({"row": r, "vd": vd, "vid": v["id"], "M": matrix(trow(r)), "bbox": ij["bbox"]})
-    key = tuple((i["row"]["id"], i["vid"], tuple(trow(i["row"]).values())) for i in items)
+    key = tuple((i["row"]["id"], i["vid"], tuple(trow(i["row"]).values()), str(i["vd"]), springs._epoch(i["vd"])) for i in items)
     hit = _check_cache.get(p["id"])
     if hit and hit[0] == key:
-        res = dict(hit[1])
-        res["failed"] = failed
-        res["ok"] = not (res["interferences"] or failed)
-        return res
-    lock = _check_lock(p["id"])
+        return _verdict(hit[1], failed, flexed)
     if not lock.acquire(blocking=False):
         raise CheckBusy("an interference check for this project is already running")
     try:
@@ -286,7 +377,7 @@ def run_check(con, p, samples=8000, mem_mb=None, timeout=None):
             scratch = _app._scratch_root()
         except Exception:
             pass
-        out = asmcheck.run(specs, pairs, scratch_root=scratch, mem_mb=mem_mb, timeout=timeout)
+        out = _check_pairs(usable, specs, pairs, scratch_root=scratch, mem_mb=mem_mb, timeout=timeout)
         res = {"interferences": out.hits, "floating": _floating(usable), "instances": len(items),
                "pairs_total": len(pairs), "pairs_checked": out.done, "samples": samples}
         if out.kind != "done":
@@ -295,12 +386,22 @@ def run_check(con, p, samples=8000, mem_mb=None, timeout=None):
             res["error"] = out.error
             res["error_kind"] = out.kind
             raise CheckError(out.error, res)
-        _check_cache[p["id"]] = (key, res)
+        with springs._guard:                        # no deletion between the check and the store
+            if springs._epoch(data_dir) == epoch:
+                _check_cache[p["id"]] = (key, res)
     finally:
         lock.release()
-    res = dict(res)
-    res["failed"] = failed
+    return _verdict(res, failed, flexed)
+
+
+def _verdict(res, failed, flexed):
+    """The check result: the (cached) geometry part plus the failed builds and the springs that are not ok."""
+    res = {**res, "failed": failed}
     res["ok"] = not (res["interferences"] or failed)
+    if flexed:                       # only for projects with flexible parts
+        res["springs"] = [{"instance": r["id"], "name": r["name"], **{k: s[k] for k in ("status", "note", "gap", "length", "min", "max")}}
+                          for r, s in flexed if s["status"] != "ok"]
+        res["ok"] = res["ok"] and not any(s["status"] in springs.BAD for _, s in flexed)
     return res
 
 
@@ -315,7 +416,7 @@ def bodies(con, p, only_visible=False):
         v, vd = version_dir(con, r["part_id"])
         if vd is None or not (vd / "part.stl").exists():
             continue
-        m = _trimesh(vd)
+        m = _trimesh(springs.instance_dir(con, r)[1])
         out.append((f"{r['name']}", apply(matrix(trow(r)), m.vertices), np.asarray(m.faces)))
     return out
 
@@ -361,7 +462,7 @@ def write_stl(bodies_):
 def step_spec(con, p):
     spec = []
     for r in inst_rows(con, p["id"]):
-        v, vd = version_dir(con, r["part_id"])
+        v, vd = springs.instance_dir(con, r)
         if vd is None:
             continue
         f = vd / "part.brep" if (vd / "part.brep").exists() else vd / "part.step"
@@ -401,12 +502,23 @@ if __name__ == "__main__" and len(sys.argv) > 3 and sys.argv[1] == "--step":
     _step_main(sys.argv[2], sys.argv[3])
 
 
+def forget_geometry(folder):
+    """A part or project was deleted: drop its cached lengths, meshes and checks (SQLite may reuse ids and paths)."""
+    springs.forget_cache(folder)                    # first: a running check no longer stores its result
+    with _cache_lock:
+        for cache in (_mesh_cache, _trimesh_cache, _bbox_cache):
+            for k in list(cache):
+                d = Path(k[0] if isinstance(k, tuple) else k)
+                if Path(folder) in (d, *d.parents):
+                    cache.pop(k, None)
+
+
 def forget_project(pid, data_prefix):
-    """A project was deleted: drop its cached checks and meshes (SQLite may reuse ids and paths)."""
+    """A project was deleted."""
+    forget_geometry(data_prefix)
     _check_cache.pop(pid, None)
-    for cache in (_mesh_cache, _trimesh_cache):
-        for k in [k for k in list(cache) if str(k).startswith(data_prefix)]:
-            cache.pop(k, None)
+    with _check_locks_guard:
+        _check_locks.pop(pid, None)                 # a check still running must not block a new project with this id
 
 
 # ---------------------------------------------------------------- routes
@@ -473,6 +585,11 @@ def register(app, m):
     def count(con, p):
         return con.execute("SELECT COUNT(*) FROM instances WHERE project_id=?", (p["id"],)).fetchone()[0]
 
+    def mark_unplaced(con, part_ids):
+        """Instances of these parts were removed: flag those left without any (library_add does not bring them back)."""
+        con.executemany("UPDATE parts SET unplaced=1 WHERE id=? AND id NOT IN (SELECT part_id FROM instances)",
+                        [(i,) for i in part_ids])
+
     @app.get("/api/projects/{ref}/assembly")
     def get_assembly(ref: str):
         with m.db() as con:
@@ -505,6 +622,9 @@ def register(app, m):
             p = m.project_row(con, ref)
             r = inst_row(con, p, iid)
             t = tdict(body)
+            if t and springs.is_between(r):
+                raise HTTPException(409, f"instance {iid} is a spring between two seats and follows them: move the parts it "
+                                         f"sits between, or release it with `clad spring <project> {iid} --free`.")
             if t:
                 from . import mates
                 ms = mates.mated_by(con, p, iid)
@@ -535,6 +655,8 @@ def register(app, m):
             p = m.project_row(con, ref)
             r = inst_row(con, p, iid)
             con.execute("DELETE FROM instances WHERE id=?", (iid,))
+            mark_unplaced(con, [r["part_id"]])
+            springs.forget_seats(con, p["id"], {iid})
             if not quiet:
                 say(con, p, f"Assembly updated: removed {r['name']} ({count(con, p)} instances)")
 
@@ -579,11 +701,17 @@ def register(app, m):
                             (iid, p["id"], pt["id"], name, *[vals[k2] for k2 in FIELDS], 1 if vis else 0, idx))
             for g in grounds:
                 con.execute("UPDATE instances SET ground=1 WHERE id=? AND project_id=?", (g, p["id"]))
+            for iid, pt, *_ in plan:                      # springs keep their setting (same id, same part)
+                if iid is not None and old[iid]["flex"] and old[iid]["part_id"] == pt["id"]:
+                    con.execute("UPDATE instances SET flex=? WHERE id=? AND project_id=?", (old[iid]["flex"], iid, p["id"]))
+            mark_unplaced(con, {r["part_id"] for r in old.values()})
+            springs.forget_seats(con, p["id"], set(old) - used)
             from . import mates
             try:
                 mates.resolve(con, p, strict=False)      # mates win over the transforms of the instances they position
             except mates.MateError:
                 pass
+            springs.update(con, p["id"])
             if not quiet:
                 say(con, p, f"Assembly updated ({len(plan)} instances)")
             return assembly_json(con, p)
@@ -606,12 +734,11 @@ def register(app, m):
     def export(ref, kind):
         with m.db() as con:
             p = m.project_row(con, ref)
-            if kind == "step":
-                spec = step_spec(con, p)
-                data = None
-            else:
-                bs = bodies(con, p)
-                spec = bs
+            try:
+                spec = step_spec(con, p) if kind == "step" else bodies(con, p)
+            except springs.FlexError as ex:
+                raise HTTPException(ex.status, str(ex))
+            data = None
             if not spec:
                 raise HTTPException(404, "the assembly has no built instances")
         if kind == "step":
@@ -656,6 +783,10 @@ def register(app, m):
                 v, vd = version_dir(con, r["part_id"])
                 if vd is None:
                     raise HTTPException(400, f"instance {iid} has no built version")
+                try:
+                    vd = springs.instance_dir(con, r)[1]
+                except springs.FlexError as ex:
+                    raise HTTPException(ex.status, str(ex))
                 m.ensure_brep(vd)
                 sel["vdir"] = str(vd)
                 sel["matrix"] = matrix(trow(r)).tolist()

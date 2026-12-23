@@ -23,7 +23,7 @@ import numpy as np
 from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
 
-from . import anchors, assembly
+from . import anchors, assembly, springs
 
 log = logging.getLogger("clad")
 RS = 100.0                  # mm of residual per radian of rotation error
@@ -570,7 +570,7 @@ def write_results(con, pid, insts, res, mates_before=None):
             moved.append(i)
     for mid, q in res["q"].items():
         con.execute("UPDATE mates SET vals=? WHERE id=? AND project_id=?", (json.dumps([round(float(v), 6) for v in q]), mid, pid))
-    return moved
+    return moved + [i for i in springs.update(con, pid) if i not in moved]      # springs follow their seats
 
 
 def explain_bad(bad, mates):
@@ -670,6 +670,14 @@ def mated_by(con, p, iid):
 
 
 # ---------------------------------------------------------------- create / update / delete
+def check_springs(con, *ids):
+    for i in ids:
+        r = con.execute("SELECT flex FROM instances WHERE id=?", (i,)).fetchone()
+        if r and springs.is_between(r):
+            raise MateError(f"instance {i} is a spring between two seats: it follows them and cannot be mated "
+                            f"(release it with spring_set free=true, or `clad spring PROJECT {i} --free`)", 409)
+
+
 def parse_limits(lim, typ):
     k = ncoords(typ)
     if lim is None:
@@ -744,6 +752,7 @@ def create_mate(con, p, spec):
     bc = make_connector(con, p, spec["b"], spec.get("flip", spec.get("flip_b")), spec.get("rotate", spec.get("rotate_b")), spec.get("off_b"))
     if ac["inst"] == bc["inst"]:
         raise MateError("a mate joins two different instances")
+    check_springs(con, ac["inst"], bc["inst"])
     offset = float(spec.get("offset") or 0)
     angle = float(spec.get("angle") or 0)
     if not all(math.isfinite(v) and abs(v) < 1e6 for v in (offset, angle)):
@@ -803,6 +812,7 @@ def update_mate(con, p, mid, spec):
         m["a"], m["b"] = m["ac"]["inst"], m["bc"]["inst"]
         if m["a"] == m["b"]:
             raise MateError("a mate joins two different instances")
+        check_springs(con, m["a"], m["b"])
     for k in ("offset", "angle"):
         if spec.get(k) is not None:
             m[k] = float(spec[k])
@@ -945,13 +955,30 @@ def drive(con, p, iid, target=None, values=None, preview=False):
     if iid is not None and not values and iid in res["T"] and iid not in moved and net_of is not None and iid == net_of.root:
         moved = [i for i in net_of.ids if np.abs(res["T"][i] - before[i]).max() > 1e-7]
     changed = {mid: q for mid, q in res["q"].items() if mid in qprev and np.abs(np.asarray(q, dtype=float) - np.asarray(qprev[mid], dtype=float)).max(initial=0) > 1e-9}
-    if not preview:
-        write_results(con, p["id"], insts, res)
-    return {"moved": moved, "prev": {mid: qprev[mid] for mid in changed}, "values": {mid: res["q"][mid] for mid in changed},
-            "transforms": {i: {**euler_of(res["T"][i]), "matrix": [[round(float(x), 6) for x in r] for r in res["T"][i]]} for i in moved}}
+    also = [] if preview else write_results(con, p["id"], insts, res)
+    out = {"moved": moved + [i for i in also if i not in moved], "prev": {mid: qprev[mid] for mid in changed}, "values": {mid: res["q"][mid] for mid in changed},
+           "transforms": {i: {**euler_of(res["T"][i]), "matrix": [[round(float(x), 6) for x in r] for r in res["T"][i]]} for i in moved}}
+    return out
 
 
 # ---------------------------------------------------------------- re-anchoring after a part build
+def refind(c, mesh, label):
+    """Re-find a connector's geometry in a new mesh -> (new connector, None, matched weakly) or (None, why it is gone, False)."""
+    sel = c["sel"]
+    ns, st = anchors.rematch(sel, mesh)
+    same_type = (ns.get("geom") or {}).get("type") == (sel.get("geom") or {}).get("type")
+    if st == "lost" or (st == "weak" and not same_type) or "id" not in ns or ns.get("id") is None:
+        return None, f"{label} reference {conn_text(c)} no longer exists after the rebuild", False
+    try:
+        pt = c.get("point")
+        if pt and sel.get("geom") and ns.get("geom") and "center" in ns["geom"] and "center" in sel["geom"]:
+            pt = [pt[k] + ns["geom"]["center"][k] - sel["geom"]["center"][k] for k in range(3)]
+        frame = frame_from_mesh(mesh, c["kind"], int(ns["id"]), pt, prev=c["frame"])
+    except MateError as ex:
+        return None, f"{label} reference {conn_text(c)}: {ex}", False
+    return dict(c, id=int(ns["id"]), frame=frame, sel={**ns, "kind": c["kind"]}, point=pt), None, st == "weak"
+
+
 def after_build(con, p, part_id, mesh):
     """The part got a new version: re-find the reference geometry of every mate connector on its instances and re-solve.
     A reference that cannot be found marks the mate broken (the instances stay where they were)."""
@@ -964,27 +991,14 @@ def after_build(con, p, part_id, mesh):
         newconn, notes, broken = {}, [], None
         for side in ("ac", "bc"):
             c = m[side]
-            if c["inst"] not in part_insts or c["kind"] == "frame":
+            if c["inst"] not in part_insts or c["kind"] == "frame" or not c.get("sel"):
                 continue
-            sel = c.get("sel")
-            if not sel:
+            nc, why, weak = refind(c, mesh, side[0].upper())
+            if why:
+                broken = why
                 continue
-            ns, st = anchors.rematch(sel, mesh)
-            same_type = (ns.get("geom") or {}).get("type") == (sel.get("geom") or {}).get("type")
-            if st == "lost" or (st == "weak" and not same_type) or "id" not in ns or ns.get("id") is None:
-                broken = f"{side[0].upper()} reference {conn_text(c)} no longer exists after the rebuild"
-                continue
-            try:
-                pt = c.get("point")
-                if pt and sel.get("geom") and ns.get("geom") and "center" in ns["geom"] and "center" in sel["geom"]:
-                    pt = [pt[k] + ns["geom"]["center"][k] - sel["geom"]["center"][k] for k in range(3)]
-                frame = frame_from_mesh(mesh, c["kind"], int(ns["id"]), pt, prev=c["frame"])
-            except MateError as ex:
-                broken = f"{side[0].upper()} reference {conn_text(c)}: {ex}"
-                continue
-            nc = dict(c, id=int(ns["id"]), frame=frame, sel={**ns, "kind": c["kind"]}, point=pt)
             newconn[side] = nc
-            if st == "weak":
+            if weak:
                 notes.append(f"{side[0].upper()} reference matched weakly (geometry changed)")
         if broken:
             if m["status"] != "broken" or m["note"] != broken:
@@ -1085,8 +1099,7 @@ def register(app, m):
             raise HTTPException(ex.status, str(ex))
 
     def fresh(con, p, ids=None):
-        insts = assembly.assembly_json(con, p)["instances"]
-        return [i for i in insts if ids is None or i["id"] in ids]
+        return [assembly.instance_json(con, p, r) for r in assembly.inst_rows(con, p["id"]) if ids is None or r["id"] in ids]
 
     @app.get("/api/projects/{ref}/mates")
     def list_mates(ref: str):
@@ -1156,7 +1169,8 @@ def tool_summary(con, p, moved=None):
                + f"; total {lst['total_dof']}")
     if moved:
         out.append("moved: " + ", ".join(f"#{i['id']}" for i in moved))
-    return "\n".join(out)[:1500]
+    spr = springs.tool_lines(con, p["id"])
+    return "\n".join(out)[:1500] + ("\n" + spr if spr else "")
 
 
 def run_tool(appmod, pid, name, inp):

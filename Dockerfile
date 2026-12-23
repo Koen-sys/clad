@@ -4,14 +4,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglu1-
     calculix-ccx libxinerama1 libxcursor1 libxft2 libxfixes3 libxrender1 libfontconfig1 libopengl0 \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.txt requirements-render.txt ./
+# pyluxcore (renders) without its unused CUDA helper package; imageio-ffmpeg (MP4 clips) brings its own ffmpeg program
+RUN pip install --no-cache-dir -r requirements.txt && pip install --no-cache-dir --no-deps -r requirements-render.txt
 COPY server ./server
 COPY web ./web
 COPY bin ./bin
 COPY examples ./examples
 ENV CLAD_HOST=0.0.0.0 CLAD_PORT=8801 CLAD_DATA=/data CLAD_WORK=/data/work CLAD_BUILD_TIMEOUT=120 CLAD_BUILD_MEM_MB=4096 CLAD_CCX=/usr/bin/ccx PYTHONUNBUFFERED=1 \
     CLAD_URL=http://127.0.0.1:8801 PATH="/app/bin:${PATH}"
+ENV CLAD_GEN_MEM_MB=2560 CLAD_GEN_TIMEOUT=1800 CLAD_GEN_MAX_CELLS=300000 CLAD_GEN_THREADS=4
+ENV CLAD_RENDER_THREADS=4 CLAD_RENDER_MEM_MB=2048 CLAD_RENDER_TIMEOUT=600
 RUN useradd -u 1000 -m clad && mkdir -p /data && chown clad /data
 USER clad
 EXPOSE 8801
