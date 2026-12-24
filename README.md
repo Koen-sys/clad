@@ -102,6 +102,28 @@ that Clad only calls); GIF and stills work without it. Settings:
 `CLAD_RENDER_KEPT` (20 finished renders per project), `CLAD_RENDER_CHUNK_S` (60 s of clip rendering per turn). LuxCore is
 Apache 2.0 licensed.
 
+## Print (Bambu Lab)
+The **Print** button (assembly and part view) asks what the parts are made of, then slices them with Bambu Studio on the
+server: it chooses how each part lies, fills the plates, tries several layer heights and recommends the finest one that
+takes at most 2.2x as long as a standard print. The download is a Bambu Studio project (`.3mf`, or a `.zip` with one per
+material): open it, check the filament, slice and print.
+
+Install the slicer once (about 400 MB, Linux x86_64, no sudo): `tools/install_slicer.sh` (into `./slicer`). Without it
+Clad runs as usual and the print window says what is missing. **Portainer:** the `Dockerfile` installs it into the image
+in a build stage, so deploying or updating the stack as below is all it takes (the build downloads about 190 MB from
+GitHub); the limits are the `CLAD_SLICE_*` variables of `docker-compose.yml`.
+
+    clad print PROJECT [--part SLUG] --printer P1S [--nozzle 0.4] --material all=PLA [--material PART=PETG] [-o FILE]
+    clad print list PROJECT / show PROJECT JOB
+    clad print set PROJECT JOB [--part S --orient N] [--material M] [--layer 0.12] [--set key=value] --why "..."
+    clad print done PROJECT JOB "one or two sentences"
+
+Settings: `CLAD_SLICER` (slicer directory, `./slicer`), `CLAD_SLICE_PARALLEL` (2 slicers at once),
+`CLAD_SLICE_MEM_MB` (3072, but never more than the free memory allows; `CLAD_SLICE_MEM_RESERVE_MB`, 768, always stays free), `CLAD_SLICE_TIMEOUT` (900 s per plate and quality). A few parts take seconds; large
+assemblies whose parts need supports take many minutes. Slicers run in the build sandbox (no network, writes only their
+job directory). Setting changes are limited to a fixed list of keys: no G-code and no post-processing scripts.
+Bambu Studio is AGPL-3.0; Clad only runs it as a separate program.
+
 ## Component library
 **Library** (home page, `#/library`; folder tree on the left: your own nested folders, drag components and folders to organise, bulk select and delete, admin-only "Deleted" view with restore) holds reusable read-only components: motors (NEMA 17/23), bearings (608, 625, LM8UU),
 socket head screws, nuts, 2020 V-slot, MGN12 rail and carriage, a GT2 pulley, plus anything you upload as a STEP file (thumbnail, 3D view with

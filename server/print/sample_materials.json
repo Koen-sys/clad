@@ -1,0 +1,17 @@
+[
+ {
+  "type": "PETG",
+  "name": "Bambu PETG HF",
+  "id": "Bambu PETG HF"
+ },
+ {
+  "type": "PLA",
+  "name": "Bambu PLA Basic",
+  "id": "Bambu PLA Basic"
+ },
+ {
+  "type": "PLA",
+  "name": "Generic PLA",
+  "id": "Generic PLA"
+ }
+]

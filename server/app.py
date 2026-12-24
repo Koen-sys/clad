@@ -26,6 +26,7 @@ from pydantic import BaseModel
 
 from . import activity, anchors, asks, assembly, auth, batches, commentimages, designer, library, mates, mcp_server, projthumb, retention, sandbox, springs, tokens, viewmesh
 from .gen import routes as genroutes
+from .print import agent as printagent, routes as printroutes
 from .render import routes as renderroutes
 from .sim import routes as simroutes
 
@@ -1744,6 +1745,7 @@ def pending_events(project=None):
             ev.append({"type": "comment", "project": r["slug"], "id": r["id"], "text": ("(edited) " if r["edited"] else "") + r["text"],
                        "images": commentimages.paths(r["pid"], commentimages.names_of(r))})
         ev += batches.pending_events(con, pid, None)     # a sent batch is ONE event
+        ev += printagent.pending_events(con, pid)        # a print job waiting for review (contract 23)
         return ev
 
 
@@ -1881,6 +1883,7 @@ activity.register(app, sys.modules[__name__])      # live activity: SSE events, 
 simroutes.register(app, sys.modules[__name__])      # simulations: studies, runs, results (contract 11)
 genroutes.register(app, sys.modules[__name__])      # generative design: studies, runs, results (contract 19)
 renderroutes.register(app, sys.modules[__name__])   # still renders (contract 21)
+printroutes.register(app, sys.modules[__name__])    # print window: slicing jobs (contract 23)
 library.register(app, sys.modules[__name__])       # component library (contract 13)
 app.router.on_startup.append(library.startup_seed)
 mcp_server.register(app, sys.modules[__name__])     # /mcp + OAuth for users' own Claude (contract 17; before the static mount)

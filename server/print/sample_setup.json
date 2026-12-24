@@ -1,0 +1,64 @@
+{
+ "parts": [
+  {
+   "part": "bracket",
+   "name": "Screen bracket",
+   "group": "Electronics",
+   "qty": 1,
+   "instances": 1,
+   "include": true,
+   "why_excluded": null,
+   "material": "Bambu PLA Basic",
+   "size": [
+    110,
+    60,
+    35
+   ]
+  },
+  {
+   "part": "spacer",
+   "name": "Spacer",
+   "group": "Frame",
+   "qty": 2,
+   "instances": 2,
+   "include": true,
+   "why_excluded": null,
+   "material": "Bambu PLA Basic",
+   "size": [
+    20,
+    20,
+    8
+   ]
+  },
+  {
+   "part": "clip",
+   "name": "Cable clip",
+   "group": "Electronics",
+   "qty": 1,
+   "instances": 1,
+   "include": true,
+   "why_excluded": null,
+   "material": null,
+   "size": [
+    45,
+    30,
+    18
+   ]
+  },
+  {
+   "part": "ref-screen",
+   "name": "ref-screen",
+   "group": null,
+   "qty": 1,
+   "instances": 1,
+   "include": false,
+   "why_excluded": "bought part",
+   "material": null,
+   "size": [
+    190,
+    120,
+    12
+   ]
+  }
+ ]
+}

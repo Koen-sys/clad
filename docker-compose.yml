@@ -19,6 +19,9 @@ services:
       CLAD_RENDER_MEM_MB: "${CLAD_RENDER_MEM_MB:-2048}"  # 4K needs about 1.9 GB
       CLAD_RENDER_TIMEOUT: "${CLAD_RENDER_TIMEOUT:-600}"   # per still, or per turn of a clip
       CLAD_RENDER_CHUNK_S: "${CLAD_RENDER_CHUNK_S:-60}"    # seconds of clip rendering before others get their turn
+      CLAD_SLICE_PARALLEL: "${CLAD_SLICE_PARALLEL:-2}"  # print window: slicers at once (each up to 2 GB on large parts)
+      CLAD_SLICE_MEM_MB: "${CLAD_SLICE_MEM_MB:-3072}"
+      CLAD_SLICE_TIMEOUT: "${CLAD_SLICE_TIMEOUT:-900}"  # seconds per plate and quality
       CLAD_TRUST_LOOPBACK: "0"                       # no implicit admin for local requests; the CLI uses /data/service.token
       CLAD_SIGNUP: "${CLAD_SIGNUP:-open}"            # open | closed (first account is always allowed and becomes admin)
       CLAD_SECURE_COOKIES: "${CLAD_SECURE_COOKIES:-0}"   # 1 when served over HTTPS
