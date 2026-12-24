@@ -70,6 +70,7 @@ class Mock:
         self.job, self.polls, self.log = None, 0, []
         self.fail = None                                       # reason: the next prepared print fails
         self.hold = False                                      # keep slicing
+        self.partial = False                                   # keep slicing, with the first results there
         self.review, self.changed, self.post_error = True, False, None
 
     def new_job(self, body):
@@ -88,6 +89,13 @@ class Mock:
                 self.polls += 1
             if self.fail:
                 j.update(status="failed", error=self.fail, plates=[], totals=None, options=[], warnings=[])
+            elif self.partial and self.polls and j["status"] == "slicing" and j.get("plates"):
+                pass
+            elif self.partial and self.polls:
+                first = copy.deepcopy(self.full)
+                j.update(status="slicing", bed=first["bed"], materials=first["materials"], plates=first["plates"], totals=first["totals"],
+                         chosen="0.12", options=[o for o in first["options"] if o["key"] in ("0.12", "standard")], warnings=[],
+                         progress={"done": 4, "total": 10, "text": "Slicing (4 of 10) - first results below"})
             elif self.polls >= 2 and not self.hold:
                 keep = {k: j[k] for k in ("id", "printer", "nozzle", "part", "chosen")}
                 j.clear()
@@ -160,6 +168,7 @@ def handler(mock):
 
         def do_PUT(self):
             body = self.body()
+            mock.log.append(("put", self.path))
             mock.log.append(("setup", body))
             by = {p["part"]: p for p in body["parts"]}
             for r in mock.setup["parts"]:
@@ -328,6 +337,36 @@ def states(page, mock, base):
     expect(page.locator("#prepare")).to_be_enabled()
     assert not any(k == "prints" for k, _ in mock.log)
 
+    # first results while the rest is still being sliced
+    fresh(partial=True, review=False)
+    page.click("#prepare")
+    expect(page.locator("#rscroll")).to_contain_text("Still working", timeout=8000)
+    drawn(page)
+    expect(page.locator(".big")).to_contain_text("6 h 3 min")
+    expect(page.locator("#rfoot button")).to_be_disabled()
+    expect(page.locator("#rfoot")).to_contain_text("Slicing (4 of 10). You can download when it is done.")
+    assert page.locator("#download").count() == 0 and "below" not in page.locator("#progress").inner_text()
+    expect(page.locator(".opt")).to_have_count(2)
+    for o in page.locator(".opt").all():
+        expect(o).to_be_disabled()
+    shot(page, "state-partial")
+    page.set_viewport_size(PHONE)
+    shot(page, "state-partial-phone")
+    page.set_viewport_size(DESKTOP)
+    # many plates: the list scrolls by itself and stays where it was while the progress moves on
+    one = mock.job["plates"][0]
+    mock.job["plates"] = [dict(copy.deepcopy(one), n=i + 1) for i in range(17)]
+    expect(page.locator(".platelist tr")).to_have_count(17, timeout=5000)
+    page.evaluate("document.querySelector('.platelist').scrollTop = 120; document.querySelector('#plates').scrollLeft = 300")
+    mock.job["progress"]["text"] = "Slicing (5 of 10)"
+    expect(page.locator("#ptext")).to_have_text("Slicing (5 of 10)", timeout=5000)
+    assert page.evaluate("[document.querySelector('.platelist').scrollTop, document.querySelector('#plates').scrollLeft]") == [120, 300]
+    assert page.evaluate("document.querySelector('.platelist').clientHeight") < 200
+    shot(page, "state-many-plates")
+    mock.partial = False
+    expect(page.locator("#download")).to_be_visible(timeout=8000)
+    assert "Still working" not in page.locator("#rscroll").inner_text()
+
     # failed, then Retry
     fresh(fail="The slicer stopped: not enough memory. " + EVIL)
     page.click("#prepare")
@@ -420,6 +459,7 @@ def states(page, mock, base):
     page.click("#prepare")
     expect(page.locator("#download")).to_be_visible(timeout=8000)
     assert [b for k, b in mock.log if k == "prints"][-1]["part"] == "ref-screen"
+    assert [b for k, b in mock.log if k == "put"][-1] == "/api/projects/demo/prints/setup?part=ref-screen"
     assert [b for k, b in mock.log if k == "setup"][-1]["parts"] == [{"part": "ref-screen", "include": True, "qty": 2, "material": "Generic PLA"}]
     print("ok  mock states")
 
