@@ -26,9 +26,19 @@ Lab evidence and reference code: `~/clad-slicer-lab/{prof,job,exp}.py` (preset f
 4. Material rules: use the filament preset's own temperatures and speeds; warn for ABS/ASA/PA/PC on open printers (A1, A1 mini, P1P, A2L), for abrasive CF/GF filaments (hardened nozzle),
    TPU in the AMS. Never invent temperatures.
 ## Orientation (`orient.py`)
-Candidates: the convex hull's larger flat faces down (deduplicated, max ~12) plus the modelled pose. Score: stair-stepping on visible shallow slopes (area-weighted,
-strongest term, it is what the user sees as layer lines), supported overhang area > 45 deg, bed contact and stability, height. Must fit the bed. Store the terms and a one-sentence reason.
-Same part = same orientation for all copies. Use the exact mesh (`springs.instance_dir`), never the lighter viewer mesh.
+Candidates: the six axis poses of the part exactly (as modelled first) plus the larger flat faces of its convex hull down. Must fit the bed.
+
+First a geometric score for every candidate: stair-stepping on shallow slopes (strongest term, it is what the user sees as layer lines), supported overhang area, **support volume** (under each overhang down to the part below or the bed, sampled), bed contact, stability, height. Poses resting on an edge or a few points (less than 200 mm2 or 2 % of the surface on the bed) rank after all the others.
+
+When the best pose needs supports and they are not small (>= 30 cm3 estimated), **the slicer decides**: the part is sliced alone at Standard 0.20 in up to 4 different poses that rest on a face, and for parts up to 120 mm the chosen pose also with normal instead of tree supports. Cost of a pose = filament g + 25 g per printing hour. Rule, in this order:
+1. A pose that rests on an edge or points is out (if any pose rests on a face).
+2. A pose whose stair-stepping area is above 1.5x the cleanest measured pose + 2000 mm2 is out, however cheap.
+3. The cheapest wins, unless a pose costing at most 15 % more has clearly fewer steps (below the cheapest's / 1.25 - 2000 mm2).
+
+Trials are cached by content. `orientations[part].candidates[].measured` = `{filament_g, support_g, time_s, support}` or null; `terms` also has `support_cm3`, `support_on_part_mm2`. The reason sentence says what the measurement showed. Same part = same orientation for all copies. Use the exact mesh (`springs.instance_dir`), never the lighter viewer mesh.
+
+Support settings: supports estimated >= 200 cm3 get `support_base_pattern_spacing` 5 (measured on a closed base quarter: 462 -> 303 g of support); build plate only when no overhang stands over the part. Support filament is read from the G-code: `filament_support_g` per plate, material total and totals; above 25 % of the filament the warnings say "About N g of this is supports."
+
 ## What gets printed
 Assembly: each part once with quantity = number of instances. Default excluded, but shown and switchable: `library` parts, springs, and slugs starting with `ref-` ("bought part").
 Hidden instances count as normal. Single part (`part=slug`): that part, quantity editable. Quantities 0-99. A part larger than the bed in every orientation: a clear per-part problem, the rest still slices.
@@ -59,10 +69,10 @@ review, review_note, created, ...)`. Files in `data/projects/<id>/prints/<job>/`
 
 Changes made while building (server):
 - One slicer run per plate (lower memory, cached per plate); the download is a second, unsliced run with all plates of a material, so Studio slices it on the user's computer.
-- Parts that need supports get their own plates; in the download supports are switched on per object. Tree supports up to 120 mm, normal supports beyond (tree supports of such parts take minutes per plate to calculate).
+- Parts that need supports get their own plates; in the download supports are switched on per object. Parts beyond 120 mm get normal supports (tree supports of such parts take minutes per plate to calculate); smaller ones tree supports unless the measured trial shows normal ones are cheaper.
 - While `status` is `slicing`, `options`, `plates` and `totals` fill in as soon as the Standard reference and the likely recommendation (0.12) are sliced; no file until `ready`. An option that equals the Standard reference is not listed twice.
 - `PUT prints/setup?part=slug` (also: a list naming one part of a several-part project) keeps the single-part quantity apart from the assembly's and leaves `include` alone.
-- Defaults `CLAD_SLICE_TIMEOUT` 900 (per plate and quality), `CLAD_SLICE_MEM_MB` 3072.
+- Defaults `CLAD_SLICE_TIMEOUT` 900 (per plate and quality), `CLAD_SLICE_MEM_MB` 3072; a plate that runs out of memory is tried once more with no other slicer beside it and `CLAD_SLICE_MEM_RETRY_MB` 4608.
 
 Exact answer shapes: `server/print/sample_{status,materials,setup,job}.json`. Details fixed there:
 - A material **id** is the filament preset's name without the printer suffix (`Bambu PLA Basic`), so a saved answer survives a printer change. `print-materials` answers a plain list sorted by type.

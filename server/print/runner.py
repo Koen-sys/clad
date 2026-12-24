@@ -27,9 +27,19 @@ BIG_PART = 120.0        # mm: tree supports of parts beyond this take minutes to
 
 
 def support_kind(objs):
-    return "normal" if any(o["big"] and o["needs_support"] for o in objs) or all(o["big"] for o in objs) else "tree"
+    if any(o["big"] and o["needs_support"] for o in objs) or all(o["big"] for o in objs):
+        return "normal"
+    return "normal" if all(o["kind"] == "normal" for o in objs) else "tree"
 
 
+def support_tuning(objs):
+    """(sparse, bed_only) for a plate with supports: a sparser base where the supports are large, from the bed only
+    when nothing needs one that would stand on a part."""
+    need = [o for o in objs if o["needs_support"]]
+    return any(o["sparse"] for o in need), bool(need) and len(need) == len(objs) and all(o["bed_only"] for o in need)
+
+
+SUPPORT_SHARE = 0.25    # warn when more of the filament than this is support
 SUPPORT_GAP = 15.0      # mm between parts that have supports: they spread beyond the part
 
 
@@ -237,6 +247,30 @@ class Runner:
         items = [x for x in cfg["parts"] if x["qty"] > 0]
         if sum(x["qty"] for x in items) > store.MAX_PARTS:
             raise PrintError(f"more than {store.MAX_PARTS} pieces at once: print in smaller lots")
+        cache_dir = store.prints_dir(self.m, pid) / "cache"
+        options = recipe.drop_twin(presets, options, reference)
+        used, inflight, lock = set(), {}, threading.Lock()
+        area = orient.usable_area(machine)
+
+        def cached_slice(spec, hashes):
+            """One plate -> (parsed plate, was it cached). Cached by content."""
+            h = slicer.cache_key(spec, hashes, version)
+            entry = cache_dir / h
+            with lock:
+                used.add(h)
+                same = inflight.setdefault(h, threading.Lock())
+            with same:
+                try:
+                    return json.loads((entry / "plate.json").read_text()), True
+                except (OSError, ValueError):
+                    work = rdir / f"work-{h}"
+                    plate = slicer.run(spec, stl_dir, work, ctls)[0]
+                    entry.mkdir(parents=True, exist_ok=True)
+                    (entry / "plate.json").write_text(json.dumps(plate))
+                    shutil.rmtree(work, ignore_errors=True)
+                    return plate, False
+
+        found = []
         for x in items:
             if ctls.cancelled:
                 raise slicer.Cancelled()
@@ -250,24 +284,101 @@ class Runner:
             c = next((c for c in cands if c["n"] == want), None) if want else None
             if want and (c is None or not c["fits"]):
                 raise PrintError(f"{x['part']} has no orientation {want} that fits the bed")
-            c = c or cands[0]
+            found.append({"x": x, "mesh": mesh, "cands": cands, "want": c, "fil": fil, "measured": []})
+
+        # ---- where supports are large the slicer decides: the part alone, quick settings, in the best few poses
+        def trial(part, c, kind):
+            packed, _ = orient.pack([(0, *c["size"][:2], 0)], area)
+            if not packed or ctls.cancelled:
+                return None
+            it = packed[0][0]
+            stl = f"t{part['i']}-{c['n']}{'r' if it['rot90'] else ''}.stl"
+            with lock:
+                if not (stl_dir / stl).is_file():
+                    mesh = part["mesh"].copy()
+                    mesh.apply_transform(orient.matrix(c, 0, 0, it["rot90"]))
+                    mesh.export(stl_dir / stl)
+            proc, _ = recipe.build(presets, reference, reference, standard=True, support=kind, brim=False,
+                                   overrides=overrides, sparse=c["terms"]["support_cm3"] >= orient.SPARSE_CM3,
+                                   bed_only=c["needs_support"] and c["terms"]["support_on_part_mm2"] == 0)
+            spec = {"machine": machine, "process": proc, "filament": presets.flat("filament", part["fil"]["preset"]),
+                    "bed": recipe.material_info(presets, part["fil"]["preset"])["bed"],
+                    "plates": [[{"stl": stl, "x": it["x"], "y": it["y"]}]]}
+            try:
+                t = time.time()
+                plate, cached = cached_slice(spec, {stl: slicer.file_hash(stl_dir / stl)})
+            except slicer.SliceError as err:
+                log.info("print trial of %s pose %s failed: %s", part["x"]["part"], c["n"], err)
+                return None
+            timings["trials"].append({"part": part["x"]["part"], "pose": c["n"], "support": kind,
+                                      "s": round(time.time() - t, 2), "cached": cached})
+            unsupported = "support" in plate["warning"].lower() and not recipe.truthy(profiles.first(proc.get("enable_support")))
+            return None if unsupported else {"filament_g": plate["filament_g"], "support_g": plate["filament_support_g"],
+                                             "time_s": plate["time_s"], "support": kind}
+
+        timings["trials"] = []
+        t_trial = time.time()
+        asked = []
+        for i, part in enumerate(found):
+            part["i"] = i
+            first_choice = part["want"] or part["cands"][0]
+            if (not recipe.truthy(overrides.get("enable_support", "1")) or not first_choice["fits"]
+                    or not first_choice["needs_support"] or first_choice["terms"]["support_cm3"] < orient.TRIAL_CM3):
+                continue
+            big = max(first_choice["size"]) > BIG_PART
+            asked += [(part, c, "normal" if big else "tree")
+                      for c in orient.trial_poses(part["cands"], part["want"] and part["want"]["n"])]
+        if asked:
+            n = [0]
+
+            def run_trial(a):
+                got = trial(*a)
+                with lock:
+                    n[0] += 1
+                    progress(done=n[0], total=len(asked), text=f"Trying how the parts lie ({n[0]} of {len(asked)})")
+                return got
+
+            with ThreadPoolExecutor(slicer.parallel()) as ex:
+                for (part, c, _), got in zip(asked, ex.map(run_trial, asked)):
+                    if got:
+                        part["measured"].append((c, got))
+                # small parts: would normal supports do better than tree supports in the chosen pose?
+                extra = []
+                for part in found:
+                    if part["measured"]:
+                        c = part["want"] or orient.choose(part["measured"])
+                        if max(c["size"]) <= BIG_PART and any(x is c for x, _ in part["measured"]):
+                            extra.append((part, c, "normal"))
+                for (part, c, _), got in zip(extra, ex.map(lambda a: trial(*a), extra)):
+                    k = next(i for i, (x, _) in enumerate(part["measured"]) if x is c)
+                    if got and orient.cost(got) < orient.cost(part["measured"][k][1]):
+                        part["measured"][k] = (c, got)
+            if ctls.cancelled:
+                raise slicer.Cancelled()
+        timings["trial_s"] = round(time.time() - t_trial, 2)
+
+        for part in found:
+            x, cands, measured = part["x"], part["cands"], part["measured"]
+            c = part["want"] or (orient.choose(measured) if measured else cands[0])
+            got = {id(q): m for q, m in measured}
             orientations[x["part"]] = {"chosen": c["n"], "candidates": [
                 {k: q[k] for k in ("n", "down", "modelled", "fits", "terms", "needs_support")} |
-                {"size": [round(s, 1) for s in q["size"]], "score": round(q["score"], 3)} for q in cands]}
+                {"size": [round(s, 1) for s in q["size"]], "score": round(q["score"], 3),
+                 "measured": got.get(id(q))} for q in cands]}
             if not c["fits"]:
                 problems.append({"part": x["part"], "text": f"{x['name']} does not fit on this printer "
                                  f"({' x '.join(f'{s:.0f}' for s in c['size'])} mm)."})
                 continue
-            groups.setdefault(x["material"], []).append({"x": x, "mesh": mesh, "c": c, "reason": orient.reason(c, cands),
-                                                         "fil": fil})
+            groups.setdefault(x["material"], []).append(
+                {"x": x, "mesh": part["mesh"], "c": c, "reason": orient.reason(c, cands, measured), "fil": part["fil"],
+                 "kind": got.get(id(c), {}).get("support")})
         if not groups:
             raise PrintError("Nothing can be printed: " + " ".join(p["text"] for p in problems)[:500] if problems
                              else "Nothing to print: every part is left out or has quantity 0.")
 
-        timings["orient_s"] = round(time.time() - t_start, 2)
+        timings["orient_s"] = round(time.time() - t_start - timings["trial_s"], 2)
 
         # ---- plates per material
-        area = orient.usable_area(machine)
         jobs, warnings = [], []
 
         def layout(gi, members, pieces, gap):
@@ -293,6 +404,8 @@ class Runner:
                     lo, hi = moved.min(axis=0), moved.max(axis=0)
                     objs.append({"stl": stl, "x": it["x"], "y": it["y"], "piece": (i, copy),
                                  "needs_support": g["c"]["needs_support"], "big": max(g["c"]["size"]) > BIG_PART,
+                                 "kind": g["kind"], "sparse": g["c"]["terms"]["support_cm3"] >= orient.SPARSE_CM3,
+                                 "bed_only": g["c"]["terms"]["support_on_part_mm2"] == 0,
                                  "info": {"part": g["x"]["part"], "name": g["x"]["name"], "copy": copy,
                                           "matrix": [[round(float(v), 6) for v in row] for row in M],
                                           "bbox": {"min": [round(float(v), 2) for v in lo],
@@ -334,10 +447,7 @@ class Runner:
             raise PrintError("Nothing fits on the bed. " + " ".join(p["text"] for p in problems)[:500])
 
         # ---- slicing: one run per plate, identical plates once
-        options = recipe.drop_twin(presets, options, reference)
-        cache_dir = store.prints_dir(self.m, pid) / "cache"
-        done, used, total = [0], set(), [1]
-        lock = threading.Lock()
+        done, total = [0], [1]
         preset_of = {key: name for key, _, name, _ in options}
         order = recipe.slice_order(options, cfg["nozzle"])
         results, failed, inflight, hashes = {}, {}, {}, {}
@@ -355,8 +465,11 @@ class Runner:
 
         def spec_of(key, ji, plates, support):
             job = jobs[ji]
+            tune = [support_tuning(pl) for pl in plates]
             proc, changed = recipe.build(presets, preset_of[key], reference, standard=key == "standard",
-                                         support=support, brim=job["brim"], overrides=overrides)
+                                         support=support, brim=job["brim"], overrides=overrides,
+                                         sparse=bool(support) and any(t[0] for t in tune),
+                                         bed_only=bool(support) and all(t[1] for t in tune))
             return proc, changed, {
                 "machine": machine, "process": proc, "filament": presets.flat("filament", job["preset"]),
                 "bed": job["bed"], "plates": [[{k: o[k] for k in ("stl", "x", "y")} for o in pl] for pl in plates]}
@@ -364,21 +477,8 @@ class Runner:
         def slice_one(key, ji, objs, support):
             """One plate at one quality -> the parsed plate (cached by content). Raises SliceError."""
             proc, _, spec = spec_of(key, ji, [objs], support)
-            h = slicer.cache_key(spec, {o["stl"]: hash_of(o["stl"]) for o in objs}, version)
-            entry = cache_dir / h
-            with lock:
-                used.add(h)
-                same = inflight.setdefault(h, threading.Lock())
             t = time.time()
-            with same:
-                try:
-                    plate, cached = json.loads((entry / "plate.json").read_text()), True
-                except (OSError, ValueError):
-                    work = rdir / f"work-{h}"
-                    plate, cached = slicer.run(spec, stl_dir, work, ctls)[0], False
-                    entry.mkdir(parents=True, exist_ok=True)
-                    (entry / "plate.json").write_text(json.dumps(plate))
-                    shutil.rmtree(work, ignore_errors=True)
+            plate, cached = cached_slice(spec, {o["stl"]: hash_of(o["stl"]) for o in objs})
             timings["slices"].append({"option": key, "parts": len(objs), "support": support,
                                       "s": round(time.time() - t, 2), "cached": cached})
             tick()
@@ -465,15 +565,23 @@ class Runner:
                             elif "support" not in low:
                                 pw.append(p["warning"])
                         warns += [f"Plate {n}: {w}" for w in pw]
+                        infos = [o["info"] for o in pl]
+                        if support:                             # the slicer can ask for supports the geometry missed
+                            infos = [{**i, "reason": i["reason"].replace("no supports", "the slicer asks for supports")}
+                                     for i in infos]
                         plates.append({"n": n, "material": job["material"], "time_s": p["time_s"],
                                        "filament_g": p["filament_g"], "filament_m": p["filament_m"],
-                                       "objects": [o["info"] for o in pl], "settings": settings, "warnings": pw})
+                                       "filament_support_g": p["filament_support_g"],
+                                       "objects": infos, "settings": settings, "warnings": pw})
                     mats.append({**job["material"], "time_s": sum(p["time_s"] for p in parsed),
                                  "filament_g": round(sum(p["filament_g"] for p in parsed), 1),
-                                 "filament_m": round(sum(p["filament_m"] for p in parsed), 2)})
+                                 "filament_m": round(sum(p["filament_m"] for p in parsed), 2),
+                                 "filament_support_g": round(sum(p["filament_support_g"] for p in parsed), 1)})
                 totals = {"time_s": sums[key][0], "filament_g": sums[key][1],
                           "filament_m": round(sum(x["filament_m"] for x in mats), 2), "plates": len(plates),
-                          "materials": mats}
+                          "filament_support_g": round(sum(x["filament_support_g"] for x in mats), 1), "materials": mats}
+                if totals["filament_support_g"] > SUPPORT_SHARE * totals["filament_g"]:
+                    warns.insert(0, f"About {totals['filament_support_g']:.0f} g of this is supports.")
                 variants[key] = {"plates": plates, "totals": totals, "warnings": warns,
                                  "summary": f"{len(plates)} plate{'s' * (len(plates) != 1)}, "
                                             f"{duration(totals['time_s'])}, {totals['filament_g']:.0f} g. {height:g} mm layers."}

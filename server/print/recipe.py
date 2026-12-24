@@ -115,7 +115,7 @@ ALLOWED = {
     **{k: _f(100, 20000) for k in ("default_acceleration", "outer_wall_acceleration", "top_surface_acceleration",
                                    "initial_layer_acceleration", "travel_acceleration")},
     "enable_support": _BOOL, "support_type": _c("tree(auto)", "normal(auto)"), "support_threshold_angle": _i(0, 90),
-    "support_on_build_plate_only": _BOOL, "support_top_z_distance": _f(0, 1), "support_interface_top_layers": _i(0, 10),
+    "support_on_build_plate_only": _BOOL, "support_base_pattern_spacing": _f(0.5, 10), "support_top_z_distance": _f(0, 1), "support_interface_top_layers": _i(0, 10),
     "brim_type": _c("auto_brim", "outer_only", "inner_only", "outer_and_inner", "no_brim", "brim_ears"),
     "brim_width": _f(0, 20), "brim_object_gap": _f(0, 2),
     "seam_position": _c("nearest", "aligned", "back", "random"),
@@ -173,7 +173,8 @@ def _like(base_value, value):
 
 
 # ------------------------------------------------------------------ the process preset
-def build(presets, preset_name, reference, *, standard, support, brim, overrides=None):
+def build(presets, preset_name, reference, *, standard, support, brim, overrides=None,
+          sparse=False, bed_only=False):
     """-> (flat process preset, changed keys). standard: the untouched reference preset (still with the job's supports,
     brim and overrides, so the options stay comparable)."""
     d = presets.flat("process", preset_name)
@@ -187,6 +188,10 @@ def build(presets, preset_name, reference, *, standard, support, brim, overrides
     if support:
         d.update(enable_support="1", support_type=f"{'normal' if support == 'normal' else 'tree'}(auto)",
                  support_interface_top_layers="2")
+        if sparse:
+            d["support_base_pattern_spacing"] = _like(d.get("support_base_pattern_spacing"), "5")
+        if bed_only:
+            d["support_on_build_plate_only"] = _like(d.get("support_on_build_plate_only"), "1")
     if brim:
         d.update(brim_type="outer_only", brim_width="5")
     for k, v in (overrides or {}).items():
@@ -194,6 +199,10 @@ def build(presets, preset_name, reference, *, standard, support, brim, overrides
         d[k] = _like(d.get(k), v)
     changed = sorted(k for k in d if d[k] != base.get(k))
     return d, changed
+
+
+def recipe_on(v):
+    return str(first(v)) == "1"
 
 
 def explain(d, *, height, support, support_parts, brim, brim_why, overrides, option_key, recommended):
@@ -222,7 +231,11 @@ def explain(d, *, height, support, support_parts, brim, brim_why, overrides, opt
     normal = str(first(d.get("support_type"))).startswith("normal")
     why = f"Overhangs on {', '.join(support_parts)}." if support_parts else "The slicer found areas that would print in the air."
     if normal:
-        why += " Normal supports: tree supports take far too long to calculate on parts this large."
+        why += " Normal supports: quicker to print or to calculate than tree supports here."
+    if str(first(d.get("support_base_pattern_spacing"))) == "5":
+        why += " Their inside is printed sparser (5 mm lines) to save material."
+    if recipe_on(d.get("support_on_build_plate_only")):
+        why += " They stand on the bed only, so they leave no marks on the part."
     out.append({"label": "Supports", "value": ("normal supports" if normal else "tree supports") if on else "off",
                 "why": why if on else "Nothing overhangs too far."})
     brim_on = first(d.get("brim_type")) not in (None, "no_brim", "auto_brim")

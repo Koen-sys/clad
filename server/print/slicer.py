@@ -4,6 +4,7 @@
 
 Numbers come from slicing ONE plate per run (a many-plate run needs far more memory, and plates are cached one by one);
 the project to download is a run over all plates of a material without --slice (a few seconds at most)."""
+import contextlib
 import hashlib
 import json
 import os
@@ -89,7 +90,7 @@ def file_hash(path):
 
 def cache_key(job, hashes, version):
     plates = [[[hashes[o["stl"]], o["x"], o["y"]] for o in pl] for pl in job["plates"]]
-    blob = json.dumps([version, job["machine"], job["process"], job["filament"], job["bed"], plates], sort_keys=True)
+    blob = json.dumps([2, version, job["machine"], job["process"], job["filament"], job["bed"], plates], sort_keys=True)
     return hashlib.sha256(blob.encode()).hexdigest()[:32]
 
 
@@ -119,6 +120,35 @@ def _plate_extras(path):
     return out
 
 
+def support_share(path):
+    """The part of the extruded filament of a sliced project's (one plate) G-code that is support."""
+    total = support = 0.0
+    with zipfile.ZipFile(path) as z:
+        names = [n for n in z.namelist() if re.fullmatch(r"Metadata/plate_\d+\.gcode", n)]
+        for name in names:
+            if z.getinfo(name).file_size > 1 << 30:
+                continue
+            is_support = False
+            with z.open(name) as f:
+                for line in f:
+                    if line.startswith((b"; FEATURE:", b"; CHANGE_LAYER")):
+                        if line[2] == 70:                           # "F"EATURE
+                            is_support = line[11:].strip().startswith(b"Support")
+                        continue
+                    if line[:2] not in (b"G1", b"G2", b"G3"):
+                        continue
+                    code = line.split(b";", 1)[0]
+                    i = code.find(b" E")
+                    if i < 0 or not (b" X" in code or b" Y" in code or b" I" in code):
+                        continue
+                    e = float(code[i + 2:].split(None, 1)[0])
+                    if e > 0:                                       # relative E (M83), as Studio writes it
+                        total += e
+                        if is_support:
+                            support += e
+    return support / total if total else 0.0
+
+
 def parse(out_dir, job):
     """result.json + out.3mf -> [{time_s, filament_g, filament_m, warning, bboxes}] per plate, in the job's plate order."""
     res = sandbox.read_json(out_dir / "result.json", 32 << 20)
@@ -128,6 +158,7 @@ def parse(out_dir, job):
     if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_3MF:
         raise SliceError("the slicer's project file is not usable")
     extras = _plate_extras(f)
+    share = support_share(f) if len(job["plates"]) == 1 else 0.0
     out = []
     for n in range(1, len(job["plates"]) + 1):
         p = by_id.get(n)
@@ -135,7 +166,9 @@ def parse(out_dir, job):
             raise SliceError(f"the slicer left plate {n} out")
         out.append({"time_s": int(round(float(p.get("total_predication") or p.get("main_predication") or 0))),
                     "filament_g": round(sum(float(x.get("total_used_g") or 0) for x in p.get("filaments") or []), 1),
-                    "filament_m": extras.get(n, (0, 0))[0], "warning": str(p.get("warning_message") or "")[:400],
+                    "filament_m": extras.get(n, (0, 0))[0],
+                    "filament_support_g": round(share * sum(float(x.get("total_used_g") or 0)
+                                                            for x in p.get("filaments") or []), 1), "warning": str(p.get("warning_message") or "")[:400],
                     "bboxes": [o.get("bbox") for o in p.get("objects") or []]})
     return out
 
@@ -155,7 +188,38 @@ def error_text(res, out_dir):
     return msg[:300]
 
 
+_alone = threading.Lock()
+
+
+@contextlib.contextmanager
+def room(alone):
+    """One slicer slot, or all of them (for a plate that needs the memory to itself)."""
+    s = slots()
+    if not alone:
+        with s:
+            yield
+        return
+    with _alone:
+        for _ in range(parallel()):
+            s.acquire()
+        try:
+            yield
+        finally:
+            for _ in range(parallel()):
+                s.release()
+
+
 def run(job, stl_dir, out_dir, ctls, slice_it=True):
+    """_run; a plate that ran out of memory gets one more try with no other slicer beside it and a higher cap."""
+    try:
+        return _run(job, stl_dir, out_dir, ctls, slice_it, env_int("CLAD_SLICE_MEM_MB", 3072))
+    except SliceError as err:
+        if "out of memory" not in str(err):
+            raise
+        return _run(job, stl_dir, out_dir, ctls, slice_it, env_int("CLAD_SLICE_MEM_RETRY_MB", 4608), alone=True)
+
+
+def _run(job, stl_dir, out_dir, ctls, slice_it, mem_mb, alone=False):
     """job: {machine, process, filament (flat presets), bed, plates: [[{stl, x, y}]]}. Writes out.3mf into out_dir
     and returns the parsed plates (slice_it) or None (only the project file)."""
     root = profiles.slicer_dir()
@@ -171,11 +235,11 @@ def run(job, stl_dir, out_dir, ctls, slice_it=True):
             "--export-3mf", OUT, "--outputdir", d]
     timeout = env_int("CLAD_SLICE_TIMEOUT", 900)
     libs = ":".join(str(x) for x in (root / "app" / "bin", root / "libs"))
-    with slots():
+    with room(alone):
         ctl = ctls.new()
         try:
             res = sandbox.run(["server.print.slicer"], rw_dir=out_dir, ro_paths=[stl_dir, "/etc/fonts", "/var/cache/fontconfig"],
-                              timeout=timeout, mem_mb=env_int("CLAD_SLICE_MEM_MB", 3072), cpu_s=timeout * 8, cpu_pct=cpu_pct(),
+                              timeout=timeout, mem_mb=mem_mb, cpu_s=timeout * 8, cpu_pct=cpu_pct(),
                               exec_cmd=argv, exec_paths=[root], exec_env={"LD_LIBRARY_PATH": libs, "LC_ALL": "C"}, ctl=ctl)
         finally:
             ctls.done(ctl)

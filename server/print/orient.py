@@ -15,6 +15,8 @@ BED_EPS = 0.05                  # mm: a triangle this close to z = 0 and facing 
 STAIR_MIN, STAIR_MAX = 1.5, 60.0        # degrees from flat: upward surfaces in this range show steps
 OVERHANG_NZ = -math.cos(math.radians(45.0))
 PATCH_AREA, PATCH_SPAN = 60.0, 8.0      # mm2 / mm: a smaller overhang patch prints (bridges, hole roofs)
+SAMPLES = 1000            # points under the overhangs for the support volume
+GRID = 32
 MARGIN, GAP, BRIM_GAP = 5.0, 6.0, 12.0  # mm: from the bed edge, between parts, between parts with a brim
 
 
@@ -91,6 +93,9 @@ class Mesh:
         self.area = ln / 2
         self.normal = cr / np.maximum(ln, 1e-30)[:, None]
         self.adj = _adjacency(self.f)
+        t = self.v[self.f] - self.v[self.f].reshape(-1, 3).mean(axis=0)
+        signed = float(np.einsum("ij,ij->i", t[:, 0], np.cross(t[:, 1], t[:, 2])).sum()) / 6
+        self.volume = max(abs(signed), 1000.0)                  # mm3; the size of supports is judged against it
 
 
 def _adjacency(f):
@@ -123,6 +128,57 @@ def _patches(mesh, mask, v):
     return total, count
 
 
+def support_estimate(v, faces, over, area, nz, size):
+    """(volume mm3, projected area mm2 that stands on the part itself) of the space under the overhang triangles:
+    straight down to the next surface of the part, else to the bed. Sampled; deterministic."""
+    idx = np.flatnonzero(over)
+    weight = area[idx] * -nz[idx]                                  # area seen from below
+    total = float(weight.sum())
+    if total <= 0:
+        return 0.0, 0.0
+    rng = np.random.default_rng(1)
+    at = (np.arange(SAMPLES) + 0.5) / SAMPLES * total
+    tri = v[faces[idx[np.minimum(np.searchsorted(np.cumsum(weight), at), len(idx) - 1)]]]
+    a, b = rng.random(SAMPLES), rng.random(SAMPLES)
+    flip = a + b > 1
+    a[flip], b[flip] = 1 - a[flip], 1 - b[flip]
+    q = tri[:, 0] + a[:, None] * (tri[:, 1] - tri[:, 0]) + b[:, None] * (tri[:, 2] - tri[:, 0])
+
+    # triangles into a grid over XY, so that each sample is only tested against the ones above its cell
+    t = v[faces]
+    A, B, C = t[:, 0], t[:, 1], t[:, 2]
+    den = (B[:, 1] - C[:, 1]) * (A[:, 0] - C[:, 0]) + (C[:, 0] - B[:, 0]) * (A[:, 1] - C[:, 1])
+    keep = np.flatnonzero(np.abs(den) > 1e-9)
+    step = np.maximum(np.asarray(size[:2]), 1e-6) / GRID
+    cell = lambda p: np.clip((p / step).astype(np.int64), 0, GRID - 1)
+    lo, hi = cell(t[keep, :, :2].min(axis=1)), cell(t[keep, :, :2].max(axis=1))
+    wide = hi - lo + 1
+    count = wide[:, 0] * wide[:, 1]
+    owner = np.repeat(np.arange(len(keep)), count)
+    k = np.arange(count.sum()) - np.repeat(np.cumsum(count) - count, count)
+    cells = (lo[owner, 0] + k % wide[owner, 0]) * GRID + lo[owner, 1] + k // wide[owner, 0]
+    order = np.argsort(cells, kind="stable")
+    cells, tris = cells[order], keep[owner[order]]
+    qc = cell(q[:, :2])
+    qc = qc[:, 0] * GRID + qc[:, 1]
+    floor = np.zeros(SAMPLES)
+    for c in np.unique(qc):
+        s = np.flatnonzero(qc == c)
+        i = tris[np.searchsorted(cells, c):np.searchsorted(cells, c, "right")]
+        if not len(i):
+            continue
+        x, y = q[s, 0, None], q[s, 1, None]
+        l1 = ((B[i, 1] - C[i, 1]) * (x - C[i, 0]) + (C[i, 0] - B[i, 0]) * (y - C[i, 1])) / den[i]
+        l2 = ((C[i, 1] - A[i, 1]) * (x - C[i, 0]) + (A[i, 0] - C[i, 0]) * (y - C[i, 1])) / den[i]
+        l3 = 1 - l1 - l2
+        z = l1 * A[i, 2] + l2 * B[i, 2] + l3 * C[i, 2]
+        inside = (l1 >= -1e-9) & (l2 >= -1e-9) & (l3 >= -1e-9) & (z < q[s, 2, None] - 0.05)
+        floor[s] = np.where(inside, z, 0.0).max(axis=1)
+    height = np.maximum(q[:, 2] - floor, 0.0)
+    on_part = float(((floor >= 0.3) & (height >= 0.3)).mean()) * total
+    return float(height.mean()) * total, on_part
+
+
 def evaluate(mesh, R):
     """The score terms of one pose. -> dict with R, offset (part mesh -> pose with its bbox corner at 0), size."""
     v = mesh.v @ R.T
@@ -140,18 +196,21 @@ def evaluate(mesh, R):
     over_mask = (nz < OVERHANG_NZ) & ~bed
     over = float(mesh.area[over_mask].sum())
     support, patches = _patches(mesh, over_mask, v)
+    volume, on_part = support_estimate(v, mesh.f, over_mask, mesh.area, nz, size) if patches else (0.0, 0.0)
     contact = float(mesh.area[bed].sum())
     footprint = max(float(size[0] * size[1]), 1e-6)
     slender = float(size[2] / math.sqrt(max(contact, 1.0)))
     score = (6.0 * stair / total + 4.0 * support / total + 1.0 * over / total
              - 0.6 * min(contact / footprint, 1.0) - 0.4 * min(contact / total, 0.5)
              + 0.1 * min(slender, 10.0) + 0.15 * size[2] / max(float(size.max()), 1e-6))
+    score += 2.0 * min(volume / mesh.volume, 3.0)     # the material and time the supports cost
     if contact < 30.0:
         score += 1.0                                # nothing to stick to
     return {"R": R, "lo": lo, "size": [float(x) for x in size], "score": float(score),
             "terms": {"stair_mm2": round(stair, 1), "overhang_mm2": round(over, 1), "support_mm2": round(support, 1),
-                      "contact_mm2": round(contact, 1), "height_mm": round(float(size[2]), 1)},
-            "needs_support": patches > 0, "tall": bool(size[2] > 2.5 * math.sqrt(max(contact, 1.0)) and size[2] > 25),
+                      "contact_mm2": round(contact, 1), "height_mm": round(float(size[2]), 1),
+                      "support_cm3": round(volume / 1000, 1), "support_on_part_mm2": round(on_part, 1)},
+            "needs_support": patches > 0, "firm": contact >= min(MIN_CONTACT, 0.02 * total), "tall": bool(size[2] > 2.5 * math.sqrt(max(contact, 1.0)) and size[2] > 25),
             "small_foot": contact < 150.0 and size[2] > 15}
 
 
@@ -165,27 +224,108 @@ def fits(size, bed):
 def candidates(vertices, faces, bed):
     """All poses, best first; the ones that fit the bed come before those that do not. n = stable number (1-based)."""
     mesh = Mesh(vertices, faces)
-    downs = [np.array([0.0, 0.0, -1.0])]
     used = mesh.v[np.unique(mesh.f)]
-    downs += [d for d in directions(used) if d @ downs[0] < 0.995]
+    # the six axis poses exactly (as modelled first), then the flat faces of the hull that are not one of them
+    axes = [np.array(d, float) for d in ((0, 0, -1), (0, 0, 1), (1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0))]
+    downs = axes + [d for d in directions(used) if max(d @ a for a in axes) < 1 - 1e-6]
     out = []
     for i, d in enumerate(downs):
         R = rotation_to_down(d)
-        yaw = best_yaw((used @ R.T)[:, :2]) if i else 0.0
+        yaw = best_yaw((used @ R.T)[:, :2]) if i >= len(axes) else 0.0
         e = evaluate(mesh, rot_z(yaw) @ R)
-        if not i and not fits(e["size"], bed):
+        if i < len(axes) and not fits(e["size"], bed):
             e = evaluate(mesh, rot_z(best_yaw((used @ R.T)[:, :2])) @ R)
         e.update(n=i + 1, down=[round(float(x), 3) for x in d], modelled=i == 0, fits=fits(e["size"], bed))
         out.append(e)
-    out.sort(key=lambda e: (not e["fits"], round(e["score"], 3), not e["modelled"]))
+    out.sort(key=lambda e: (not e["fits"], not e["firm"], round(e["score"], 3), not e["modelled"]))
     return out
 
 
-def reason(c, cands):
+# ------------------------------------------------------------------ measured poses (the slicer's numbers)
+MAX_TRIALS = 4
+TRIAL_CM3 = 30.0          # estimated support volume from which the slicer is asked
+SPARSE_CM3 = 200.0        # from here the support base is printed sparser
+HOUR_G = 25.0             # one hour of printing counts like 25 g of filament
+COMPARABLE = 1.15         # up to 15 % more cost is paid for clearly fewer visible steps
+STEPS_MM2 = 2000.0        # differences in stair-stepping area below this do not show much
+MIN_CONTACT = 200.0       # mm2 (or 2 % of a small part's surface) on the bed that count as resting on a face
+
+
+def stands(c):
+    """It rests on a real face, not on an edge or a few points."""
+    return c["firm"]
+
+
+def trial_poses(cands, want=None):
+    """Up to MAX_TRIALS different fitting poses worth measuring: the asked one, the best score, as modelled, the
+    least support, the fewest steps, then the next best scores. Only poses that rest on a face, if there are any."""
+    fit = [c for c in cands if c["fits"]]
+    if not fit:
+        return []
+    firm = [c for c in fit if stands(c)] or fit
+    order = ([c for c in fit if c["n"] == want] + firm[:1] + [c for c in firm if c["modelled"]]
+             + [min(firm, key=lambda c: (c["terms"]["support_cm3"], c["score"])),
+                min(firm, key=lambda c: (c["terms"]["stair_mm2"], c["score"]))] + firm)
+    out = []
+    for c in order:
+        if len(out) < MAX_TRIALS and not any(c is x or np.dot(c["down"], x["down"]) > 0.995 for x in out):
+            out.append(c)
+    return out
+
+
+def cost(m):
+    return m["filament_g"] + HOUR_G * m["time_s"] / 3600
+
+
+def choose(measured):
+    """[(candidate, {filament_g, support_g, time_s})] -> the candidate to print. Visible quality first: a pose with
+    much more stair-stepping than the best one is out, however cheap. Then the cheapest, unless one that costs at most
+    15 % more shows clearly fewer steps."""
+    def steps(x):
+        return x[0]["terms"]["stair_mm2"]
+
+    pool = [x for x in measured if stands(x[0])] or measured
+    least = min(map(steps, pool))
+    pool = [x for x in pool if steps(x) <= least * 1.5 + STEPS_MM2]
+    cheap = min(pool, key=lambda x: cost(x[1]))
+    cleaner = [x for x in pool if cost(x[1]) <= COMPARABLE * cost(cheap[1])
+               and steps(x) * 1.25 + STEPS_MM2 < steps(cheap)]
+    return min(cleaner, key=lambda x: (steps(x), cost(x[1])))[0] if cleaner else cheap[0]
+
+
+def pose_name(c):
+    z = c["down"][2]
+    if c["modelled"]:
+        return "as modelled"
+    return "upside down" if z > 0.9 else "standing on a side" if abs(z) < 0.35 else "tilted"
+
+
+def compare(c, measured):
+    """What the measurement says about choosing c, as the end of a sentence."""
+    mine = next(m for x, m in measured if x is c)
+    others = [(x, m) for x, m in measured if x is not c]
+    if not others:
+        return ""
+    x, m = min(others, key=lambda i: cost(i[1]))
+    for key, unit, what in (("support_g", "g", "support"), ("filament_g", "g", "filament")):
+        if m[key] - mine[key] >= 10:
+            return f"needs {m[key] - mine[key]:.0f} {unit} less {what} than {pose_name(x)}"
+    if m["time_s"] - mine["time_s"] >= 900:
+        return f"prints {(m['time_s'] - mine['time_s']) / 3600:.1f} h faster than {pose_name(x)}"
+    if c["terms"]["stair_mm2"] < x["terms"]["stair_mm2"]:
+        return f"shows fewer layer steps than {pose_name(x)} for about the same material and time"
+    return f"costs about the same as {pose_name(x)}"
+
+
+def reason(c, cands, measured=None):
     """One sentence in plain words."""
     t = c["terms"]
     where = "as it was modelled" if c["modelled"] else "turned onto a flat face"
     facts = []
+    if measured and any(x is c for x, _ in measured):
+        said = compare(c, measured)
+        if said:
+            facts.append(said)
     if t["stair_mm2"] < 20:
         facts.append("no shallow slopes that would show steps")
     elif t["stair_mm2"] <= min(x["terms"]["stair_mm2"] for x in cands if x["fits"]) * 1.2 + 20:

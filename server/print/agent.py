@@ -49,8 +49,13 @@ def brief(con, p, r):
         for c in shown:
             t = c["terms"]
             lines.append(f"    orient {c['n']}{' (chosen)' if c is cur else ''}{' (modelled)' if c['modelled'] else ''}: "
-                         f"score {c['score']}, stairs {t['stair_mm2']:g}, support {t['support_mm2']:g}, "
+                         f"score {c['score']}, stairs {t['stair_mm2']:g}, support {t['support_mm2']:g} mm2 / "
+                         f"{t.get('support_cm3', 0):g} cm3 under it, "
                          f"contact {t['contact_mm2']:g} mm2, height {t['height_mm']:g} mm, down {c['down']}")
+            m = c.get("measured")
+            if m:
+                lines.append(f"      measured alone at 0.20: {m['filament_g']:g} g ({m['support_g']:g} g {m['support']} "
+                             f"support), {m['time_s'] / 3600:.2f} h")
     lines.append("options:")
     for o in j["options"]:
         mark = " <- chosen" if o["key"] == j["chosen"] else ""

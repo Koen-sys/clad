@@ -119,3 +119,56 @@ def test_keep_newest_jobs_and_cascade(appmod, service):
     with appmod.db() as con:
         assert con.execute("SELECT COUNT(*) FROM print_jobs WHERE project_id=?", (pid,)).fetchone()[0] == 0
     assert not store.prints_dir(appmod, pid).exists()
+
+
+def test_axis_poses_are_always_candidates():
+    cands = orient.candidates(*(lambda m: (m.vertices, m.faces))(trimesh.creation.box((30, 20, 10))), BED)
+    downs = [tuple(c["down"]) for c in cands]
+    for axis in ((0, 0, -1), (0, 0, 1), (1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0)):
+        assert axis in downs
+
+
+def test_support_volume_goes_down_to_the_part_below():
+    def slab(z0, z1):
+        return trimesh.creation.box((40, 40, z1 - z0)).apply_translation((20, 20, (z0 + z1) / 2))
+
+    def volume(*boxes):
+        mesh = trimesh.util.concatenate(boxes)
+        v, faces = np.asarray(mesh.vertices), np.asarray(mesh.faces)
+        m = orient.Mesh(v, faces)
+        over = (m.normal[:, 2] < -0.7) & (v[faces, 2].max(axis=1) > 0.05)
+        return orient.support_estimate(v, faces, over, m.area, m.normal[:, 2], v.max(axis=0))
+
+    alone, on_part = volume(slab(20, 22))
+    assert alone == pytest.approx(40 * 40 * 20, rel=0.02) and on_part == 0
+    stacked, on_part = volume(slab(0, 2), slab(20, 22))
+    assert stacked == pytest.approx(40 * 40 * 18, rel=0.02) and on_part == pytest.approx(1600, rel=0.02)
+
+
+def _pose(n, stair, contact=1000.0):
+    return {"n": n, "modelled": n == 1, "firm": contact >= 200, "down": [0, 0, -1], "terms": {"stair_mm2": stair, "contact_mm2": contact}}
+
+
+def _got(grams, hours=10.0):
+    return {"filament_g": grams, "support_g": 0.0, "time_s": hours * 3600}
+
+
+def test_the_measured_choice_puts_visible_quality_first():
+    tilted, flat, side = _pose(3, 37000, 0.0), _pose(1, 6500), _pose(2, 4500)
+    # much cheaper but on an edge: out; the two others differ too little in steps to pay for it
+    assert orient.choose([(flat, _got(787)), (side, _got(810)), (tilted, _got(500))]) is flat
+    stepped = _pose(4, 30000)
+    assert orient.choose([(flat, _got(787)), (stepped, _got(300))]) is flat
+    cleaner = _pose(5, 3000)
+    assert orient.choose([(flat, _got(787)), (cleaner, _got(820))]) is cleaner
+    assert orient.choose([(flat, _got(400)), (cleaner, _got(820))]) is flat
+    assert "less filament" in orient.compare(flat, [(flat, _got(400)), (cleaner, _got(820))])
+
+
+def test_support_share_of_the_gcode(tmp_path):
+    path = tmp_path / "a.3mf"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("Metadata/plate_1.gcode", "; FEATURE: Outer wall\nG1 X1 Y1 E3\nG1 E-2\nG1 E2\n"
+                   "; FEATURE: Support\nG1 X2 E.5 ; go\n; FEATURE: Support interface\nG3 X1 I1 E0.5\n"
+                   "; FEATURE: Inner wall\nG1 X3 Y3\n")
+    assert slicer.support_share(path) == pytest.approx(0.25)

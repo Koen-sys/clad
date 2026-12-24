@@ -83,7 +83,7 @@
    },
    "time_s": 16380,
    "filament_g": 142.3,
-   "filament_m": 47.7,
+   "filament_m": 47.7, "filament_support_g": 0.0,
    "objects": [
     {
      "part": "bracket",
@@ -271,7 +271,7 @@
    },
    "time_s": 5400,
    "filament_g": 38.6,
-   "filament_m": 12.6,
+   "filament_m": 12.6, "filament_support_g": 0.0,
    "objects": [
     {
      "part": "clip",
@@ -341,7 +341,7 @@
  "totals": {
   "time_s": 21780,
   "filament_g": 180.9,
-  "filament_m": 60.3,
+  "filament_m": 60.3, "filament_support_g": 0.0,
   "plates": 2,
   "materials": [
    {
@@ -350,7 +350,7 @@
     "type": "PLA",
     "time_s": 16380,
     "filament_g": 142.3,
-    "filament_m": 47.7
+    "filament_m": 47.7, "filament_support_g": 0.0
    },
    {
     "key": "Bambu PETG HF",
@@ -358,7 +358,7 @@
     "type": "PETG",
     "time_s": 5400,
     "filament_g": 38.6,
-    "filament_m": 12.6
+    "filament_m": 12.6, "filament_support_g": 0.0
    }
   ]
  },
