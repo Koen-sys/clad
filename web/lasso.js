@@ -326,7 +326,7 @@ export function createLasso(ctx) {
   const api = { get armed() { return armed; }, get active() { return !!drag?.active; }, last: null };
 
   const cursor = () => { canvas.style.cursor = armed || drag?.active ? 'crosshair' : ctx.measuring() ? 'crosshair' : ''; };
-  const dialogOpen = () => !!document.querySelector('.dlg, .snip-ov, #lightbox:not([hidden]), #busy:not([hidden])');
+  const dialogOpen = () => !!document.querySelector('.dlg, .toolsback:not([hidden]), .snip-ov, #lightbox:not([hidden]), #busy:not([hidden])');
   const allowed = () => (ctx.view() === 'part' || ctx.view() === 'asm') && !ctx.measuring() && !dialogOpen();
   function hide() { svg.style.display = 'none'; path.setAttribute('d', ''); document.body.classList.remove('lassoing'); }
   function reset() { armed = false; drag = null; hide(); cursor(); }

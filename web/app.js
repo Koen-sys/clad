@@ -1523,6 +1523,6 @@ for (const [btn, inp] of [['#importbtn', '#importfile'], ['#importplate', '#impo
 }
 
 addEventListener('hashchange', route);
-window.CladApp = { S, C, api, addCommentImages, imgError, fileToUrl, thumbsHtml, zoomable, pollProject, pollChat, toast, esc, ago, setWork, xhrPost, busy, loadComments, focusComment, repaint: () => { paint(); renderComments(); }, setTab, selTexts, clickComment, selOut, describe };   // for live.js (contract 6)
+window.CladApp = { S, C, api, runCheck, addCommentImages, imgError, fileToUrl, thumbsHtml, zoomable, pollProject, pollChat, toast, esc, ago, setWork, xhrPost, busy, loadComments, focusComment, repaint: () => { paint(); renderComments(); }, setTab, selTexts, clickComment, selOut, describe };   // for live.js (contract 6)
 route(); resize(); loop();
 window.CLAD = { renderer, paint, pick, S, hl, world, asmRecs, camera, nav: controls, section, asmMove, profile, lasso, shownMeshes, overlay, scene, setView, pickMeasure, instRec, toScreen: (x, y, z) => { const r = canvas.getBoundingClientRect(); const [px, py] = project([x, y, z], r); return [r.left + px, r.top + py]; } };

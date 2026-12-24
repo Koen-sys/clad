@@ -1,23 +1,13 @@
 import { icon } from './icons.js';
-// Snip: capture a user-preset box of the 3D view as a PNG "screenshot" and attach it to the chat composer.
-// Shortcut: C (Shift+C redraws the box). The box is remembered per project (fractions of the viewer size).
+// Snip: draw a box on the 3D view, capture it as a PNG "screenshot" and attach it to the chat composer.
+// Shortcut: C. Every snip starts with an empty editor, so the box is drawn new each time.
 // Chat attachment goes through CladAccount.addImages (newproject.js); the render comes from window.CLAD.
 const $ = s => document.querySelector(s);
 const MIN = 24;                                     // minimum box edge, CSS px
-const key = () => 'clad.snip.' + (window.CLAD?.S?.project?.slug || '');
-const load = () => { try { const b = JSON.parse(localStorage.getItem(key())); return b && [b.x, b.y, b.w, b.h].every(Number.isFinite) ? b : null; } catch { return null; } };
-const save = b => { try { localStorage.setItem(key(), JSON.stringify(b)); } catch {} };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const canvas = () => $('#c');
 const inView = () => !$('#proj').hidden && window.CLAD && ['part', 'asm'].includes(window.CLAD.S.view) && canvas().clientWidth > 0;
 const toast = (m, bad) => window.CladApp?.toast(m, bad !== false);
-
-// preset (fractions) <-> pixel box clamped to the current viewer size
-function pxBox(f, W, H) {
-  const w = clamp(f.w * W, Math.min(MIN, W), W), h = clamp(f.h * H, Math.min(MIN, H), H);
-  return { x: clamp(f.x * W, 0, W - w), y: clamp(f.y * H, 0, H - h), w, h };
-}
-const toFrac = (b, W, H) => ({ x: b.x / W, y: b.y / H, w: b.w / W, h: b.h / H });
 
 // ---------------------------------------------------------------- capture
 function cssPx(v) { const n = parseFloat(v); return Number.isFinite(n) ? n : 0; }
@@ -55,14 +45,13 @@ function drawEl(ctx, root, ox, oy) {
   ctx.restore();
 }
 
-// Capture a CSS-pixel box (relative to the canvas) -> PNG blob. box = null: the whole view.
+// Capture a CSS-pixel box (relative to the canvas) -> PNG blob.
 export async function capture(box) {
   const C = window.CLAD, cv = canvas(), rect = cv.getBoundingClientRect();
   C.S.hover = null; try { C.paint?.(); } catch {}
   C.renderer.render(C.scene, C.camera);                      // fresh frame; copied below in the same task
   const sx = cv.width / rect.width, sy = cv.height / rect.height;
-  const b = box || { x: 0, y: 0, w: rect.width, h: rect.height };
-  const px = Math.round(b.x * sx), py = Math.round(b.y * sy), pw = Math.max(1, Math.round(b.w * sx)), ph = Math.max(1, Math.round(b.h * sy));
+  const px = Math.round(box.x * sx), py = Math.round(box.y * sy), pw = Math.max(1, Math.round(box.w * sx)), ph = Math.max(1, Math.round(box.h * sy));
   const out = document.createElement('canvas'); out.width = pw; out.height = ph;
   const ctx = out.getContext('2d');
   ctx.drawImage(cv, px, py, pw, ph, 0, 0, pw, ph);
@@ -117,7 +106,7 @@ async function snipNow(box) {
 // ---------------------------------------------------------------- box editor
 let ov = null;
 function closeEditor() { ov?.remove(); ov = null; $('#snipbtn')?.classList.remove('on'); }
-function openEditor(start) {
+function openEditor() {
   closeEditor();
   const cv = canvas(); $('#snipbtn').classList.add('on');
   ov = document.createElement('div'); ov.className = 'snip-ov';
@@ -128,14 +117,13 @@ function openEditor(start) {
   cv.parentElement.appendChild(ov);
   const W = () => ov.clientWidth, H = () => ov.clientHeight;
   const boxEl = ov.querySelector('.sn-box'), sizeEl = ov.querySelector('.sn-size'), acts = ov.querySelector('.sn-acts');
-  let box = start ? pxBox(start, W(), H()) : null, drag = null;
+  let box = null, drag = null;
   const paint = () => {
     boxEl.hidden = !box; if (!box) return;
     Object.assign(boxEl.style, { left: box.x + 'px', top: box.y + 'px', width: box.w + 'px', height: box.h + 'px' });
     const sc = cv.width / cv.clientWidth; sizeEl.textContent = `${Math.round(box.w * sc)} × ${Math.round(box.h * sc)} px`;
     sizeEl.classList.toggle('in', box.y < 30); acts.classList.toggle('up', box.y + box.h > H() - 44); acts.classList.toggle('in', box.y + box.h > H() - 44 && box.y < 44);
   };
-  paint();
   const pt = e => { const r = ov.getBoundingClientRect(); return [clamp(e.clientX - r.left, 0, r.width), clamp(e.clientY - r.top, 0, r.height)]; };
   ov.onpointerdown = e => {
     if (e.target.closest('.sn-acts')) return;
@@ -164,7 +152,7 @@ function openEditor(start) {
   };
   const confirm = () => {
     if (!box || box.w < MIN || box.h < MIN) return toast('Drag a rectangle over the view first');
-    const b = { ...box }; save(toFrac(b, W(), H())); closeEditor(); snipNow(b);
+    const b = { ...box }; closeEditor(); snipNow(b);
   };
   ov.querySelector('[data-a=ok]').onclick = confirm;
   ov.querySelector('[data-a=cancel]').onclick = closeEditor;
@@ -178,31 +166,20 @@ addEventListener('keydown', e => {
 addEventListener('hashchange', closeEditor);
 new ResizeObserver(() => { if (ov) { const cv = canvas(); Object.assign(ov.style, { width: cv.offsetWidth + 'px', height: cv.offsetHeight + 'px' }); } }).observe($('#viewport'));
 
-// ---------------------------------------------------------------- button, menu, shortcut
-function snip({ redraw = false, full = false } = {}) {
+// ---------------------------------------------------------------- button, shortcut
+function snip() {
   if (!inView()) return;
-  if (full) { closeEditor(); return snipNow(null); }
-  if (ov && !redraw) { return closeEditor(); }
-  const f = load();
-  if (redraw || !f) return openEditor(null);
-  const r = canvas().getBoundingClientRect();
-  snipNow(pxBox(f, r.width, r.height));
+  if (ov) closeEditor(); else openEditor();
 }
 const CAM = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
 const seg = document.createElement('div'); seg.className = 'seg'; seg.id = 'snipseg';
-seg.innerHTML = `<button id="snipbtn" title="Snip (C): screenshot of your preset box to the open comment, else to the chat. Shift+click redraws the box">${CAM}Snip</button><button id="snipmore" title="Snip options" aria-haspopup="true">${icon('down')}</button>`;
+seg.innerHTML = `<button id="snipbtn" title="Snip (C): draw a box, the screenshot goes to the open comment, else to the chat">${CAM}Snip</button>`;
 $('#toolbar').appendChild(seg);
-const menu = document.createElement('div'); menu.className = 'snipmenu'; menu.hidden = true;
-menu.innerHTML = '<button data-a="redraw">Redraw box</button><button data-a="full">Full view</button>';
-document.body.appendChild(menu);
-$('#snipbtn').onclick = e => snip({ redraw: e.shiftKey });
-$('#snipmore').onclick = e => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); menu.style.left = Math.min(r.left, innerWidth - 150) + 'px'; menu.style.top = r.bottom + 4 + 'px'; menu.hidden = !menu.hidden; };
-menu.onclick = e => { const a = e.target.dataset.a; if (!a) return; menu.hidden = true; snip(a === 'full' ? { full: true } : { redraw: true }); };
-addEventListener('pointerdown', e => { if (!menu.hidden && !e.target.closest('.snipmenu,#snipmore')) menu.hidden = true; });
+$('#snipbtn').onclick = snip;
 addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey || e.key.toLowerCase() !== 'c' || ov) return;
   if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '') || document.activeElement?.isContentEditable) return;
   if (!inView()) return;
-  e.preventDefault(); snip({ redraw: e.shiftKey });
+  e.preventDefault(); snip();
 });
-window.CladSnip = { capture, snip, load, save, last: null };
+window.CladSnip = { capture, snip, last: null };

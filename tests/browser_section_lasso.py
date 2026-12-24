@@ -494,8 +494,7 @@ with sync_playwright() as p:
         pg.keyboard.press("m")
         # snip
         clear()
-        pg.click("#snipmore")
-        pg.click(".snipmenu [data-a=redraw]")
+        pg.click("#snipbtn")
         wait()
         r = box()
         pg.mouse.move(r["x"] + 100, r["y"] + 80)

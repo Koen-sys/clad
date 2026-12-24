@@ -23,6 +23,18 @@ function list(studies, partSlug) {
   return rows.map(s => `<div class="simrow" data-id="${s.id}" role="button" tabindex="0"><b>${esc(s.name)}</b>
     <span class="mute">${s.bodies.length > 1 ? s.bodies.length + ' bodies' : esc(s.part.name)} &middot; ${s.type === 'modal' ? 'modal &middot; ' : ''}${esc(stat(s))}${s.part_changed ? ' &middot; part changed' : ''}</span></div>`).join('') || '<div class="mute">No simulations yet</div>';
 }
+// A new study of `type` (on the part `slug`, or with every assembly instance as a body), opened in the sim window.
+export async function simulate(proj, { asm = false, slug = null, type = 'static' } = {}) {
+  try {
+    let body = { part: slug || undefined };
+    if (asm) {                        // the assembly view: every instance is a body (the sim window lets the user drop small parts)
+      const inst = (await api(`/api/projects/${encodeURIComponent(proj)}/assembly`)).instances || [];
+      if (inst.length) body = { name: 'Assembly study', config: { bodies: inst.slice(0, 60).map(i => ({ instance: i.id, part: i.part, version: 'latest', material: { key: 'PLA', knockdown: 0.5 } })) } };
+    }
+    const s = await api(`/api/projects/${encodeURIComponent(proj)}/sims`, { method: 'POST', body: { ...body, type } }); open(proj, s.id); refresh();
+  }
+  catch (e) { alert(e.message); }
+}
 async function refresh() {
   const { proj, part } = route(); const my = ++seq;
   if (!proj || proj === 'login' || proj === 'signup' || proj === 'settings' || proj === 'library') return;
@@ -36,17 +48,7 @@ async function refresh() {
     const el = ensure(host, id);
     if (id === 'simsec-asm') { const ck = $('#checksec'); if (ck && el.nextElementSibling !== ck) el.after(ck); }   // Check sits under Simulations
     el.innerHTML = `<div class="row"><h3 class="grow">Simulations</h3><button class="simnew" title="${slug || id === 'simsec-part' ? 'Stress, deflection and vibration of this part' : 'Stress, deflection and vibration of the whole assembly (bonded parts)'}">Simulate${slug || id === 'simsec-part' ? '' : ' assembly'}</button></div><div class="simlist">${list(studies, slug)}</div>`;
-    el.querySelector('.simnew')?.addEventListener('click', async () => {
-      try {
-        let body = { part: slug || undefined };
-        if (id === 'simsec-asm') {       // the assembly view: every instance is a body (the sim window lets the user drop small parts)
-          const inst = (await api(`/api/projects/${encodeURIComponent(proj)}/assembly`)).instances || [];
-          if (inst.length) body = { name: 'Assembly study', config: { bodies: inst.slice(0, 60).map(i => ({ instance: i.id, part: i.part, version: 'latest', material: { key: 'PLA', knockdown: 0.5 } })) } };
-        }
-        const s = await api(`/api/projects/${encodeURIComponent(proj)}/sims`, { method: 'POST', body }); open(proj, s.id); refresh();
-      }
-      catch (e) { alert(e.message); }
-    });
+    el.querySelector('.simnew')?.addEventListener('click', () => simulate(proj, { asm: id === 'simsec-asm', slug }));
     el.querySelectorAll('.simrow').forEach(r => { r.onclick = () => open(proj, +r.dataset.id); r.onkeydown = e => { if (e.key === 'Enter') r.click(); }; });
   }
 }

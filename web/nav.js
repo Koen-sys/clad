@@ -248,7 +248,7 @@ export class Nav {
         <b>L, then left-drag</b><span>Lasso select (Shift adds, Esc cancels)</span></div>
       <div class="navkeys"><b>Arrows</b><span>Rotate 15° (Shift: 90°)</span><b>Alt + Left/Right</b><span>Roll 15°</span><b>Ctrl + arrows</b><span>Pan</span>
         <b>F</b><span>Zoom to fit</span><b>Ctrl+1 … 8</b><span>Front, back, left, right, top, bottom, isometric, normal to face</span>
-        <b>Space</b><span>View orientation popup</span><b>1 … 5</b><span>Select faces, edges, vertices, points, whole parts (Shift adds)</span><b>S</b><span>Section on/off</span><b>C</b><span>Snip: screenshot of your box to the chat (Shift+C redraws)</span><b>T</b><span>Move triad (assembly)</span><b>Ctrl+Z</b><span>Undo last move</span></div>`);
+        <b>Space</b><span>View orientation popup</span><b>1 … 5</b><span>Select faces, edges, vertices, points, whole parts (Shift adds)</span><b>S</b><span>Section on/off</span><b>C</b><span>Snip: draw a box, screenshot to the chat</span><b>T</b><span>Move triad (assembly)</span><b>Ctrl+Z</b><span>Undo last move</span></div>`);
     this.help.hidden = true;
     const sync = () => {
       this.help.querySelector('[data-k=mode]').value = this.mode; this.help.querySelector('[data-k=rev]').checked = this.reverse;
