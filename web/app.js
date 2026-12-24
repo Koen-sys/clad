@@ -615,8 +615,9 @@ function renderPart() {
     ['Faces / edges', `${st.faces} / ${st.edges}`],
     ...(st.library ? [['Library', st.library.map(u => `${u.slug} r${u.rev}`).join(', ')]] : [])].map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('');
   window.CladLibrary?.partExtras(S.part, S.project);      // library parts: read-only note + "Update to revision N"
-  const labels = { 'part.stl': 'STL', 'part.3mf': '3MF', 'part.step': 'STEP' };
-  $('#downloads').innerHTML = S.version.files.filter(f => labels[f]).map(f => `<a href="/api/versions/${S.versionId}/files/${f}">${labels[f]}</a>`).join('');
+  const labels = { 'part.stl': 'STL', 'part.step': 'STEP' };
+  $('#downloads').innerHTML = (S.version.files.includes('part.stl') ? printLink(`${S.project.slug}/${S.part.slug}`) : '')
+    + S.version.files.filter(f => labels[f]).map(f => `<a href="/api/versions/${S.versionId}/files/${f}">${labels[f]}</a>`).join('');
   const tt = hasTok(S.version.tokens) ? S.version.tokens : null, tp = hasTok(S.part.tokens_total) ? S.part.tokens_total : null;
   $('#tokrow').hidden = !(tt || tp);
   if (tt || tp) {
@@ -1299,9 +1300,10 @@ $('#showall').onclick = async () => {
 async function reloadProject() { S.project = await api(`/api/projects/${S.project.slug}`); await renderAsm(); }
 
 // ---- export
+const printLink = path => `<a data-print href="/print.html#/${path}">Print</a>`;       // opened by printentry.js
 function renderAsmExport() {
   const s = S.project.slug, has = S.project.assembly.instances.some(i => i.version_id);
-  $('#asmexport').innerHTML = has ? ['step', '3mf', 'stl'].map(k => `<a href="/api/projects/${s}/assembly/export.${k}">${k.toUpperCase()}</a>`).join('') : '<span class="mute">nothing built yet</span>';
+  $('#asmexport').innerHTML = has ? printLink(s) + ['step', 'stl'].map(k => `<a href="/api/projects/${s}/assembly/export.${k}">${k.toUpperCase()}</a>`).join('') : '<span class="mute">nothing built yet</span>';
 }
 
 // ---- interference check

@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0B0D10">
+<title>Clad print</title>
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<script src="/nopaste.js"></script>
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/polish.css">
+<link rel="stylesheet" href="/print.css">
+<script type="importmap">{"imports":{"three":"/vendor/three.module.js","three/addons/":"/vendor/"}}</script>
+</head>
+<body class="printpage" data-step="load">
+<header id="top">
+  <a href="/" class="brand" title="Back to Clad"><img src="/logo.png" alt="">Clad</a>
+  <span id="crumb"></span>
+</header>
+
+<div id="loading" class="mute">Loading…</div>
+
+<main id="step1">
+  <form id="ask" novalidate>
+    <h1 tabindex="-1">What is it made of?</h1>
+    <div id="slicerbox" class="box bad" role="alert" hidden></div>
+    <div id="emptybox" class="box" hidden></div>
+
+    <div id="fields">
+      <div class="two">
+        <label class="field"><span>Printer</span><select id="printer"></select></label>
+        <div class="field nz"><span id="nzlabel">Nozzle (mm)</span><div class="seg wide" id="nozzle" role="group" aria-labelledby="nzlabel"></div></div>
+      </div>
+      <label class="field"><span id="matlabel">Material</span><select id="material"></select></label>
+      <div id="materr" class="err" hidden></div>
+      <div id="single" hidden></div>
+      <button type="button" id="more" aria-expanded="false" aria-controls="parts"></button>
+      <div id="parts" hidden></div>
+    </div>
+
+    <div id="askfoot">
+      <p id="summary" class="mute"></p>
+      <div id="askerr" class="err" role="alert" hidden></div>
+      <button id="prepare" class="primary" disabled>Prepare print</button>
+    </div>
+  </form>
+</main>
+
+<main id="step2">
+  <section id="stage" aria-label="Print beds">
+    <div id="plates" role="tablist" hidden></div>
+    <div id="view">
+      <canvas id="bedc" tabindex="0" aria-label="The parts on the print bed. Arrow keys turn, F fits."></canvas>
+      <div id="card" hidden></div>
+      <div id="progress" role="status" hidden>
+        <div class="spin"></div>
+        <b id="ptext"></b>
+        <div class="bar"><i id="pbar"></i></div>
+        <button id="cancel">Cancel</button>
+      </div>
+      <div id="vmsg" class="mute" hidden></div>
+    </div>
+    <div id="vhint" class="mute">Drag to turn &middot; right-drag to move &middot; wheel to zoom &middot; click a part to see why it lies that way</div>
+  </section>
+
+  <aside id="presult">
+    <div id="rscroll"></div>
+    <div id="rfoot"></div>
+  </aside>
+</main>
+
+<div id="login-ov" hidden><div><b>Login required</b><p>Log in to Clad, then open the print window again.</p><a href="/#/login">Open the login page</a></div></div>
+<div id="toast" role="status" hidden></div>
+<script type="module" src="/print.js"></script>
+</body>
+</html>
