@@ -14,4 +14,5 @@ block -= Pos(0, 0, H1 - 0.01) * Box(L * 2, RAIL_W + 0.2, RAIL_H + 0.2 - H1 + 0.0
 for sx in (-1, 1):
     for sy in (-1, 1):
         block -= Pos(sx * C / 2, sy * B / 2, H) * Cylinder(HOLE_D / 2, HOLE_DEPTH * 2)
+        cosmetic_thread("M3", at=(sx * C / 2, sy * B / 2, H), dir=(0, 0, -1))
 part = block

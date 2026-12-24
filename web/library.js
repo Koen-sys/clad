@@ -6,6 +6,7 @@ import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { Nav } from './nav.js';
 import { Overlay, STYLE, lineMaterial, setLineResolution, segGeometry } from './selection.js';
 import { icon } from './icons.js';
+import { addThreads, threadText } from './threads.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -531,6 +532,7 @@ function initViewer() {
     const pos = new Float32Array(mesh.positions), idx = new Uint32Array(mesh.indices);
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3)); geo.setIndex(new THREE.BufferAttribute(idx, 1)); geo.computeVertexNormals();
     const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xcfc8bf, metalness: 0.05, roughness: 0.65, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
+    addThreads(geo, m.material, mesh);
     world.add(m);
     V.faceOfTri = new Int32Array(idx.length / 3); mesh.faceRanges.forEach(([s, c], f) => { for (let t = s; t < s + c; t++) V.faceOfTri[t] = f; });
     const seg = []; for (const e of mesh.edges) for (let i = 0; i < e.points.length - 1; i++) seg.push(...e.points[i], ...e.points[i + 1]);
@@ -600,13 +602,13 @@ function clearPicks() { L.picks = []; viewer?.clearMeas(); viewer?.paint(); cons
 const pname = p => `${p.kind} #${p.id}`;
 function describe(p) {
   const M = L.mesh; if (!M) return pname(p);
-  if (p.kind === 'face') { const f = M.faces[p.id]; return `face #${p.id} · ${f.type.toLowerCase()} · ${fmt(f.area, 1)} mm²${f.radius != null ? ' · r ' + fmt(f.radius) : ''}`; }
+  if (p.kind === 'face') { const f = M.faces[p.id]; return `face #${p.id} · ${f.type.toLowerCase()} · ${fmt(f.area, 1)} mm²${f.radius != null ? ' · r ' + fmt(f.radius) : ''}${threadText(f)}`; }
   if (p.kind === 'edge') { const e = M.edges[p.id]; return `edge #${p.id} · ${e.type.toLowerCase()} · ${fmt(e.length)} mm${e.radius != null ? ' · r ' + fmt(e.radius) : ''}`; }
   return `vertex #${p.id}`;
 }
 function props(p) {
   const M = L.mesh, out = [];
-  if (p.kind === 'face') { const f = M.faces[p.id]; out.push(['Type', f.type.toLowerCase()], ['Area', fmt(f.area, 2) + ' mm²']); if (f.radius != null) out.push(['Radius', fmt(f.radius) + ' mm'], ['Diameter', fmt(2 * f.radius) + ' mm']); if (f.normal && f.type === 'PLANE') out.push(['Normal', f.normal.map(v => fmt(v, 3)).join(', ')]); out.push(['Centre', f.center.map(v => fmt(v)).join(', ')]); }
+  if (p.kind === 'face') { const f = M.faces[p.id]; if (f.thread) out.push(['Thread', f.thread.label]); out.push(['Type', f.type.toLowerCase()], ['Area', fmt(f.area, 2) + ' mm²']); if (f.radius != null) out.push(['Radius', fmt(f.radius) + ' mm'], ['Diameter', fmt(2 * f.radius) + ' mm']); if (f.normal && f.type === 'PLANE') out.push(['Normal', f.normal.map(v => fmt(v, 3)).join(', ')]); out.push(['Centre', f.center.map(v => fmt(v)).join(', ')]); }
   else if (p.kind === 'edge') { const e = M.edges[p.id]; out.push(['Type', e.type.toLowerCase()], ['Length', fmt(e.length) + ' mm']); if (e.radius != null) out.push(['Radius', fmt(e.radius) + ' mm'], ['Diameter', fmt(2 * e.radius) + ' mm']); if (e.center) out.push(['Centre', e.center.map(v => fmt(v)).join(', ')]); }
   else out.push(['Position', M.vertices[p.id].pos.map(v => fmt(v)).join(', ')]);
   return out;

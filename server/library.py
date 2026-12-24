@@ -755,7 +755,8 @@ def face_lines(mesh, cap=12):
     for k, grp in sorted(cyls.items(), key=lambda kv: -max(x["area"] for x in kv[1]))[:6]:
         f = max(grp, key=lambda x: x["area"])
         out.append(f"face:{f['id']} cyl r={f.get('radius', 0):g} {'hole' if k[2] else 'boss'}{' x%d' % len(grp) if len(grp) > 1 else ''} "
-                   f"c={g(f['center'])} axis={g(f['axis']['dir'])}")
+                   f"c={g(f['center'])} axis={g(f['axis']['dir'])}"
+                   + (f" thread {f['thread']['label']}" if f.get("thread") else ""))
     for k, grp in sorted(other.items(), key=lambda kv: -max(x["area"] for x in kv[1]))[:2]:
         f = max(grp, key=lambda x: x["area"])
         out.append(f"face:{f['id']} {k[0].lower()}" + (f" r={k[1]:g}" if k[1] else "") + f" A={f['area']:.0f} c={g(f['center'])}")

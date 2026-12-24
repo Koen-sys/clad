@@ -12,6 +12,7 @@ import { instanceEdges, chooseEdgeLevels } from './edges.js';
 import { setPlanes, hideTiny } from './lean.js';
 import { accelerate } from './bvh.js';
 import { screenCandidates } from './pickfast.js';
+import { addThreads, threadAttributes, threadText, threadsOn } from './threads.js';
 
 // ---------------------------------------------------------------- helpers
 const $ = s => document.querySelector(s);
@@ -114,6 +115,7 @@ function buildScene(mesh, report) {
   });
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.05, roughness: 0.65,
     clippingPlanes: [], side: THREE.FrontSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+  addThreads(geo, mat, mesh);
   partMesh = accelerate(new THREE.Mesh(geo, mat)); world.add(partMesh);
   // inside of the part, visible only through a section cut ("cap")
   capMesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xe0564a, side: THREE.BackSide, clippingPlanes: [] }));
@@ -275,7 +277,7 @@ function describe(s) {
     const f = m.faces[s.id]; if (!f) return '?';
     const hole = f.concave && f.full ? ' hole' : '';
     const r = f.radius != null ? ` ${hole ? 'Ø' + fmt(2 * f.radius) : 'r ' + fmt(f.radius)}` : '';
-    const base = `${f.type.toLowerCase()}${hole}${r} · ${fmt(f.area, 1)} mm²`;
+    const base = `${f.type.toLowerCase()}${hole}${r} · ${fmt(f.area, 1)} mm²${threadText(f)}`;
     return s.kind === 'point' ? `point (${s.point.map(v => fmt(v, 1)).join(', ')}) on ${base}` : `face #${s.id} ${base}`;
   }
   if (s.kind === 'edge') { const e = m.edges[s.id]; return `edge #${s.id} ${e.type.toLowerCase()}${e.radius != null ? ' r ' + fmt(e.radius) : ''} · ${fmt(e.length)} mm`; }
@@ -877,9 +879,9 @@ function maybeThumb(vid) {
   const hide = [markerGroup, dimScene, profile.group, ...rimObjs()]; hide.forEach(o => o.visible = false);
   try {
     renderer.setPixelRatio(1); renderer.setSize(400, 300, false); camera.aspect = 4 / 3; camera.updateProjectionMatrix();
-    section.setOn(false); setView('iso'); renderer.render(scene, camera); data = canvas.toDataURL('image/png'); if (S.section.on) section.setOn(true);
+    section.setOn(false); setView('iso'); threadsOn.value = 0; renderer.render(scene, camera); data = canvas.toDataURL('image/png'); if (S.section.on) section.setOn(true);
   } finally {
-    hide.forEach(o => o.visible = true); renderer.setPixelRatio(pr); resize();
+    threadsOn.value = 1; hide.forEach(o => o.visible = true); renderer.setPixelRatio(pr); resize();
     camera.position.copy(pos); controls.target.copy(tg); camera.quaternion.copy(cq); camera.up.copy(cup); camera.updateMatrixWorld();
   }
   api(`/api/versions/${vid}/thumbnail`, { method: 'POST', body: { image: data } }).catch(() => {});
@@ -969,6 +971,7 @@ function props(p) {
   const out = [], MM = meshOf(p);
   if (p.kind === 'face') { const f = MM.faces[p.id]; if (!f) return out;
     out.push(['Type', f.type.toLowerCase()], ['Area', fmt(f.area, 2) + ' mm²']);
+    if (f.thread) out.push(['Thread', `${f.thread.label} ${f.thread.internal ? 'internal' : 'external'}`]);
     if (f.radius != null) out.push([f.type === 'CYLINDER' ? 'Cyl. radius' : 'Radius', fmt(f.radius) + ' mm'], ['Diameter', fmt(2 * f.radius) + ' mm']); }
   else if (p.kind === 'edge') { const e = MM.edges[p.id]; if (!e) return out;
     out.push(['Type', e.type.toLowerCase()], ['Length', fmt(e.length) + ' mm']);
@@ -1090,7 +1093,7 @@ function loadAsmGeo(inst) {
     const seg = [];
     for (const e of mesh.edges) for (let i = 0; i < e.points.length - 1; i++) seg.push(...e.points[i], ...e.points[i + 1]);
     const edge = new THREE.BufferGeometry(); edge.setAttribute('position', new THREE.Float32BufferAttribute(seg, 3));
-    return { mesh, geo, pos, idx, nor: geo.attributes.normal, edge, edge2: segGeometry(new Float32Array(seg)), faceOfTri, vertRange };
+    return { mesh, geo, pos, idx, nor: geo.attributes.normal, thread: threadAttributes(mesh), edge, edge2: segGeometry(new Float32Array(seg)), faceOfTri, vertRange };
   }));
   if (key) AGEO.set(key, AGEO.get(id));
   return AGEO.get(id);
@@ -1102,6 +1105,7 @@ function makeRec(inst, g, part) {
   geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.pos.count * 3), 3));
   const mesh3 = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.05, roughness: 0.65, clippingPlanes: [],
     polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, emissive: 0x000000 }));
+  addThreads(geo, mesh3.material, g.mesh, g.thread);
   const cap = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xe0564a, side: THREE.BackSide, clippingPlanes: [] })); cap.visible = false;
   const edges = instanceEdges(g, dark ? 0x0b0d10 : 0x2b303a); edges.visible = S.showEdges;     // edges.js
   const group = new THREE.Group(); group.matrixAutoUpdate = false; group.add(mesh3, cap, edges); asmGroup.add(group);

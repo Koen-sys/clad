@@ -285,7 +285,10 @@ def main():
         from server import libruntime              # library("slug") for part code (contract 13)
         from server import springs_runtime         # flex() / compression_spring() (contract 18)
         flex = springs_runtime.Flex(Path(part_py).resolve().parent)
-        ns = runpy.run_path(part_py, init_globals={**libruntime.init_globals(part_py), **flex.globals()}, run_name="__clad__")
+        from server import threads_runtime         # cosmetic_thread() (contract 22)
+        threads = threads_runtime.Threads()
+        ns = runpy.run_path(part_py, init_globals={**libruntime.init_globals(part_py), **flex.globals(), **threads.globals()},
+                            run_name="__clad__")
         shape = find_shape(ns)
         length_build = flex.request is not None     # a compressed shape of an already built version: viewer/check geometry only
         print("@@stage exporting", flush=True)      # progress lines for the live activity UI (server/activity.py)
@@ -309,6 +312,7 @@ def main():
                 print("3mf export failed:", ex, file=sys.stderr)
         print("@@stage meshing", flush=True)
         faces, mesh = tessellate(shape)
+        threads.apply(mesh)
         (outdir / "mesh.json").write_text(json.dumps(mesh, separators=(",", ":")))
         if flex.spec:
             flex.check(mesh["positions"])

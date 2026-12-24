@@ -543,6 +543,8 @@ def fmt_props(p):
     for k, u in (("area", " mm²"), ("length", " mm"), ("radius", " mm"), ("diameter", " mm")):
         if p.get(k) is not None:
             bits.append(f"{k} {p[k]:g}{u}")
+    if p.get("thread"):
+        bits.append(f"thread {p['thread']}")
     if p.get("center"):
         bits.append("center " + str(p["center"]))
     return ", ".join(bits)

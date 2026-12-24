@@ -139,6 +139,8 @@ def describe(sel):
     if k == "face":
         extra = f", r={g['radius']:g}" if "radius" in g else ""
         hole = " (hole)" if g.get("concave") and g.get("full") else ""
+        if g.get("thread"):
+            extra += f", {'internal' if g['thread']['internal'] else 'external'} thread {g['thread']['label']}"
         return (f"face #{sel['id']} {g.get('type','?').lower()}{hole}{extra}, area {g.get('area',0):g} mm², "
                 f"center {f3(g.get('center'))}, normal {f3(g.get('normal'))}"
                 + (f", clicked at {f3(sel['point'])}" if sel.get("point") else ""))

@@ -15,7 +15,7 @@ def spec(key, value, unit=""):
 
 def _screw(size, d, dk, k, s, t, mass):
     return dict(slug=f"m{d}-socket-head-screw-20", name=f"ISO 4762 M{d} x 20 socket head screw", category="fastener",
-                description=f"M{d} x 20 mm socket head cap screw (ISO 4762 / DIN 912). Unthreaded shank at the nominal diameter. "
+                description=f"M{d} x 20 mm socket head cap screw (ISO 4762 / DIN 912). Smooth shank at the nominal diameter (cosmetic thread). "
                             "Origin: underside of the head, head towards +Z, shank towards -Z.",
                 tags=["screw", "bolt", "iso 4762", "din 912", "socket head", f"m{d}", "fastener"], template="screw",
                 params=dict(D=d, HEAD_D=dk, HEAD_K=k, HEX_S=s, HEX_T=t, LENGTH=20),
@@ -25,7 +25,7 @@ def _screw(size, d, dk, k, s, t, mass):
 
 def _nut(d, s, m, mass):
     return dict(slug=f"m{d}-hex-nut", name=f"ISO 4032 M{d} hex nut", category="fastener",
-                description=f"M{d} hexagon nut, style 1 (ISO 4032 / DIN 934 like). Smooth bore at the nominal diameter. "
+                description=f"M{d} hexagon nut, style 1 (ISO 4032 / DIN 934 like). Smooth bore at the nominal diameter (cosmetic thread). "
                             "Origin: centre of the bottom face, the nut spans z = 0 .. thickness.",
                 tags=["nut", "hex nut", "iso 4032", f"m{d}", "fastener"], template="nut", params=dict(D=d, S=s, M=m),
                 specs=[spec("thread", f"M{d}"), spec("across_flats", s, "mm"), spec("thickness", m, "mm"), spec("mass", mass, "g")])

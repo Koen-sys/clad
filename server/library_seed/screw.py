@@ -1,4 +1,4 @@
-"""ISO 4762 (DIN 912) socket head cap screw, 20 mm long (approximate generic model: unthreaded shank at the nominal diameter).
+"""ISO 4762 (DIN 912) socket head cap screw, 20 mm long (approximate generic model: smooth shank at the nominal diameter, cosmetic thread).
 
 Origin: centre of the underside of the head (bearing face), axis Z. Head towards +Z, shank towards -Z. Units mm.
 Dimensions from ISO 4762 (maximum head diameter dk, head height k = d, hex socket s, socket depth t min):
@@ -14,3 +14,4 @@ screw = chamfer(screw.edges().filter_by_position(Axis.Z, HEAD_K - 0.01, HEAD_K +
 screw = chamfer(screw.edges().filter_by_position(Axis.Z, -LENGTH - 0.01, -LENGTH + 0.01), 0.3)
 socket = Pos(0, 0, HEAD_K) * extrude(RegularPolygon(HEX_S / 3 ** 0.5, 6), amount=-HEX_T)
 part = screw - socket
+cosmetic_thread(f"M{D}", at=(0, 0, -LENGTH))               # drawn only: the shank stays smooth

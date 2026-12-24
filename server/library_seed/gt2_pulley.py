@@ -19,3 +19,4 @@ fl2 = Pos(0, 0, HUB_L + 1 + BELT_L) * Cylinder(FLANGE_D / 2, 1, align=(Align.CEN
 part = hub + fl1 + teeth + fl2
 part -= Cylinder(BORE_D / 2, 40)
 part -= Pos(HUB_D / 4 + BORE_D / 4, 0, HUB_L / 2) * (Rot(0, 90, 0) * Cylinder(1.25, HUB_D / 2 - BORE_D / 2 + 1))
+cosmetic_thread("M3", at=(BORE_D / 2, 0, HUB_L / 2), dir=(1, 0, 0))      # the grub screw hole

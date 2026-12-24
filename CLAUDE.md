@@ -80,6 +80,12 @@ mate writes but can *drive* mated instances (drag/triad in the assembly view).
   A reference that cannot be found marks the mate `broken` (parts stay put); it shows in `clad mates`, `clad asm check`, the designer's tool results and as a system chat notice that does not wake `clad wait`. Fix it with `clad mate set ... --a/--b REF` or `clad mate rm`.
 - Simulations read the mates (see Simulations below): fastened = bonded, moving mates stay free in their free directions.
 
+### Threads (contract 22)
+Show threads with `cosmetic_thread(size, at=(0,0,0), dir=(0,0,1), length=None, pitch=None, starts=1, left=False)` in part.py (built in, no import):
+`size` "M5", "M5x0.8", "Tr8x2" (pitch) or a diameter with `pitch=`; `at`/`dir` = the axis in part coordinates, `length` None = the whole matching face.
+It changes no geometry: the viewer draws the thread on the coaxial cylinder (rod or hole, tapping or nominal size). Model real thread geometry only
+when the user wants to print or export the thread.
+
 ### Springs and other flexible parts (contract 18; agent only)
 A part with `compression_spring(od, wire, free, coils, ends="closed"|"ground"|"open", G=79300, min=None, rate=None)` (returns the solid; coils = total)
 or `length = flex(free=, min=, max=None, rate=None)` (build the geometry from the returned length: +Z, bottom seat z = 0; for rubber feet, foam,

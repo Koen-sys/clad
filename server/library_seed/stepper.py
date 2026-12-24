@@ -20,4 +20,5 @@ part = body + boss + shaft
 for sx in (-1, 1):
     for sy in (-1, 1):
         part -= Pos(sx * HOLE_PITCH / 2, sy * HOLE_PITCH / 2, 0) * Cylinder(HOLE_D / 2, HOLE_DEPTH * 2)   # blind holes into the face
+        cosmetic_thread(f"M{HOLE_D:g}", at=(sx * HOLE_PITCH / 2, sy * HOLE_PITCH / 2, 0), dir=(0, 0, -1))
 part -= flat

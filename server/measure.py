@@ -138,7 +138,18 @@ def measure(vdir, req):
     model = Model(vdir)
     ea, ka = resolve(model, req["a"])
     eb, kb = resolve(model, req["b"]) if req.get("b") else (None, None)
-    return _finish(ea, ka, eb, kb, req)
+    return _named(_finish(ea, ka, eb, kb, req), req, lambda key: model)
+
+
+def _named(res, req, model_of):
+    """Name the cosmetic thread of a picked face (contract 22), from mesh.json."""
+    for key in ("a", "b"):
+        sel = req.get(key)
+        if sel and res[key] and sel.get("kind") == "face":
+            t = model_of(key).mesh["faces"][int(sel["id"])].get("thread")
+            if t:
+                res[key]["thread"] = t["label"] + (" internal" if t["internal"] else " external")
+    return res
 
 
 def measure_world(req):
@@ -155,7 +166,7 @@ def measure_world(req):
         if k != "point":                       # picked points are already world coordinates
             e = e.transform_shape(Matrix(sel["matrix"]))
         ents.append((e, k))
-    return _finish(ents[0][0], ents[0][1], ents[1][0], ents[1][1], req)
+    return _named(_finish(ents[0][0], ents[0][1], ents[1][0], ents[1][1], req), req, lambda key: models[req[key]["vdir"]])
 
 
 def _finish(ea, ka, eb, kb, req):
