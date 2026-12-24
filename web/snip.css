@@ -1,11 +1,6 @@
-/* Snip: screenshot of a preset box -> chat composer */
-#snipseg{position:relative}
+/* Snip: screenshot of a drawn box -> chat composer */
 #snipbtn svg{width:15px;height:15px;vertical-align:-3px;margin-right:4px}
 #snipbtn.on{background:var(--acc);color:var(--on-acc)}
-#snipmore{padding:3px 6px}
-.snipmenu{position:fixed;z-index:60;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:4px;box-shadow:0 6px 24px #0005;display:flex;flex-direction:column;min-width:130px}
-.snipmenu button{border:0;background:none;text-align:left;padding:5px 12px;white-space:nowrap}.snipmenu button:hover{background:var(--chip)}
-.snipmenu[hidden]{display:none}
 .snip-ov{position:absolute;z-index:9;overflow:hidden;cursor:crosshair;touch-action:none;user-select:none}
 .snip-ov .sn-help{position:absolute;left:50%;top:14px;transform:translateX(-50%);background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:4px 14px;font-size:12px;box-shadow:0 2px 10px #0004;pointer-events:none;white-space:nowrap}
 .snip-ov .sn-box{position:absolute;border:2px solid var(--acc);box-shadow:0 0 0 9999px rgba(0,0,0,.45);cursor:move}

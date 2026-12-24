@@ -240,7 +240,7 @@ body.lassoing{user-select:none}
 
 /* ---- restyle: outline icons, spinner, toast, cards */
 .ic{width:16px;height:16px;flex:none;vertical-align:-3px;display:inline-block}
-.ib,.eye,.chev,.tcar,.pmore,.lmore,.tmore,.umbtn,.linkbtn,.lth i,.card.proj .th,.pth,.ed-edit,.ed-del,.et-x,.dx,.wb-x,.tx,#snipmore,.chip b,.thumb button,.btab .eye{display:inline-flex;align-items:center;justify-content:center}
+.ib,.eye,.chev,.tcar,.pmore,.lmore,.tmore,.umbtn,.linkbtn,.lth i,.card.proj .th,.pth,.ed-edit,.ed-del,.et-x,.dx,.wb-x,.tx,.chip b,.thumb button,.btab .eye{display:inline-flex;align-items:center;justify-content:center}
 .card.proj .th,.pth,.lth i{color:var(--mute)}
 .card.proj .th .ic{width:42px;height:42px;stroke-width:1}.pth .ic{width:18px;height:18px}.lth i .ic{width:44px;height:44px;stroke-width:1}
 .ib{padding:0;width:24px;height:24px;border-color:transparent;color:var(--mute)}.ib:hover{color:var(--fg);border-color:var(--line)}
@@ -260,7 +260,7 @@ body.lassoing{user-select:none}
 .mini,.pill.build i{border-width:2px;border-color:color-mix(in srgb,var(--sand) 18%,transparent);border-top-color:var(--peach)}
 .pill{background:var(--panel)}
 /* panels / cards */
-.card,.pcard,.cm,.libnote,#measpanel,.libmeas,.navhelp,.secchip,.viewpop,.ctxmenu,.libmenu,.pmenu,.umenu,.snipmenu{background:var(--panel);border-color:var(--line)}
+.card,.pcard,.cm,.libnote,#measpanel,.libmeas,.navhelp,.secchip,.viewpop,.ctxmenu,.libmenu,.pmenu,.umenu,.toolsmenu{background:var(--panel);border-color:var(--line)}
 .card:hover,.cm:hover{border-color:color-mix(in srgb,var(--acc) 60%,var(--line))}
 aside section>h3,.libside section>h3,#s-body h3{display:flex;align-items:center}
 #top{background:var(--panel)}
