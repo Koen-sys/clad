@@ -1,0 +1,49 @@
+{
+ "ok": true,
+ "message": "",
+ "version": "02.09.02.65",
+ "printers": [
+  {
+   "model": "Bambu Lab A1 mini",
+   "nozzles": [
+    "0.2",
+    "0.4",
+    "0.6",
+    "0.8"
+   ],
+   "bed": [
+    180,
+    180,
+    180
+   ],
+   "enclosed": false
+  },
+  {
+   "model": "Bambu Lab X1 Carbon",
+   "nozzles": [
+    "0.2",
+    "0.4",
+    "0.6",
+    "0.8"
+   ],
+   "bed": [
+    256,
+    256,
+    250
+   ],
+   "enclosed": true
+  }
+ ],
+ "materials": [
+  {
+   "key": "Bambu PLA Basic",
+   "name": "Bambu PLA Basic",
+   "printed": true
+  },
+  {
+   "key": "Bambu PETG HF",
+   "name": "Bambu PETG HF",
+   "printed": false
+  }
+ ]
+}

@@ -1,0 +1,223 @@
+"""One headless Bambu Studio run: one material, one process preset, sandboxed like every solver
+(server/sandbox.py: no network, writes only its job dir, memory and time caps). We place the parts ourselves
+(--load-assemble-list): Studio's own arranging does not spill over to more plates.
+
+Numbers come from slicing ONE plate per run (a many-plate run needs far more memory, and plates are cached one by one);
+the project to download is a run over all plates of a material without --slice (a few seconds at most)."""
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+import threading
+import xml.etree.ElementTree as ET
+import zipfile
+from xml.sax.saxutils import quoteattr
+
+from .. import sandbox
+from . import profiles
+from .store import env_int
+
+OUT = "out.3mf"
+MAX_3MF = 200 << 20
+_slots = None
+_slots_lock = threading.Lock()
+
+
+class SliceError(RuntimeError):
+    pass
+
+
+class Cancelled(Exception):
+    pass
+
+
+class Controls:
+    """The running slices of one job, so that cancel kills them all."""
+
+    def __init__(self):
+        self.cancelled = False
+        self._live = set()
+        self._lock = threading.Lock()
+
+    def cancel(self):
+        with self._lock:
+            self.cancelled = True
+            live = list(self._live)
+        for c in live:
+            c.cancel()
+
+    def new(self):
+        c = sandbox.Control()
+        with self._lock:
+            if self.cancelled:
+                raise Cancelled()
+            self._live.add(c)
+        return c
+
+    def done(self, c):
+        with self._lock:
+            self._live.discard(c)
+
+
+def parallel():
+    return env_int("CLAD_SLICE_PARALLEL", 2)
+
+
+def cpu_pct():
+    """The cores shared by the slicers running at once (tree supports are heavy)."""
+    return max(400, (os.cpu_count() or 4) * 100 // parallel())
+
+
+def slots():
+    """Server-wide: never more slicers at once than CLAD_SLICE_PARALLEL."""
+    global _slots
+    with _slots_lock:
+        if _slots is None:
+            _slots = threading.BoundedSemaphore(parallel())
+        return _slots
+
+
+def file_hash(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def cache_key(job, hashes, version):
+    plates = [[[hashes[o["stl"]], o["x"], o["y"]] for o in pl] for pl in job["plates"]]
+    blob = json.dumps([version, job["machine"], job["process"], job["filament"], job["bed"], plates], sort_keys=True)
+    return hashlib.sha256(blob.encode()).hexdigest()[:32]
+
+
+def assemble_list(job, stl_dir):
+    plates, i = [], 0
+    for n, objs in enumerate(job["plates"]):
+        out = []
+        for o in objs:
+            i += 1
+            out.append({"path": str(stl_dir / o["stl"]), "count": 1, "filaments": [1], "assemble_index": [i],
+                        "pos_x": [o["x"]], "pos_y": [o["y"]], "pos_z": [0], "print_params": {}})
+        plates.append({"plate_name": f"plate-{n + 1}", "need_arrange": False, "plate_params": {}, "objects": out})
+    return {"plates": plates}
+
+
+def _plate_extras(path):
+    """{plate number: (filament m, seconds)} from the 3mf's slice_info.config."""
+    out = {}
+    with zipfile.ZipFile(path) as z:
+        info = z.getinfo("Metadata/slice_info.config")
+        if info.file_size > 8 << 20:
+            return out
+        for pl in ET.fromstring(z.read(info)).findall("plate"):
+            meta = {m.get("key"): m.get("value") for m in pl.findall("metadata")}
+            used = sum(float(f.get("used_m") or 0) for f in pl.findall("filament"))
+            out[int(meta.get("index", 0))] = (round(used, 2), float(meta.get("prediction") or 0))
+    return out
+
+
+def parse(out_dir, job):
+    """result.json + out.3mf -> [{time_s, filament_g, filament_m, warning, bboxes}] per plate, in the job's plate order."""
+    res = sandbox.read_json(out_dir / "result.json", 32 << 20)
+    by_id = {int(p.get("id", i + 1)): p for i, p in enumerate(res.get("sliced_plates") or [])}
+    f = out_dir / OUT
+    st = os.lstat(f)
+    if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_3MF:
+        raise SliceError("the slicer's project file is not usable")
+    extras = _plate_extras(f)
+    out = []
+    for n in range(1, len(job["plates"]) + 1):
+        p = by_id.get(n)
+        if p is None:
+            raise SliceError(f"the slicer left plate {n} out")
+        out.append({"time_s": int(round(float(p.get("total_predication") or p.get("main_predication") or 0))),
+                    "filament_g": round(sum(float(x.get("total_used_g") or 0) for x in p.get("filaments") or []), 1),
+                    "filament_m": extras.get(n, (0, 0))[0], "warning": str(p.get("warning_message") or "")[:400],
+                    "bboxes": [o.get("bbox") for o in p.get("objects") or []]})
+    return out
+
+
+def error_text(res, out_dir):
+    if res.sandbox_error:
+        return res.sandbox_error
+    if res.timed_out:
+        return "slicing took too long"
+    try:
+        msg = str(sandbox.read_json(out_dir / "result.json", 1 << 20).get("error_string") or "")
+    except (OSError, ValueError):
+        msg = ""
+    if not msg or msg.startswith("Success"):
+        msg = "the slicer stopped unexpectedly (" + (
+            "out of memory" if res.returncode in (-9, 137) else f"exit {res.returncode}") + ")"
+    return msg[:300]
+
+
+def run(job, stl_dir, out_dir, ctls, slice_it=True):
+    """job: {machine, process, filament (flat presets), bed, plates: [[{stl, x, y}]]}. Writes out.3mf into out_dir
+    and returns the parsed plates (slice_it) or None (only the project file)."""
+    root = profiles.slicer_dir()
+    shutil.rmtree(out_dir, ignore_errors=True)
+    out_dir.mkdir(parents=True)
+    for name, key in (("m.json", "machine"), ("p.json", "process"), ("f.json", "filament")):
+        (out_dir / name).write_text(json.dumps({**job[key], "from": "system"}))
+    (out_dir / "a.json").write_text(json.dumps(assemble_list(job, stl_dir.resolve())))
+    d = out_dir.resolve()
+    argv = [profiles.binary(), "--debug", "1", "--datadir", d / "dd", "--curr-bed-type", job["bed"],
+            "--load-settings", f"{d}/m.json;{d}/p.json", "--load-filaments", d / "f.json",
+            "--load-assemble-list", d / "a.json", *(["--slice", "0"] if slice_it else []),
+            "--export-3mf", OUT, "--outputdir", d]
+    timeout = env_int("CLAD_SLICE_TIMEOUT", 900)
+    libs = ":".join(str(x) for x in (root / "app" / "bin", root / "libs"))
+    with slots():
+        ctl = ctls.new()
+        try:
+            res = sandbox.run(["server.print.slicer"], rw_dir=out_dir, ro_paths=[stl_dir, "/etc/fonts", "/var/cache/fontconfig"],
+                              timeout=timeout, mem_mb=env_int("CLAD_SLICE_MEM_MB", 3072), cpu_s=timeout * 8, cpu_pct=cpu_pct(),
+                              exec_cmd=argv, exec_paths=[root], exec_env={"LD_LIBRARY_PATH": libs, "LC_ALL": "C"}, ctl=ctl)
+        finally:
+            ctls.done(ctl)
+    shutil.rmtree(d / "dd", ignore_errors=True)
+    if ctls.cancelled:
+        raise Cancelled()
+    sandbox.sanitize_dir(out_dir)
+    if res.returncode != 0 or res.timed_out or not (out_dir / OUT).is_file() \
+            or (slice_it and not (out_dir / "result.json").is_file()):
+        (out_dir / "slicer.log").write_text((res.stdout[-20000:] + "\n" + res.stderr[-20000:]))
+        raise SliceError(error_text(res, out_dir))
+    if not slice_it:
+        if (out_dir / OUT).stat().st_size > MAX_3MF:
+            raise SliceError("the slicer's project file is too large")
+        return None
+    try:
+        return parse(out_dir, job)
+    except (OSError, ValueError, KeyError, ET.ParseError, zipfile.BadZipFile) as ex:
+        raise SliceError(f"the slicer's answer cannot be read ({type(ex).__name__})") from None
+
+
+def finish_3mf(src, dst, names, changed, supported=()):
+    """Copy the project: give the objects their part names and tell Studio which settings differ from the preset
+    (otherwise it may load the plain system preset over them). names: in the order of the assemble list; supported:
+    the same order, a support type = switch supports of that type on for that object only, None = leave it."""
+    tmp = dst.with_name(dst.name + ".tmp")
+    with zipfile.ZipFile(src) as z, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as out:
+        for info in z.infolist():
+            data = z.read(info)
+            if info.filename == "Metadata/model_settings.config":
+                def rename(mo):
+                    i = int(mo.group(1)) - 1
+                    if not 0 <= i < len(names):
+                        return mo.group(0)
+                    kind = supported[i] if i < len(supported) else None
+                    more = (f'<metadata key="enable_support" value="1"/><metadata key="support_type" value={quoteattr(kind)}/>'
+                            if kind else "")
+                    return f'<metadata key="name" value={quoteattr(names[i])}/>{more}'
+                data = re.sub(r'<metadata key="name" value="assemble_(\d+)"\s*/>', rename, data.decode("utf-8")).encode()
+            elif info.filename == "Metadata/project_settings.config":
+                d = json.loads(data)
+                d["different_settings_to_system"] = [";".join(changed), "", ""]
+                data = json.dumps(d, indent=4).encode()
+            out.writestr(info, data)
+    os.replace(tmp, dst)

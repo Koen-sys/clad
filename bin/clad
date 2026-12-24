@@ -100,6 +100,11 @@ use the project's only part (build: the part whose work-dir part.py was given) o
   clad source PROJECT [-v N]                 print part.py of a version
   clad failed PROJECT                        show the last failed build's error
   clad url PROJECT                           print the viewer URL
+  clad print PROJECT [--part S] --printer "P1S" [--nozzle 0.4] --material all=PLA [--material PART=PETG] [-o FILE]
+                                             slice for a Bambu Lab printer (only when the user asks); prints the result
+  clad print list PROJECT / show PROJECT JOB   print jobs / one job: orientations, options, settings, warnings
+  clad print set PROJECT JOB [--part S --orient N] [--material M] [--layer 0.12] [--set key=value]... --why "..."
+  clad print done PROJECT JOB "one or two sentences"   finish the review the user's print window is waiting for
   clad batches PROJECT / clad batch PROJECT ID   edit batches and the state of each edit
   clad inbox [PROJECT]                       unread chat messages + unseen comments (marks them read)
   clad say PROJECT TEXT                      post a chat message as claude
@@ -444,6 +449,7 @@ def cmd_inbox(a):
                   f"Ask about unclear ones with `clad ask --comment ID` and still do the others.")
         if cs:
             call("POST", "/api/comments/seen", {"ids": [c["id"] for c in cs]})
+        n += _print_inbox(slug)
     if not n:
         print("inbox empty")
 
@@ -1610,6 +1616,125 @@ def cmd_gen(a):
         print(f"wrote {out} ({len(data)} bytes, run {run['n']})")
 
 
+def _print_material(printer, nozzle, name):
+    """"PLA" or a filament name -> the material id for this printer."""
+    q = urllib.parse.urlencode({"printer": printer, "nozzle": nozzle})
+    mats = die_on_error(call("GET", f"/api/print-materials?{q}"))
+    low = name.lower()
+    hit = next((m for m in mats if m["id"].lower() == low), None)
+    if not hit:
+        same = [m for m in mats if m["type"].lower() == low]
+        for want in (f"bambu {low} basic", f"bambu {low} hf", f"generic {low}"):
+            hit = hit or next((m for m in same if m["id"].lower() == want), None)
+        hit = hit or (same[0] if same else None)
+    if not hit:
+        sys.exit(f"clad: no material {name!r}. Available: " + ", ".join(m["id"] for m in mats))
+    return hit["id"]
+
+
+def _print_wait(base, jid):
+    last = None
+    while True:
+        j = die_on_error(call("GET", f"{base}/{jid}"))
+        if j["status"] not in ("queued", "slicing") and not j["revising"]:
+            return j
+        text = j["progress"]["text"]
+        if text and text != last:
+            print(text, flush=True)
+            last = text
+        time.sleep(2)
+
+
+def _print_report(project, j):
+    if j["status"] != "ready":
+        sys.exit(f"clad: print job {j['id']} {j['status']}: {j['error']}")
+    if j["error"]:
+        sys.exit(f"clad: the change failed, the old result is kept: {j['error']}")
+    print(die_on_error(call("GET", f"/api/projects/{project}/prints/{j['id']}/brief")), end="")
+
+
+def cmd_print(a):
+    """clad print PROJECT ... / list PROJECT / show PROJECT JOB / set PROJECT JOB ... / done PROJECT JOB TEXT"""
+    import shutil
+    verb = a.args[0] if a.args[0] in ("list", "show", "set", "done") else None
+    rest = a.args[1:] if verb else a.args
+    if not rest or (verb in ("show", "set", "done") and len(rest) < 2):
+        sys.exit("clad: usage: clad print PROJECT --printer P --material all=PLA | list PROJECT | "
+                 "show|set|done PROJECT JOB")
+    project = rest[0]
+    base = f"/api/projects/{project}/prints"
+    if verb == "list":
+        for j in die_on_error(call("GET", base)):
+            print(f"job {j['id']}: {j['status']} {j['part'] or 'assembly'} {j['printer']} {j['nozzle']} "
+                  f"review {j['review']}  {j['summary'] or j['error'] or ''}")
+        return
+    if verb == "show":
+        print(die_on_error(call("GET", f"{base}/{int(rest[1])}/brief")), end="")
+        return
+    if verb == "done":
+        die_on_error(call("POST", f"{base}/{int(rest[1])}/review", {"note": " ".join(rest[2:])}))
+        print("review finished")
+        return
+    if verb == "set":
+        jid = int(rest[1])
+        job = die_on_error(call("GET", f"{base}/{jid}"))
+        sets = dict(x.split("=", 1) for x in a.set or [] if "=" in x)
+        if len(sets) != len(a.set or []):
+            sys.exit("clad: --set takes key=value")
+        material = _print_material(job["printer"], job["nozzle"], a.material[-1]) if a.material else None
+        if not a.why:
+            sys.exit('clad: say why: --why "..."')
+        die_on_error(call("POST", f"{base}/{jid}/set", {"part": a.part, "orient": a.orient, "material": material,
+                                                         "layer": a.layer, "set": sets or None, "why": a.why}))
+        _print_report(project, _print_wait(base, jid))
+        return
+    if not a.printer:
+        sys.exit("clad: --printer is needed (see the print window or GET /api/print-status)")
+    printers = die_on_error(call("GET", "/api/print-status"))
+    if not printers["ok"]:
+        sys.exit("clad: " + printers["message"])
+    names = [p["model"] for p in printers["printers"]]
+    want = a.printer.lower().replace("bambu lab ", "")
+    printer = next((n for n in names if n.lower().replace("bambu lab ", "") == want), None)
+    if not printer:
+        sys.exit(f"clad: no printer {a.printer!r}. Printers: " + ", ".join(names))
+    nozzle = a.nozzle or "0.4"
+    q = "?part=" + urllib.parse.quote(a.part) if a.part else ""
+    parts = die_on_error(call("GET", f"{base}/setup{q}"))["parts"]
+    chosen = {}
+    for spec in a.material or []:
+        key, _, value = spec.rpartition("=")
+        key = key or "all"
+        if key != "all" and key not in {p["part"] for p in parts}:
+            sys.exit(f"clad: no part {key!r}")
+        for p in parts:
+            if p["include"] and key in ("all", p["part"]):
+                chosen[p["part"]] = _print_material(printer, nozzle, value)
+    if chosen:
+        die_on_error(call("PUT", f"{base}/setup{q}", {"parts": [{"part": k, "material": v} for k, v in chosen.items()]}))
+    j = die_on_error(call("POST", base, {"part": a.part, "printer": printer, "nozzle": nozzle, "materials_confirmed": True,
+                                           "review": False}))
+    j = _print_wait(base, j["id"])
+    _print_report(project, j)
+    if a.out:
+        req = urllib.request.Request(URL + f"{base}/{j['id']}/file", headers=_headers())
+        out = a.out
+        if j["file"]["zip"] and not out.lower().endswith(".zip"):
+            out += ".zip"
+        with urllib.request.urlopen(req, timeout=600) as r, open(out, "wb") as f:
+            shutil.copyfileobj(r, f)
+        print(f"saved {os.path.abspath(out)}")
+
+
+def _print_inbox(slug):
+    """Print jobs waiting for review, for `clad inbox`. -> how many."""
+    r = call("GET", f"/api/projects/{slug}/prints")
+    waiting = [j for j in r if j["review"] == "waiting"] if isinstance(r, list) else []
+    for j in waiting:
+        print(f"[{slug}] print job {j['id']} waits for your review: {j['summary']}  -> clad print show {slug} {j['id']}")
+    return len(waiting)
+
+
 def main():
     ap = argparse.ArgumentParser(prog="clad", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1727,6 +1852,10 @@ def main():
     s = sub.add_parser("lib"); s.add_argument("args", nargs="+"); s.add_argument("--folder"); s.add_argument("--category", dest="folder")
     s.add_argument("--at"); s.add_argument("--rot"); s.add_argument("--name"); s.set_defaults(f=cmd_lib)
     s = sub.add_parser("url"); s.add_argument("project"); s.set_defaults(f=cmd_url)
+    s = sub.add_parser("print"); s.add_argument("args", nargs="+"); s.add_argument("--part"); s.add_argument("--printer")
+    s.add_argument("--nozzle"); s.add_argument("--material", action="append"); s.add_argument("--orient", type=int)
+    s.add_argument("--layer"); s.add_argument("--set", action="append"); s.add_argument("--why"); s.add_argument("-o", "--out")
+    s.set_defaults(f=cmd_print)
     s = sub.add_parser("inbox"); s.add_argument("project", nargs="?"); s.set_defaults(f=cmd_inbox)
     s = sub.add_parser("batches"); s.add_argument("project"); s.set_defaults(f=cmd_batches)
     s = sub.add_parser("batch"); s.add_argument("project"); s.add_argument("id", type=int); s.set_defaults(f=cmd_batch)

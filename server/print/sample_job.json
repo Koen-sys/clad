@@ -1,0 +1,375 @@
+{
+ "id": 7,
+ "status": "ready",
+ "progress": {
+  "done": 5,
+  "total": 5,
+  "text": "Ready"
+ },
+ "part": null,
+ "printer": "Bambu Lab X1 Carbon",
+ "bed": [
+  256,
+  256,
+  250
+ ],
+ "enclosed": true,
+ "nozzle": "0.4",
+ "materials": [
+  {
+   "key": "Bambu PLA Basic",
+   "name": "Bambu PLA Basic",
+   "type": "PLA",
+   "parts": [
+    "bracket",
+    "spacer"
+   ]
+  },
+  {
+   "key": "Bambu PETG HF",
+   "name": "Bambu PETG HF",
+   "type": "PETG",
+   "parts": [
+    "clip"
+   ]
+  }
+ ],
+ "problems": [],
+ "warnings": [
+  "PETG and PLA are printed on separate plates: change the filament between them."
+ ],
+ "options": [
+  {
+   "key": "0.08",
+   "layer_height": 0.08,
+   "label": "0.08 mm High Quality",
+   "time_s": 38900,
+   "filament_g": 181.0,
+   "recommended": false
+  },
+  {
+   "key": "0.12",
+   "layer_height": 0.12,
+   "label": "0.12 mm High Quality",
+   "time_s": 21780,
+   "filament_g": 180.9,
+   "recommended": true
+  },
+  {
+   "key": "0.16",
+   "layer_height": 0.16,
+   "label": "0.16 mm High Quality",
+   "time_s": 17200,
+   "filament_g": 181.4,
+   "recommended": false
+  },
+  {
+   "key": "standard",
+   "layer_height": 0.2,
+   "label": "0.20 mm Standard (reference)",
+   "time_s": 10100,
+   "filament_g": 182.0,
+   "recommended": false
+  }
+ ],
+ "chosen": "0.12",
+ "plates": [
+  {
+   "n": 1,
+   "material": {
+    "key": "Bambu PLA Basic",
+    "name": "Bambu PLA Basic",
+    "type": "PLA"
+   },
+   "time_s": 16380,
+   "filament_g": 142.3,
+   "filament_m": 47.7,
+   "objects": [
+    {
+     "part": "bracket",
+     "name": "Screen bracket",
+     "copy": 0,
+     "matrix": [
+      [
+       1,
+       0,
+       0,
+       90
+      ],
+      [
+       0,
+       1,
+       0,
+       120
+      ],
+      [
+       0,
+       0,
+       1,
+       0
+      ],
+      [
+       0,
+       0,
+       0,
+       1
+      ]
+     ],
+     "bbox": {
+      "min": [
+       35.0,
+       90.0,
+       0
+      ],
+      "max": [
+       145.0,
+       150.0,
+       35
+      ],
+      "size": [
+       110,
+       60,
+       35
+      ]
+     },
+     "reason": "Lies on its large back face: the slopes face sideways, no supports."
+    },
+    {
+     "part": "spacer",
+     "name": "Spacer",
+     "copy": 0,
+     "matrix": [
+      [
+       1,
+       0,
+       0,
+       190
+      ],
+      [
+       0,
+       1,
+       0,
+       60
+      ],
+      [
+       0,
+       0,
+       1,
+       0
+      ],
+      [
+       0,
+       0,
+       0,
+       1
+      ]
+     ],
+     "bbox": {
+      "min": [
+       180.0,
+       50.0,
+       0
+      ],
+      "max": [
+       200.0,
+       70.0,
+       8
+      ],
+      "size": [
+       20,
+       20,
+       8
+      ]
+     },
+     "reason": "Flat on the bed."
+    },
+    {
+     "part": "spacer",
+     "name": "Spacer",
+     "copy": 1,
+     "matrix": [
+      [
+       1,
+       0,
+       0,
+       190
+      ],
+      [
+       0,
+       1,
+       0,
+       100
+      ],
+      [
+       0,
+       0,
+       1,
+       0
+      ],
+      [
+       0,
+       0,
+       0,
+       1
+      ]
+     ],
+     "bbox": {
+      "min": [
+       180.0,
+       90.0,
+       0
+      ],
+      "max": [
+       200.0,
+       110.0,
+       8
+      ],
+      "size": [
+       20,
+       20,
+       8
+      ]
+     },
+     "reason": "Flat on the bed."
+    }
+   ],
+   "settings": [
+    {
+     "label": "Layer height",
+     "value": "0.12 mm",
+     "why": "Finest height that stays within 2.2x the time of a standard print."
+    },
+    {
+     "label": "Outer wall speed",
+     "value": "60 mm/s",
+     "why": "Visible surfaces keep the High Quality speeds."
+    },
+    {
+     "label": "Hidden speeds",
+     "value": "Standard",
+     "why": "Infill and inner walls print fast; you cannot see them."
+    },
+    {
+     "label": "Seam",
+     "value": "back",
+     "why": "Keeps the start point of each layer on the back."
+    },
+    {
+     "label": "Supports",
+     "value": "off",
+     "why": "No overhang needs them in the chosen orientation."
+    }
+   ],
+   "warnings": []
+  },
+  {
+   "n": 2,
+   "material": {
+    "key": "Bambu PETG HF",
+    "name": "Bambu PETG HF",
+    "type": "PETG"
+   },
+   "time_s": 5400,
+   "filament_g": 38.6,
+   "filament_m": 12.6,
+   "objects": [
+    {
+     "part": "clip",
+     "name": "Cable clip",
+     "copy": 0,
+     "matrix": [
+      [
+       1,
+       0,
+       0,
+       128
+      ],
+      [
+       0,
+       1,
+       0,
+       128
+      ],
+      [
+       0,
+       0,
+       1,
+       0
+      ],
+      [
+       0,
+       0,
+       0,
+       1
+      ]
+     ],
+     "bbox": {
+      "min": [
+       105.5,
+       113.0,
+       0
+      ],
+      "max": [
+       150.5,
+       143.0,
+       18
+      ],
+      "size": [
+       45,
+       30,
+       18
+      ]
+     },
+     "reason": "Flat on the bed, no supports."
+    }
+   ],
+   "settings": [
+    {
+     "label": "Layer height",
+     "value": "0.12 mm",
+     "why": "Finest height that stays within 2.2x the time of a standard print."
+    },
+    {
+     "label": "Brim",
+     "value": "off",
+     "why": "Low, wide parts stick well."
+    }
+   ],
+   "warnings": []
+  }
+ ],
+ "totals": {
+  "time_s": 21780,
+  "filament_g": 180.9,
+  "filament_m": 60.3,
+  "plates": 2,
+  "materials": [
+   {
+    "key": "Bambu PLA Basic",
+    "name": "Bambu PLA Basic",
+    "type": "PLA",
+    "time_s": 16380,
+    "filament_g": 142.3,
+    "filament_m": 47.7
+   },
+   {
+    "key": "Bambu PETG HF",
+    "name": "Bambu PETG HF",
+    "type": "PETG",
+    "time_s": 5400,
+    "filament_g": 38.6,
+    "filament_m": 12.6
+   }
+  ]
+ },
+ "summary": "2 plates, 6 h 3 min, 181 g. 0.12 mm layers.",
+ "review": "waiting",
+ "review_note": null,
+ "parts_changed": false,
+ "file": {
+  "name": "desktop-cnc-x1c-print.zip",
+  "zip": true
+ },
+ "error": null,
+ "created": 1798142400.0
+}

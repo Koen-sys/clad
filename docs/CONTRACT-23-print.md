@@ -57,6 +57,22 @@ review, review_note, created, ...)`. Files in `data/projects/<id>/prints/<job>/`
 - `POST prints/{id}/choose {option}`; `POST prints/{id}/cancel`; `GET prints/{id}/mesh/{part}` (compact binary STL); `GET prints/{id}/file` (.3mf, or a zip when there are several jobs/materials; 409 unless ready).
 - The old `assembly/export.3mf` route and `part.3mf` files stay (CLI, compatibility); only the buttons go.
 
+Changes made while building (server):
+- One slicer run per plate (lower memory, cached per plate); the download is a second, unsliced run with all plates of a material, so Studio slices it on the user's computer.
+- Parts that need supports get their own plates; in the download supports are switched on per object. Tree supports up to 120 mm, normal supports beyond (tree supports of such parts take minutes per plate to calculate).
+- While `status` is `slicing`, `options`, `plates` and `totals` fill in as soon as the Standard reference and the likely recommendation (0.12) are sliced; no file until `ready`. An option that equals the Standard reference is not listed twice.
+- `PUT prints/setup?part=slug` (also: a list naming one part of a several-part project) keeps the single-part quantity apart from the assembly's and leaves `include` alone.
+- Defaults `CLAD_SLICE_TIMEOUT` 900 (per plate and quality), `CLAD_SLICE_MEM_MB` 3072.
+
+Exact answer shapes: `server/print/sample_{status,materials,setup,job}.json`. Details fixed there:
+- A material **id** is the filament preset's name without the printer suffix (`Bambu PLA Basic`), so a saved answer survives a printer change. `print-materials` answers a plain list sorted by type.
+  `print-status.materials` lists all ids known; `printed: true` = already used in a ready job (offer first).
+- Setup parts also carry `instances`. `PUT` takes `material: null` to forget an answer.
+- Job: `printer` is the model name; also `bed`, `enclosed`, `part`, `materials: [{key,name,type,parts}]`, `parts_changed`, `file: {name, zip}` (null unless ready), `error`, `created`.
+  `plates[].material` = `{key,name,type}`; `plates[].warnings`; `objects[]` also has `copy` (0-based); `matrix` is row-major nested; `bbox` = `{min,max,size}` in plate mm (plate origin = front left corner).
+  `totals.materials[]` has time/g/m per material. `options[].key` is what `choose` takes; `"standard"` is the reference.
+- `choose` answers the job (status `slicing` while it re-slices, unless cached). `cancel` answers `{cancelled}`.
+
 ## Claude's review
 The rule engine answers first, so the window never waits on a model. For projects whose assistant is `resident` and connected, a ready job sets `review: waiting` and wakes `clad wait` with one `print` event.
 Claude reads `clad print show PROJECT JOB` (compact: parts, size, orientation candidates with scores, options, settings, warnings, plate picture path when available), may change things with

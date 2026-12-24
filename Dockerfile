@@ -1,12 +1,21 @@
+# Bambu Studio for the print window, collected on the Ubuntu release it is built for, then carried over with its libraries
+FROM ubuntu:24.04 AS slicer
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
+    libwebkit2gtk-4.1-0 libgtk-3-0t64 libgl1 libegl1 libglu1-mesa libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 \
+    libgstreamer-gl1.0-0 libfontconfig1 libsecret-1-0 libsoup-3.0-0
+COPY tools/install_slicer.sh /src/tools/
+RUN bash /src/tools/install_slicer.sh --all-libs /slicer
+
 FROM python:3.13-slim
 # libgl1: required by the OpenCascade kernel (build123d) even without a display; libseccomp2: build sandbox (seccomp); calculix-ccx: simulation solver; the X/GL libs: the gmsh wheel
 RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglu1-mesa libgomp1 libseccomp2 \
-    calculix-ccx libxinerama1 libxcursor1 libxft2 libxfixes3 libxrender1 libfontconfig1 libopengl0 \
+    fontconfig calculix-ccx libxinerama1 libxcursor1 libxft2 libxfixes3 libxrender1 libfontconfig1 libopengl0 \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY requirements.txt requirements-render.txt ./
 # pyluxcore (renders) without its unused CUDA helper package; imageio-ffmpeg (MP4 clips) brings its own ffmpeg program
 RUN pip install --no-cache-dir -r requirements.txt && pip install --no-cache-dir --no-deps -r requirements-render.txt
+COPY --from=slicer /slicer ./slicer
 COPY server ./server
 COPY web ./web
 COPY bin ./bin
@@ -15,6 +24,7 @@ ENV CLAD_HOST=0.0.0.0 CLAD_PORT=8801 CLAD_DATA=/data CLAD_WORK=/data/work CLAD_B
     CLAD_URL=http://127.0.0.1:8801 PATH="/app/bin:${PATH}"
 ENV CLAD_GEN_MEM_MB=2560 CLAD_GEN_TIMEOUT=1800 CLAD_GEN_MAX_CELLS=300000 CLAD_GEN_THREADS=4
 ENV CLAD_RENDER_THREADS=4 CLAD_RENDER_MEM_MB=2048 CLAD_RENDER_TIMEOUT=600
+ENV CLAD_SLICER=/app/slicer CLAD_SLICE_PARALLEL=2 CLAD_SLICE_MEM_MB=3072 CLAD_SLICE_TIMEOUT=900
 RUN useradd -u 1000 -m clad && mkdir -p /data && chown clad /data
 USER clad
 EXPOSE 8801

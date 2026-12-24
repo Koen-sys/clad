@@ -13,7 +13,10 @@ docs/COORDINATION.md
 # --- Environments / binaries / caches ---
 .venv/
 syslibs/
-tools/
+tools/*
+!tools/install_slicer.sh
 __pycache__/
 *.pyc
 .pytest_cache/
+slicer/
+.tmp/

@@ -1,5 +1,7 @@
 .venv
 data
 syslibs
+slicer
+.tmp
 __pycache__
 *.pyc

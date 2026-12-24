@@ -224,6 +224,15 @@ Units: mm, N, MPa, tonne/mm3. Runs are immutable snapshots (gmsh quadratic tetra
   Code: `server/sim/` (store, multibody, contactworker, mesher, solvers/ccx, post, summary, agent, runner, routes), `web/sim.*`,
   tests `tests/test_sim*.py`. Contact analysis never runs in the server process (sandboxed worker, cached).
 
+## Print window (contract 23: `docs/CONTRACT-23-print.md`)
+**Only when the user asks to print.** `clad print PROJECT [--part S] --printer "P1S" --material all=PLA [-o FILE]`.
+A `print` event in `clad wait` = the user's print window waits for my review (5 min): `clad print show PROJECT JOB`
+(orientations with scores, options, settings, warnings), change only what is clearly better with `clad print set PROJECT JOB
+[--part S --orient N] [--material M] [--layer 0.12] [--set key=value] --why "..."` (re-slices; the old result stays if it
+fails), then **always** `clad print done PROJECT JOB "one or two sentences"`. Never change the material the user chose
+unless they ask. Code: `server/print/` (profiles, recipe, orient, slicer, runner, store, routes, agent), `web/print.*`,
+tests `tests/test_print_*.py`; slicer installed by `tools/install_slicer.sh` into `slicer/` (gitignored).
+
 ## Component library (contract 13)
 Reusable **read-only** solids (motors, bearings, screws, rails, pulleys; STEP uploads and a built-in starter set) live in the library
 (`#/library`). **Before modelling a standard part, search the library**, then use it:

@@ -32,6 +32,8 @@ def delete_project(m, ref):
     genroutes.forget_project(m, pid)
     from .render import routes as renderroutes    # contract 21: stop renders (rows cascade, files with the project dir)
     renderroutes.forget_project(m, pid)
+    from .print import routes as printroutes      # contract 23: stop print jobs, likewise
+    printroutes.forget_project(m, pid)
     with m.db() as con:          # stop its simulation runs, without waiting: a deleted run cleans up after itself
         runs = [r[0] for r in con.execute("SELECT id FROM sim_runs WHERE project_id=? AND status NOT IN "
                                           "('done','failed','cancelled')", (pid,))]
