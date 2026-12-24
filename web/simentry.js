@@ -21,7 +21,7 @@ const stat = s => { const r = s.last_run; return !r ? 'never run' : `run ${r.n} 
 function list(studies, partSlug) {
   const rows = studies.filter(s => !partSlug || s.part.slug === partSlug);
   return rows.map(s => `<div class="simrow" data-id="${s.id}" role="button" tabindex="0"><b>${esc(s.name)}</b>
-    <span class="mute">${s.bodies.length > 1 ? s.bodies.length + ' bodies' : esc(s.part.name)} &middot; ${s.type === 'modal' ? 'modal &middot; ' : ''}${esc(stat(s))}${s.part_changed ? ' &middot; part changed' : ''}</span></div>`).join('') || '<div class="mute">No simulations yet</div>';
+    <span class="mute">${s.bodies.length > 1 ? s.bodies.length + ' bodies' : esc(s.part.name)} &middot; ${['modal', 'vibration'].includes(s.type) ? s.type + ' &middot; ' : ''}${esc(stat(s))}${s.part_changed ? ' &middot; part changed' : ''}</span></div>`).join('') || '<div class="mute">No simulations yet</div>';
 }
 // A new study of `type` (on the part `slug`, or with every assembly instance as a body), opened in the sim window.
 export async function simulate(proj, { asm = false, slug = null, type = 'static' } = {}) {
