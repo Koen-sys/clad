@@ -99,3 +99,4 @@ Other assistants (`builtin`, `own`): `review: none` in this version. The downloa
   Changing material or printer goes back to step 1 with the answers kept.
 - States: slicer missing, slicing with progress, failed with the reason and Retry, part too big, nothing to print, job from an older version of the parts ("The parts have changed" + Prepare again).
 - Plain language, no jargon without explanation, light text amounts, keyboard and phone usable. Escape every name.
+- Every slicer's cap is also limited to its share of the memory free at that moment minus `CLAD_SLICE_MEM_RESERVE_MB` (768); the second try gets all of it. A plate that needs more fails for that quality only.

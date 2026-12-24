@@ -119,7 +119,7 @@ GitHub); the limits are the `CLAD_SLICE_*` variables of `docker-compose.yml`.
     clad print done PROJECT JOB "one or two sentences"
 
 Settings: `CLAD_SLICER` (slicer directory, `./slicer`), `CLAD_SLICE_PARALLEL` (2 slicers at once),
-`CLAD_SLICE_MEM_MB` (3072), `CLAD_SLICE_TIMEOUT` (900 s per plate and quality). A few parts take seconds; large
+`CLAD_SLICE_MEM_MB` (3072, but never more than the free memory allows; `CLAD_SLICE_MEM_RESERVE_MB`, 768, always stays free), `CLAD_SLICE_TIMEOUT` (900 s per plate and quality). A few parts take seconds; large
 assemblies whose parts need supports take many minutes. Slicers run in the build sandbox (no network, writes only their
 job directory). Setting changes are limited to a fixed list of keys: no G-code and no post-processing scripts.
 Bambu Studio is AGPL-3.0; Clad only runs it as a separate program.

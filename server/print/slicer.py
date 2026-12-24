@@ -71,6 +71,27 @@ def cpu_pct():
     return max(400, (os.cpu_count() or 4) * 100 // parallel())
 
 
+def mem_free_mb():
+    """Memory available on this computer now (None when unknown)."""
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) // 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def mem_cap(limit, alone=False):
+    """The cap in MB of a slicer started now: never more than its share of the free memory minus CLAD_SLICE_MEM_RESERVE_MB,
+    so slicing cannot push Clad or its neighbours out of memory. At least 1 GB (enough for ordinary plates)."""
+    free = mem_free_mb()
+    if free is None:
+        return limit
+    return min(limit, max(1024, (free - env_int("CLAD_SLICE_MEM_RESERVE_MB", 768)) // (1 if alone else parallel())))
+
+
 def slots():
     """Server-wide: never more slicers at once than CLAD_SLICE_PARALLEL."""
     global _slots
@@ -239,7 +260,7 @@ def _run(job, stl_dir, out_dir, ctls, slice_it, mem_mb, alone=False):
         ctl = ctls.new()
         try:
             res = sandbox.run(["server.print.slicer"], rw_dir=out_dir, ro_paths=[stl_dir, "/etc/fonts", "/var/cache/fontconfig"],
-                              timeout=timeout, mem_mb=mem_mb, cpu_s=timeout * 8, cpu_pct=cpu_pct(),
+                              timeout=timeout, mem_mb=mem_cap(mem_mb, alone), cpu_s=timeout * 8, cpu_pct=cpu_pct(),
                               exec_cmd=argv, exec_paths=[root], exec_env={"LD_LIBRARY_PATH": libs, "LC_ALL": "C"}, ctl=ctl)
         finally:
             ctls.done(ctl)

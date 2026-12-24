@@ -172,3 +172,14 @@ def test_support_share_of_the_gcode(tmp_path):
                    "; FEATURE: Support\nG1 X2 E.5 ; go\n; FEATURE: Support interface\nG3 X1 I1 E0.5\n"
                    "; FEATURE: Inner wall\nG1 X3 Y3\n")
     assert slicer.support_share(path) == pytest.approx(0.25)
+
+
+def test_slicer_memory_stays_within_what_is_free(monkeypatch):
+    monkeypatch.setenv("CLAD_SLICE_PARALLEL", "2")
+    monkeypatch.setenv("CLAD_SLICE_MEM_RESERVE_MB", "768")
+    for free, limit, alone, cap in [(3400, 3072, False, 1316), (3400, 4608, True, 2632), (32000, 3072, False, 3072),
+                                    (32000, 4608, True, 4608), (900, 3072, False, 1024), (None, 3072, False, 3072)]:
+        monkeypatch.setattr(slicer, "mem_free_mb", lambda free=free: free)
+        assert slicer.mem_cap(limit, alone) == cap
+    monkeypatch.undo()
+    assert slicer.mem_free_mb() > 0
