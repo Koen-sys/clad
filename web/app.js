@@ -314,7 +314,9 @@ canvas.addEventListener('pointermove', ev => {
     S.hover = p;
     const tip = $('#tip');
     const wall = S.measure ? (profile.clearHover(), null) : profile.hover(ev);      // cut material under the pointer
-    if (p || wall) { tip.hidden = false; tip.textContent = [wall && profile.label(wall), p && describe(p)].filter(Boolean).join(' · '); const [x, y] = toNdc(ev); tip.style.left = x + 14 + 'px'; tip.style.top = y + 14 + 'px'; }
+    const asm = S.view === 'asm', inst = asm && p ? instOf(p.inst) : null;           // assembly: the part's name only (the cut wall keeps its label)
+    const text = [wall && profile.label(wall), asm ? (!wall && (inst?.part_name || inst?.name)) : p && describe(p)].filter(Boolean).join(' · ');
+    if (text) { tip.hidden = false; tip.textContent = text; const [x, y] = toNdc(ev); tip.style.left = x + 14 + 'px'; tip.style.top = y + 14 + 'px'; }
     else tip.hidden = true;
     if (changed) paint();
   });
