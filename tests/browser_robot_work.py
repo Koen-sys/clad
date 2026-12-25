@@ -81,7 +81,7 @@ GEOM = """() => { const box = e => { if (!e || !e.getClientRects().length) retur
   const lines = [...rg.getClientRects()], s = cs.getBoundingClientRect(), pr = parseFloat(getComputedStyle(cs).paddingRight);
   const m = document.querySelector('#msgs');
   return {status: r('#cstatus'), msgs: r('#msgs'), send: r('#msend'), comp: r('#chatcomp'), pill: r('#newpill'), thumb: r('#chatimgs .thumb'),
-    svg: r('.rw-svg'), bot: r('.rw-bot'), btn: r('#robo-btn'), bubble: r('#robo-bubble'),
+    svg: r('.rw-svg'), bot: r('.rw-bot'), stage: r('.rw'), clips: getComputedStyle(document.querySelector('.rw')).overflowY, btn: r('#robo-btn'), bubble: r('#robo-bubble'),
     textRight: Math.min(Math.max(...lines.map(l => l.right)), s.right - pr), lines: lines.length,
     scroll: m.scrollTop, gap: m.scrollHeight - m.scrollTop - m.clientHeight} }"""
 STATE = """() => ({...window.CladRobot.now, atwork: document.querySelector('#tab-chat').classList.contains('atwork'),
@@ -89,6 +89,14 @@ STATE = """() => ({...window.CladRobot.now, atwork: document.querySelector('#tab
   row: document.querySelector('#cstatus').getBoundingClientRect().height})"""
 RUNNING = """() => [...document.querySelector('.rw').getAnimations({subtree: true})].filter(a => a.effect.target.classList.contains('rw-t'))
   .map(a => a.playState)"""
+# how far the antenna's glow, the highest thing, stays under the top of the row, over one loop of a scene (below 0: cut off)
+HEAD = """id => { CladRobot.scene(id); const st = document.querySelector('.rw'), c = st.querySelector('.halo');
+  const row = document.querySelector('#cstatus').getBoundingClientRect().top; let min = 1e9;
+  for (const a of st.getAnimations({subtree: true})) { a.pause(); a.currentTime = 5000; }
+  const loop = st.getAnimations({subtree: true}).filter(a => a.effect.target.classList.contains('rw-t'));
+  for (let i = 0; i < 48; i++) { for (const a of loop) a.currentTime = a.effect.getComputedTiming().duration * i / 48;
+    const m = c.getScreenCTM(); min = Math.min(min, m.b * c.cx.baseVal.value + m.d * c.cy.baseVal.value + m.f - c.r.baseVal.value * Math.hypot(m.b, m.d) - row); }
+  return min; }"""
 FAKE = """() => { window.__w = null; Object.defineProperty(window.CladLive, 'work', {get: () => window.__w, configurable: true}); }"""
 SET = """w => { window.__w = w && {slug: 'robot-demo', ...w}; dispatchEvent(new Event('clad-work')); }"""
 
@@ -135,6 +143,15 @@ try:
         phase = lambda pg, name, t=12000: pg.wait_for_function(f"window.CladRobot.now.phase === '{name}'", timeout=t)
         scene = lambda pg, name, t=12000: pg.wait_for_function(f"window.CladRobot.now.scene === '{name}'", timeout=t)
 
+        # ---- every scene keeps its head under the messages
+        for w, h in ((1300, 800), (900, 600)):
+            pg = page(w, h)
+            pg.evaluate("CladRobot.scene('weld')")
+            time.sleep(0.6)                                     # the row has grown
+            low = {i: round(pg.evaluate(HEAD, i), 1) for i in pg.evaluate("CladRobot.scenes")}
+            check(f"{w}x{h} every scene stays in the row", len(low) == 11 and min(low.values()) > -1, low)
+            pg.context.close()
+
         # ---- the real states at both sizes: room, overlaps, scroll position
         for w, h in ((1300, 800), (900, 600)):
             tag = f"{w}x{h}"
@@ -152,7 +169,7 @@ try:
             check(f"{tag} working: the row grew, at most 84 px", 60 <= s["row"] <= 84.5, s["row"])
             check(f"{tag} working: still at the bottom", g["gap"] < 2, g["gap"])
             check(f"{tag} working: nothing over the messages or Send",
-                  g["bot"]["t"] >= g["msgs"]["b"] - 1 and not overlap(g["svg"], g["send"]) and not overlap(g["btn"], g["send"]), g)
+                  g["clips"] == "hidden" and g["stage"]["t"] >= g["msgs"]["b"] - 1 and not overlap(g["svg"], g["send"]) and not overlap(g["btn"], g["send"]), g)
             check(f"{tag} working: the text ends before the job site, two lines at most",
                   g["textRight"] <= g["svg"]["l"] + 1 and g["textRight"] - g["status"]["l"] > 110, g)
             pg.screenshot(path=str(OUT / f"work-window-{tag}.png"))

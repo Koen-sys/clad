@@ -4,7 +4,7 @@
 #tab-chat.hasrobot.atwork #cstatus{height:84px;line-height:19px;padding:39px 152px 0 12px;white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;clip-path:inset(0 0 6px 0)}
 #tab-chat.hasrobot.atwork.rw-small #cstatus{height:68px;padding:23px 128px 0 12px}
 
-.rw{position:absolute;right:14px;bottom:0;width:136px;height:92px;overflow:hidden;pointer-events:none;display:flex;align-items:flex-end;--slow:1}
+.rw{position:absolute;right:14px;bottom:0;width:136px;height:84px;overflow:hidden;pointer-events:none;display:flex;align-items:flex-end;--slow:1}
 .rw:empty{display:none}
 .rw-svg{flex:none;display:block;overflow:visible}
 .rw-small .rw{transform:scale(.8);transform-origin:100% 100%}
