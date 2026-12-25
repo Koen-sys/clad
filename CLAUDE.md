@@ -27,7 +27,9 @@ position and rotation). `clad parts <project>` lists the parts with their work d
 - Commands that act on one part (`build`, `comments`, `status`, `report`, `source`, `failed`, `measure`) take
   `--part <slug>`. Without it they use the only part; with several parts `build` picks the part whose `part.py` path you
   gave, the others stop and list the parts. `clad source` prints the work dir on stderr.
-- The user can drop `.step`/`.stp` files on the home page (new project) or on a project (added to its assembly).
+- The user can drop `.step`/`.stp` files on the home page (new project) or on a project (added to its assembly). On the home
+  page (`web/home.js`) they also see every part (picture, size, use in the assembly) and can rename, download, delete and add
+  parts to the assembly themselves, so re-read `clad parts` rather than assume the list is unchanged.
   Imported parts have `kind: imported`; their `part.py` loads `source.step` next to it
   (`part = import_step(Path(__file__).parent / "source.step")`, multi-solid files are split into `name-1`, `name-2`, ...
   using `.solids()[i]`). To modify an imported shape, edit that `part.py` (booleans, fillets, ...) and `clad build` it.

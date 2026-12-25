@@ -1,6 +1,7 @@
 """Clad server: projects > parts > versions (builds) with comments/anchors; per-project assemblies of part instances."""
 import asyncio
 import base64
+import collections
 import json
 import logging
 import math
@@ -26,7 +27,7 @@ from pydantic import BaseModel
 
 from . import activity, anchors, asks, assembly, auth, batches, commentimages, designer, library, mates, mcp_server, projthumb, retention, sandbox, springs, tokens, usagelimits, viewmesh
 from .gen import routes as genroutes
-from .print import agent as printagent, routes as printroutes
+from .print import agent as printagent, routes as printroutes, store as printstore
 from .render import routes as renderroutes
 from .sim import routes as simroutes
 
@@ -363,7 +364,15 @@ def live_version(con, vid):
     return v
 
 
-def part_json(con, p, part):
+def part_edit_counts(con, pid):
+    """{part id: (edits on its versions, how many of them are open)}: the start page shows and confirms them."""
+    return {r[0]: (r[1], r[2]) for r in con.execute(
+        "SELECT v.part_id, COUNT(*), SUM(c.status='open') FROM comments c JOIN versions v ON v.id=c.version_id "
+        "WHERE c.project_id=? GROUP BY v.part_id", (pid,))}
+
+
+def part_json(con, p, part, edits=None):
+    total, open_ = (part_edit_counts(con, p["id"]) if edits is None else edits).get(part["id"], (0, 0))
     vers = visible_versions(con, part["id"])
     all_rows = con.execute("SELECT * FROM versions WHERE part_id=?", (part["id"],)).fetchall()
     last = vers[-1] if vers else None
@@ -371,6 +380,8 @@ def part_json(con, p, part):
     status = "empty" if not last else "ok"
     if failed.exists() and (not last or failed.stat().st_mtime > vdir_row(last).stat().st_mtime):
         status = "failed"
+    if last and not (vdir_row(last) / "thumb.png").exists():
+        projthumb.schedule_part(vdir_row(last))       # until it is there, the picture of an older version stands in
     thumb = None
     for v in reversed(vers):
         if (vdir_row(v) / "thumb.png").exists():
@@ -381,7 +392,7 @@ def part_json(con, p, part):
     return {**({"flex": flex} if flex else {}), "id": part["id"], "slug": part["slug"], "name": part["name"], "kind": part["kind"], "idx": part["idx"],
             "created": part["created"], "status": status, "thumbnail": thumb,
             "work_dir": str(work_dir(p["slug"], part["slug"])), "version_count": len(vers),
-            "tokens_total": tokens.sum_tokens(all_rows),
+            "tokens_total": tokens.sum_tokens(all_rows), "edits": total, "open_edits": open_,
             "latest": version_json(last) if last else None,
             "mesh": f"/api/versions/{last['id']}/mesh" if last else None,
             "bbox": {"min": g["min"], "max": g["max"]} if g else None,
@@ -419,7 +430,8 @@ def project_thumb_url(con, p, pj, asm):
 
 def project_json(con, p):
     parts = part_rows(con, p["id"])
-    pj = [part_json(con, p, x) for x in parts]
+    edits = part_edit_counts(con, p["id"])
+    pj = [part_json(con, p, x, edits) for x in parts]
     vers = visible_versions(con, parts[0]["id"]) if parts else []
     counts = dict(con.execute("SELECT status, COUNT(*) FROM comments WHERE project_id=? GROUP BY status",
                               (p["id"],)).fetchall())
@@ -655,14 +667,37 @@ def sync_work_source(p, part, source):
 @app.post("/api/projects/{ref}/versions", status_code=201)
 @app.post("/api/projects/{ref}/parts/{part}/versions", status_code=201)
 def create_version(ref: str, body: BuildIn, part: str | None = None):
-    bt = activity.build_queued(ref, part)          # live activity: stage reporting around the build
+    with building_part(ref, part):
+        bt = activity.build_queued(ref, part)          # live activity: stage reporting around the build
+        try:
+            return _create_version(ref, body, part, bt)
+        except BaseException as e:                     # any error after bt.begin must end the building state at once
+            bt.abort(e)
+            raise
+        finally:
+            bt.abort("build ended without a result")   # no-op when bt.done / bt.fail already ran
+
+
+BUILDING = collections.Counter()          # part id -> builds of it queued or running (deleting such a part is refused)
+_building_lock = threading.Lock()
+
+
+@contextmanager
+def building_part(ref, part):
+    with db() as con:
+        try:
+            pid = part_row(con, project_row(con, ref), part)["id"]
+        except HTTPException:
+            pid = None                    # no such part (yet): nothing that could be deleted
+    with _building_lock:
+        BUILDING[pid] += 1
     try:
-        return _create_version(ref, body, part, bt)
-    except BaseException as e:                     # any error after bt.begin must end the building state at once
-        bt.abort(e)
-        raise
+        yield
     finally:
-        bt.abort("build ended without a result")   # no-op when bt.done / bt.fail already ran
+        with _building_lock:
+            BUILDING[pid] -= 1
+            if not BUILDING[pid]:
+                del BUILDING[pid]
 
 
 def _create_version(ref, body, part, bt):
@@ -1104,9 +1139,14 @@ def delete_project_route(ref: str):
 
 @app.delete("/api/projects/{ref}/parts/{part}", status_code=204)
 def delete_part(ref: str, part: str):
+    with db() as con:
+        pt = part_row(con, project_row(con, ref), part)
+    if BUILDING[pt["id"]]:          # asked before the build lock: that is held by the very build we refuse for
+        raise HTTPException(409, f"{pt['name']!r} is being built right now. Wait until the build has finished, then delete it.")
     with build_lock, db() as con:
         p = project_row(con, ref)
         pt = part_row(con, p, part)
+        printroutes.forget_part(sys.modules[__name__], p["id"], pt["id"])      # before our first write: cancelling writes too
         vids = [r[0] for r in con.execute("SELECT id FROM versions WHERE part_id=?", (pt["id"],))]
         for vid in vids:
             con.execute("UPDATE messages SET version_id=NULL WHERE version_id=?", (vid,))
@@ -1119,14 +1159,20 @@ def delete_part(ref: str, part: str):
         genroutes.forget_part(sys.modules[__name__], con, p, pt["slug"])       # contract 19: generative studies of this part
         gone = {r[0] for r in con.execute("SELECT id FROM instances WHERE part_id=?", (pt["id"],))}
         con.execute("DELETE FROM instances WHERE part_id=?", (pt["id"],))
+        for iid in gone:            # now, not at the next load: instance ids are reused
+            con.execute("DELETE FROM mates WHERE project_id=? AND (a_inst=? OR b_inst=?)", (p["id"], iid, iid))
         springs.forget_seats(con, p["id"], gone)
         con.execute("DELETE FROM versions WHERE part_id=?", (pt["id"],))
+        jobs = [r[0] for r in con.execute("SELECT id FROM print_jobs WHERE project_id=? AND part_id=?", (p["id"], pt["id"]))]
+        con.execute("DELETE FROM print_jobs WHERE project_id=? AND part_id=?", (p["id"], pt["id"]))
         con.execute("DELETE FROM parts WHERE id=?", (pt["id"],))
         con.commit()                                       # rows first: no new request can schedule a length build
         springs.forget_cache(part_dir(p["id"], pt["id"]))  # ids and paths are reused: running builds are dropped
         shutil.rmtree(part_dir(p["id"], pt["id"]), ignore_errors=True)
         shutil.rmtree(work_dir(p["slug"], pt["slug"]), ignore_errors=True)
         assembly.forget_geometry(part_dir(p["id"], pt["id"]))  # also what an older request scheduled or cached meanwhile
+        for jid in jobs:
+            printstore.remove_job_files(sys.modules[__name__], p["id"], jid)
 
 
 # ------------------------------------------------------------------ STEP import

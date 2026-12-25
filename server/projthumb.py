@@ -11,6 +11,7 @@ import hashlib
 import itertools
 import json
 import logging
+import queue
 import subprocess
 import sys
 import threading
@@ -54,13 +55,71 @@ def schedule(proj_dir, sig, jobs):
     threading.Thread(target=_run, args=(Path(proj_dir), sig, jobs, epoch), daemon=True).start()
 
 
+# Part pictures. A version built without an open viewer has no thumb.png: the start page would show an older one (often the
+# placeholder cube). One background worker renders the missing ones, one at a time.
+_parts, _wanted = queue.Queue(), set()          # _wanted: queued, running or failed: not scheduled again
+_part_worker = None
+
+
+def schedule_part(version_dir):
+    """Render version_dir/thumb.png in the background; returns immediately."""
+    global _part_worker
+    d = Path(version_dir)
+    with _lock:
+        if str(d) in _wanted or not (d / "mesh.json").is_file():
+            return
+        _wanted.add(str(d))
+        if _part_worker is None or not _part_worker.is_alive():
+            _part_worker = threading.Thread(target=_render_parts, daemon=True, name="clad-part-thumbs")
+            _part_worker.start()
+    _parts.put(d)
+
+
+def _render_parts():
+    while True:
+        d = _parts.get()
+        try:
+            if _render_part(d):
+                with _lock:
+                    _wanted.discard(str(d))
+        except Exception:
+            log.warning("part thumbnail failed: %s", d, exc_info=True)
+
+
+def _render_part(d):
+    """-> False when it failed and should not be tried again."""
+    n = next(_renders)
+    tmp = d / f"thumb.tmp.{n}.png"
+    try:
+        if not (d / "mesh.json").is_file() or (d / "thumb.png").exists():      # deleted or pictured meanwhile
+            return True
+        stamp = (d / "mesh.json").stat().st_mtime_ns
+        r = _render("--part", d, tmp)
+        if not (d / "mesh.json").is_file() or (d / "mesh.json").stat().st_mtime_ns != stamp:
+            return True                                                       # the path now holds something else
+        if r.returncode or not tmp.is_file():
+            log.warning("part thumbnail failed: %s", r.stderr.decode(errors="replace")[-400:])
+            return False
+        if not (d / "thumb.png").exists():                                    # the viewer's own picture wins
+            tmp.replace(d / "thumb.png")
+        return True
+    except FileNotFoundError:
+        return True
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _render(*args):
+    return subprocess.run([sys.executable, "-m", "server.projthumb", *map(str, args)], timeout=180,
+                          capture_output=True, cwd=str(Path(__file__).resolve().parent.parent))
+
+
 def _run(d, sig, jobs, epoch):
     key, n = str(d), next(_renders)
     job, tmp = d / f"thumb.job.{n}.json", d / f"thumb.tmp.{n}.png"
     try:
         job.write_text(json.dumps([[str(v), m] for v, m in jobs]))
-        r = subprocess.run([sys.executable, "-m", "server.projthumb", str(job), str(tmp)], timeout=180,
-                           capture_output=True, cwd=str(Path(__file__).resolve().parent.parent))
+        r = _render(job, tmp)
         with _lock:                    # no deletion between the check and the replace
             if _epochs.get(key, 0) != epoch:
                 return
@@ -81,7 +140,60 @@ def _run(d, sig, jobs, epoch):
                 del _running[key]
 
 
+def render_part(mesh, width=400, height=300):
+    """One part from its mesh.json like the viewer draws it (z-buffer, flat shading, dark edges), transparent around it."""
+    import numpy as np
+    from PIL import Image
+    pos = np.asarray(mesh["positions"], dtype=float).reshape(-1, 3)
+    idx = np.asarray(mesh["indices"], dtype=np.int64).reshape(-1, 3)
+    w, h = width * 2, height * 2                                  # supersampled
+    d = np.array([1.0, -1.2, 0.9]) / np.linalg.norm([1.0, -1.2, 0.9])        # towards the camera (the viewer's Iso)
+    right = np.cross([0, 0, 1.0], d)
+    right /= np.linalg.norm(right)
+    basis = np.stack([right, -np.cross(d, right), d])             # x right, y down, z nearer
+    center = (pos.min(axis=0) + pos.max(axis=0)) / 2
+    q = (pos - center) @ basis.T
+    lo, hi = q.min(axis=0), q.max(axis=0)
+    s = 0.86 / max((hi[0] - lo[0]) / w, (hi[1] - lo[1]) / h, 1e-9)
+    off = np.array([w / 2 - s * (lo[0] + hi[0]) / 2, h / 2 - s * (lo[1] + hi[1]) / 2, 0])
+    q = q * s + off
+    light = np.array([0.35, -0.55, 0.75]) / np.linalg.norm([0.35, -0.55, 0.75])
+    nrm = np.cross(pos[idx[:, 1]] - pos[idx[:, 0]], pos[idx[:, 2]] - pos[idx[:, 0]])
+    shade = 0.38 + 0.62 * np.abs(nrm @ light) / np.maximum(np.linalg.norm(nrm, axis=1), 1e-12)
+    zbuf = np.full((h, w), -np.inf)
+    img = np.zeros((h, w, 4), dtype=np.uint8)
+    base = np.array([207, 200, 191])
+    for t, tri in enumerate(q[idx]):
+        (ax, ay, az), (bx, by, bz), (cx, cy, cz) = tri
+        x0, x1 = max(int(min(ax, bx, cx)), 0), min(int(max(ax, bx, cx)) + 1, w)
+        y0, y1 = max(int(min(ay, by, cy)), 0), min(int(max(ay, by, cy)) + 1, h)
+        area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+        if x0 >= x1 or y0 >= y1 or abs(area) < 1e-9:
+            continue
+        x, y = np.arange(x0, x1) + 0.5, np.arange(y0, y1)[:, None] + 0.5
+        u = ((x - ax) * (cy - ay) - (y - ay) * (cx - ax)) / area
+        v = ((bx - ax) * (y - ay) - (by - ay) * (x - ax)) / area
+        z = az + u * (bz - az) + v * (cz - az)
+        cover = (u >= -1e-6) & (v >= -1e-6) & (u + v <= 1 + 1e-6) & (z > zbuf[y0:y1, x0:x1])
+        zbuf[y0:y1, x0:x1][cover] = z[cover]
+        img[y0:y1, x0:x1][cover] = (*(base * shade[t]).astype(int), 255)
+    for edge in mesh.get("edges", []):                            # 2 px lines where nothing is in front of them
+        e = (np.asarray(edge["points"], dtype=float) - center) @ basis.T * s + off
+        for a, b in zip(e[:-1], e[1:]):
+            steps = int(np.abs(b[:2] - a[:2]).max()) + 2
+            p = a + (b - a) * np.linspace(0, 1, steps)[:, None]
+            px, py = p[:, 0].astype(int), p[:, 1].astype(int)
+            for dx, dy in ((0, 0), (1, 0), (0, 1), (1, 1)):
+                x, y = np.clip(px - dx, 0, w - 1), np.clip(py - dy, 0, h - 1)
+                seen = p[:, 2] >= zbuf[y, x] - 3.0                # tolerance in pixels of depth
+                img[y[seen], x[seen]] = (43, 48, 58, 255)
+    return Image.fromarray(img, "RGBA").resize((width, height), Image.LANCZOS)
+
+
 def main():
+    if sys.argv[1] == "--part":
+        render_part(json.loads((Path(sys.argv[2]) / "mesh.json").read_text())).save(sys.argv[3], optimize=True)
+        return
     import numpy as np
     from . import library_thumb
     job = json.loads(Path(sys.argv[1]).read_text())

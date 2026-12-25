@@ -38,6 +38,14 @@ and builds a new version. Comments stay attached to the right geometry across ve
   `clad measure <project> face:6 face:9`.
 - **Start page data:** project thumbnails, `last_activity` ordering. See `docs/CONTRACT-1b.md` for the API.
 
+## Start page
+Projects on the left (most recently active first; "..." or right-click for Render and Delete), the selected project on the
+right: assembly picture, rename, and every part with its picture, size and use in the assembly, in the groups of the parts
+tree. Filter parts (not in assembly, open edits, failed build, library), search all projects and parts (`/`), and per part
+("..." or right-click) open, show in assembly, rename, add to assembly, download STEP/STL, print or delete. Ctrl/Shift-click
+selects several parts to download or delete. Code: `web/home.js`, `web/home.css`, `docs/CONTRACT-27-start-page.md`.
+The server draws a picture of the newest version of a part when no viewer has made one (`server/projthumb.py`).
+
 ## Simulation (static stress, assemblies, natural frequencies, vibration)
 Open **Simulate** in a part (or **Simulations** in the project panel): a separate window where you pick a material, fixtures and
 loads on faces, run a linear static analysis (gmsh + CalculiX), and look at von Mises stress, displacement, safety factor and a
@@ -273,7 +281,7 @@ Docker: Landlock and seccomp need no privileges, so the compose file is not `pri
 container, so cgroup limits fall back to rlimits plus the compose `pids_limit`/memory limit. Docker's default seccomp
 profile must allow the `landlock_*` syscalls (newer engines do); otherwise builds fail closed with "sandbox unavailable".
 
-Projects can be deleted from the "..." menu on a project card or in the project header (type the project name to
+Projects can be deleted from the "..." menu of a project on the start page or in the project header (type the project name to
 confirm), via `DELETE /api/projects/{ref}` (owner or admin) or `clad delete PROJECT --yes`.
 
 ## Security

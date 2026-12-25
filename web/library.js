@@ -672,10 +672,5 @@ async function saveToLibraryDialog(part, project) {
   };
 }
 
-function installMenus() {
-  const row = $('#importbtn')?.parentElement; if (row && !$('#libhome')) { const a = document.createElement('a'); a.id = 'libhome'; a.href = '#/library'; a.className = 'btnlink'; a.textContent = 'Component library'; a.title = 'Motors, bearings, screws, rails … you can place in a project'; $('#importbtn').after(a); }
-}
-installMenus();
-
 window.CladLibrary = { handleRoute, partExtras };
 if (/^#\/?library/.test(location.hash)) setTimeout(() => dispatchEvent(new HashChangeEvent('hashchange')), 0);
