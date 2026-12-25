@@ -192,12 +192,27 @@ with sync_playwright() as p:
         print("== \"...\" menus")
         ev("CladAccount.user = { name: 'Tester', email: 't@example.com' }; CladAccount.renderMenu()")     # the project's menu needs a login; faked in the page only
         pg.click("#usermenu .umbtn")
-        pg.wait_for_selector("#usermenu .umproj [data-render]", timeout=5000)
-        check("project menu: one Render of its own", pg.locator("#usermenu [data-render]").count() == 1 and pg.locator("[data-render]").count() == 1)
-        pg.keyboard.press("Escape")
+        pg.wait_for_selector("#usermenu .umproj", timeout=5000)
+        items = [t.strip() for t in pg.locator("#usermenu .umenu").locator("a, button").all_inner_texts()]
+        check("account menu: project section, no Render", items == ["Delete project…", "Settings", "Log out"] and pg.locator("[data-render]").count() == 0, items)
+        pg.screenshot(path=f"{OUT}/account-menu-project.png")
+        pg.click("#usermenu .umproj [data-del]")
+        check("account menu: Delete asks first", pg.is_visible(".dlg") and pg.is_disabled(".dlg [data-ok]"))
+        pg.click(".dlg [data-cancel]")
         pg.goto(f"{BASE}/#/")
-        pg.click(f"a.card.proj[href='#/{NAME}']", button="right")
-        check("card menu: one Render", pg.locator(".pmenu [data-render]").count() == 1)
+        card = f"a.card.proj[href='#/{NAME}']"
+        for how in ("right-click", "\u22ef button"):
+            if how == "right-click":
+                pg.click(card, button="right")
+            else:
+                pg.click(f"{card} .pmore")
+            items = pg.locator(".pmenu button").all_inner_texts()
+            check(f"card menu ({how}): Delete only, no Render", items == ["Delete project…"], items)
+            if how != "right-click":
+                pg.screenshot(path=f"{OUT}/card-menu-home.png")
+            pg.click(".pmenu [data-del]")
+            check(f"card menu ({how}): Delete asks first", pg.is_visible(".dlg") and pg.is_disabled(".dlg [data-ok]") and pg.locator(".pmenu").count() == 0)
+            pg.click(".dlg [data-cancel]")
         open_("/assembly")
 
         print("== interference check")

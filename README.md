@@ -87,7 +87,7 @@ the surface, `scipy`, and CalculiX as above. The `CLAD_GEN_*` variables are in C
 
 ## Renders
 Photorealistic still images and video clips of an assembly or one part, made on the server (LuxCore, no GPU needed). Both
-are made in their own window in the web UI (**Tools > Render** in the toolbar, or Render in a project's "..." menu: live preview, materials per part, expected time, progress,
+are made in their own window in the web UI (**Tools > Render** in the toolbar of an open project: live preview, materials per part, expected time, progress,
 cancel) or with the CLI and the API.
 
     clad render PROJECT [--part SLUG] [--view iso|front|...|AZ,EL] [--size 1600x1000|4k] [--look light|dark|transparent]

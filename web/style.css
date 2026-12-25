@@ -202,6 +202,11 @@ body.lassoing{user-select:none}
 .irow{display:flex;gap:6px;align-items:center;padding:2px 6px;border-radius:6px;cursor:pointer;border:1px solid transparent;font-size:13px}
 .irow:hover{background:var(--bg)}.irow.sel{border-color:var(--acc);background:var(--chip)}.irow.hid .nm{opacity:.45}
 .irow .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#left{overflow-anchor:none}
+#partslist .point{position:relative}
+#partslist .point::before{content:'';position:absolute;left:0;top:50%;margin-top:-5px;border:5px solid transparent;border-left:6px solid var(--acc);border-right:0}
+@media (prefers-reduced-motion:no-preference){#partslist .nudge::before{animation:rownudge .5s ease-out}}
+@keyframes rownudge{0%{opacity:0;transform:translateX(-6px)}50%{opacity:1;transform:translateX(3px)}75%{transform:translateX(-1px)}}
 .badge.imported{color:var(--acc2);border-color:var(--acc2)}.badge.script{color:var(--info);border-color:var(--info)}.badge.library{color:var(--acc2);border-color:var(--acc2)}
 .badge.failed{color:var(--err);border-color:var(--err)}.badge.empty{color:var(--warn);border-color:var(--warn)}
 #dropov{position:fixed;inset:0;z-index:60;background:color-mix(in srgb,var(--acc) 22%,transparent);border:4px dashed var(--acc);display:flex;align-items:center;justify-content:center;pointer-events:none}
