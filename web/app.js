@@ -3,7 +3,7 @@ import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { Nav } from './nav.js';
 import { createSection } from './section.js';
 import { createAsmMove } from './asmmove.js';
-import { Overlay, faceBoundary, STYLE, lineMaterial, disposeLineMat, setLineResolution, segGeometry, glowMaterial, glowTick } from './selection.js';
+import { Overlay, faceBoundary, STYLE, lineMaterial, disposeLineMat, setLineResolution, segGeometry, glowMaterial, glowTick, screenDot } from './selection.js';
 import { icon } from './icons.js';
 import { createSectionProfile } from './sectionprofile.js';
 import { createLasso, collect, mergeLasso, selKey } from './lasso.js';
@@ -903,13 +903,12 @@ function dimLine(a, b, text, { color = 0xf4a27c, cls = '' } = {}) {
   const g = new THREE.Group(), A = new THREE.Vector3(...a), B = new THREE.Vector3(...b);
   const mk = m => new m({ color, depthTest: false, transparent: true });
   const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([A, B]), mk(THREE.LineBasicMaterial)); line.renderOrder = 11; g.add(line);
-  for (const P of [A, B]) { const sp = new THREE.Mesh(new THREE.SphereGeometry(diag * 0.005, 12, 8), mk(THREE.MeshBasicMaterial)); sp.position.copy(P); sp.renderOrder = 11; g.add(sp); }
+  g.add(screenDot(a, color), screenDot(b, color));
   dimScene.add(g);
   return { group: g, label: mkLabel(A.clone().add(B).multiplyScalar(0.5), text, cls) };
 }
 function dotAt(p) {
-  const sp = new THREE.Mesh(new THREE.SphereGeometry(diag * 0.006, 12, 8), new THREE.MeshBasicMaterial({ color: 0xf4a27c, depthTest: false, transparent: true }));
-  sp.position.set(...p); sp.renderOrder = 11; const g = new THREE.Group(); g.add(sp); dimScene.add(g); return { group: g };
+  const g = new THREE.Group(); g.add(screenDot(p, 0xf4a27c)); dimScene.add(g); return { group: g };
 }
 function disposeDraw(d) {
   dimScene.remove(d.group); d.group.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); });

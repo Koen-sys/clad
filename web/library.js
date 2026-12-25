@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { Nav } from './nav.js';
-import { Overlay, STYLE, lineMaterial, setLineResolution, segGeometry } from './selection.js';
+import { Overlay, STYLE, lineMaterial, setLineResolution, segGeometry, screenDot } from './selection.js';
 import { icon } from './icons.js';
 import { addThreads, threadText } from './threads.js';
 
@@ -551,8 +551,8 @@ function initViewer() {
   function clearMeas() { for (const o of [...meas.children]) { meas.remove(o); o.geometry?.dispose(); o.material?.dispose(); } }
   V.clearMeas = clearMeas;
   V.drawMeasure = (a, b) => {
-    clearMeas(); const s = V.diag * 0.006;
-    for (const p of [a, b]) { const sp = new THREE.Mesh(new THREE.SphereGeometry(s, 12, 8), new THREE.MeshBasicMaterial({ color: 0xf4a27c, depthTest: false, transparent: true })); sp.position.set(...p); sp.renderOrder = 11; meas.add(sp); }
+    clearMeas();
+    for (const p of [a, b]) meas.add(screenDot(p, 0xf4a27c));
     const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...a), new THREE.Vector3(...b)]), new THREE.LineBasicMaterial({ color: 0xf4a27c, depthTest: false, transparent: true })); ln.renderOrder = 11; meas.add(ln);
   };
   function resize() { const w = vp.clientWidth, h = vp.clientHeight; if (!w || !h) return; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); setLineResolution(w, h); }

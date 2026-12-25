@@ -28,6 +28,15 @@ function dotTexture() {
   dotTex = new THREE.CanvasTexture(c); return dotTex;
 }
 
+// measurement / dimension end point: a round dot with the same size on screen (CSS px) at every zoom, drawn over the model.
+// No alphaTest: faded (older) measurements lower the opacity. The texture is shared and survives material.dispose().
+export function screenDot(p, color, size = 8.5) {
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0], 3));
+  const o = new THREE.Points(g, new THREE.PointsMaterial({ color, size, sizeAttenuation: false, map: dotTexture(), depthTest: false, transparent: true }));
+  o.position.set(p[0], p[1], p[2]); o.renderOrder = 11; o.raycast = () => {};
+  return o;
+}
+
 // boundary segments of one face (edges used by exactly one of its triangles), cached per geometry+face
 const boundaryCache = new WeakMap();
 export function faceBoundary(geo, mesh, fid) {
