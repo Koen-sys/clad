@@ -1,7 +1,7 @@
-// Render on demand. app.js keeps its rAF loop and asks due() whether what is on screen can have changed. Three nets:
+// Render on demand. The page (app.js, sim.js, gen.js) keeps its rAF loop and asks due() whether what is on screen can have changed. Three nets:
 // any input or resize; a snapshot of everything drawable (camera, transforms, visibility, geometry and attribute versions,
 // material values, the section plane, the caller's state for the HTML overlays); and a slow safety redraw.
-export function createFrames({ renderer, scene, camera, canvas, plane, state, settle }) {
+export function createFrames({ renderer, scene, camera, canvas, plane, state = () => '', settle, twoPass }) {
   let dirty = true, frame = -1, drawnAt = 0, settled = true, key = '';
   let cur = new Float64Array(4096), old = new Float64Array(4096), n = 0, oldN = -1;
   const invalidate = () => { dirty = true; };
@@ -27,7 +27,9 @@ export function createFrames({ renderer, scene, camera, canvas, plane, state, se
       if (!o.userData.lod) {     // edge detail is chosen during the draw itself (edges.js)
         put(g.id); version(g.index); version(a.position); version(a.color); version(a.instanceStart); put(g.drawRange.count);
       }
-      put(m.id); put(m.version); put(+m.visible); put(m.opacity); put(+m.depthTest); put(m.side); put(m.linewidth || 0); put(m.size || 0);
+      // three.js draws a transparent double sided material in two passes and raises its version on every render: with twoPass
+      // that version is left out, or each draw would ask for the next one
+      put(m.id); put(twoPass && m.transparent && m.side === 2 && !m.forceSinglePass ? 0 : m.version); put(+m.visible); put(m.opacity); put(+m.depthTest); put(m.side); put(m.linewidth || 0); put(m.size || 0);
       color(m.color); color(m.emissive); put(m.emissiveIntensity || 0); put(m.clippingPlanes?.length || 0);
       if (m.uniforms?.uK) put(m.uniforms.uK.value);       // the working glow breathes
     }
@@ -38,7 +40,7 @@ export function createFrames({ renderer, scene, camera, canvas, plane, state, se
     n = 0;
     put(canvas.width); put(canvas.height); put(canvas.clientWidth); put(canvas.clientHeight);
     matrix(camera.matrixWorld); matrix(camera.projectionMatrix);
-    put(plane.normal.x); put(plane.normal.y); put(plane.normal.z); put(plane.constant);
+    if (plane) { put(plane.normal.x); put(plane.normal.y); put(plane.normal.z); put(plane.constant); }
     color(scene.background);
     walk(scene);
     let diff = n !== oldN;

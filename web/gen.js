@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { Nav } from './nav.js';
 import { icon } from './icons.js';
+import { createFrames } from './ondemand.js';
 
 // ---------------------------------------------------------------- helpers
 const $ = s => document.querySelector(s);
@@ -1056,7 +1057,13 @@ addEventListener('hashchange', () => location.reload());
 addEventListener('focus', () => { if (S.study && !S.dirty && !S.saving && !S.polling) refreshStudy().catch(() => {}); });
 addEventListener('beforeunload', e => { if (S.dirty) { save(); e.preventDefault(); } });
 
-function loop() { requestAnimationFrame(loop); nav.update(); renderer.render(scene, camera); updateMarks(); }
+const frames = createFrames({ renderer, scene, camera, canvas, twoPass: true,   // ondemand.js: draw only when something changed
+  state: () => [S.mode, S.field, S.run, S.resCase].join() });
+function loop() {
+  requestAnimationFrame(loop);
+  nav.update();
+  if (frames.due()) { renderer.render(scene, camera); updateMarks(); frames.done(); }
+}
 loop(); init();
 // for tests / debugging
 window.__gen = { S, nav, camera, scene, renderer, shapeGroup, regionGroup, ghostGroup, glyphs, openRun, setMode, showShape, buildResult, applyResult,

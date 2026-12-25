@@ -1,0 +1,438 @@
+mod common;
+
+use std::time::Duration;
+
+use common::*;
+
+/// Installs 1.0.0, publishes `version`, runs --check-update and returns what it said.
+fn check(name: &str, version: &str, change: impl FnOnce(&Server, &mut Vec<u8>)) -> (User, String, bool) {
+    let (user, server, key) = (User::new(name), Server::start(), key());
+    user.install("1.0.0");
+    let mut new = program(version);
+    server.publish(&key, version, &new);
+    change(&server, &mut new);
+    let out = run(server.command(&user, &key).arg("--check-update"));
+    (user, text(&out), out.status.success())
+}
+
+/// Nothing was changed and nothing is left behind.
+fn untouched(user: &User) {
+    assert_eq!(user.version(), "1.0.0");
+    assert!(
+        !user.installed().with_extension("new").exists(),
+        "a download was left behind"
+    );
+    assert!(!user.installed().with_extension("old").exists());
+}
+
+#[test]
+fn a_newer_release_is_installed_and_the_previous_one_kept() {
+    let (user, said, ok) = check("newer", "1.2.0", |_, _| {});
+    assert!(ok && said.contains("Updated to Clad desktop 1.2.0"), "{said}");
+    assert_eq!(user.version(), "1.2.0");
+    assert_eq!(
+        std::fs::read(user.installed().with_extension("old")).unwrap(),
+        program("1.0.0")
+    );
+    assert!(!user.installed().with_extension("new").exists());
+}
+
+#[test]
+fn same_older_and_prerelease_versions_are_not_installed() {
+    for version in ["1.0.0", "0.9.0", "2.0.0-rc.1"] {
+        let (user, said, ok) = check("not-newer", version, |_, _| {});
+        assert!(ok && said.contains("up to date"), "{version}: {said}");
+        untouched(&user);
+    }
+}
+
+#[test]
+fn a_wrong_or_missing_signature_is_refused() {
+    let (user, said, ok) = check("signature", "1.2.0", |server, new| server.publish(&key(), "1.2.0", new));
+    assert!(!ok && said.contains("not signed with the right key"), "{said}");
+    untouched(&user);
+    // signed properly, but the manifest was changed afterwards
+    let (user, said, ok) = check("tampered", "1.2.0", |server, _| {
+        let mut s = server.served.lock().unwrap();
+        let manifest = s
+            .files
+            .get_mut("/me/clad/releases/latest/download/clad-desktop.manifest")
+            .unwrap();
+        *manifest = String::from_utf8(manifest.clone())
+            .unwrap()
+            .replace("1.2.0", "1.3.0")
+            .into_bytes();
+    });
+    assert!(!ok && said.contains("not signed with the right key"), "{said}");
+    untouched(&user);
+    let (user, _, ok) = check("unsigned", "1.2.0", |server, _| {
+        server
+            .served
+            .lock()
+            .unwrap()
+            .files
+            .remove("/me/clad/releases/latest/download/clad-desktop.manifest.sig");
+    });
+    assert!(!ok);
+    untouched(&user);
+}
+
+#[test]
+fn a_wrong_hash_or_size_or_a_truncated_download_is_refused() {
+    let replace = |server: &Server, body: Vec<u8>| {
+        server
+            .served
+            .lock()
+            .unwrap()
+            .files
+            .insert(format!("/me/clad/releases/download/v1.2.0/{ASSET}"), body);
+    };
+    let (user, said, ok) = check("hash", "1.2.0", |server, new| {
+        *new.last_mut().unwrap() ^= 1;
+        replace(server, new.clone());
+    });
+    assert!(!ok && said.contains("hash"), "{said}");
+    untouched(&user);
+    let (user, said, ok) = check("longer", "1.2.0", |server, new| {
+        new.push(0);
+        replace(server, new.clone());
+    });
+    assert!(!ok && said.contains("size"), "{said}");
+    untouched(&user);
+    let (user, said, ok) = check("shorter", "1.2.0", |server, new| {
+        new.truncate(1000);
+        replace(server, new.clone());
+    });
+    assert!(!ok && said.contains("size"), "{said}");
+    untouched(&user);
+    let (user, said, ok) = check("truncated", "1.2.0", |server, _| {
+        server.served.lock().unwrap().cut = Some((ASSET.to_string(), 5000));
+    });
+    assert!(!ok && said.contains("broke off"), "{said}");
+    untouched(&user);
+}
+
+#[test]
+fn a_new_program_that_does_not_run_is_not_installed() {
+    let (user, server, key) = (User::new("broken"), Server::start(), key());
+    user.install("1.0.0");
+    // neither a program at all, nor one that says it is a different version than the manifest
+    for broken in [b"this is not a program".to_vec(), program("1.1.0")] {
+        server.publish(&key, "1.2.0", &broken);
+        let out = run(server.command(&user, &key).arg("--check-update"));
+        assert!(
+            !out.status.success() && text(&out).contains("does not run"),
+            "{}",
+            text(&out)
+        );
+        untouched(&user);
+    }
+}
+
+#[test]
+fn offline_is_an_error_only_when_asked() {
+    let (user, server, key) = (User::new("offline"), Server::start(), key());
+    user.install("1.0.0");
+    let offline = |arg: Option<&str>| {
+        let mut c = server.command(&user, &key);
+        c.env("CLAD_DESKTOP_TEST_URL", "http://127.0.0.1:1").args(arg);
+        run(&mut c)
+    };
+    let out = offline(Some("--check-update"));
+    assert!(
+        !out.status.success() && text(&out).contains("could not download"),
+        "{}",
+        text(&out)
+    );
+    let out = offline(None);
+    assert!(out.status.success() && text(&out).is_empty(), "{}", text(&out));
+    untouched(&user);
+}
+
+#[test]
+fn without_a_repository_updating_is_off() {
+    let user = User::new("off");
+    user.install("1.0.0");
+    let out = run(user.command(&user.installed()).arg("--check-update"));
+    assert!(
+        out.status.success() && text(&out).contains("Updating is off"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn a_start_checks_at_most_once_a_day() {
+    let (user, server, key) = (User::new("daily"), Server::start(), key());
+    user.install("1.0.0");
+    server.publish(&key, "1.2.0", &program("1.2.0"));
+    assert!(run(&mut server.command(&user, &key)).status.success());
+    assert_eq!(user.version(), "1.2.0", "the update was put there for the next start");
+    let asked = server.requests();
+    assert!(asked >= 3);
+    assert!(run(&mut server.command(&user, &key)).status.success());
+    assert_eq!(server.requests(), asked, "no second check on the same day");
+    std::fs::write(user.base().join("last-check"), "1000").unwrap();
+    assert!(run(&mut server.command(&user, &key)).status.success());
+    assert!(server.requests() > asked, "checked again the next day");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_browser_starts_before_and_regardless_of_a_slow_server() {
+    let (user, server, key) = (User::new("slow"), Server::start(), key());
+    user.install("1.0.0");
+    server.served.lock().unwrap().delay = Duration::from_secs(5);
+    let start = std::time::Instant::now();
+    let mut child = server.command(&user, &key).spawn().unwrap();
+    assert!(wait_for(|| !user.starts().is_empty()), "no browser start");
+    assert!(
+        start.elapsed() < Duration::from_secs(3),
+        "the check delayed the start: {:?}",
+        start.elapsed()
+    );
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn two_starts_at_once_do_not_collide() {
+    let (user, server, key) = (User::new("twice"), Server::start(), key());
+    user.install("1.0.0");
+    server.publish(&key, "1.2.0", &program("1.2.0"));
+    server.served.lock().unwrap().delay = Duration::from_millis(700);
+    let spawn = || {
+        let mut c = server.command(&user, &key);
+        c.arg("--check-update")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        c.spawn().unwrap()
+    };
+    let (a, b) = (spawn(), spawn());
+    let (a, b) = (a.wait_with_output().unwrap(), b.wait_with_output().unwrap());
+    let said = text(&a) + &text(&b);
+    assert!(a.status.success() && b.status.success(), "{said}");
+    assert_eq!(said.matches("Updated to").count(), 1, "{said}");
+    assert!(said.contains("Another update check is running"), "{said}");
+    assert_eq!(user.version(), "1.2.0");
+}
+
+/// The release workflow's signing script makes what the program accepts.
+#[cfg(unix)]
+#[test]
+fn a_release_signed_by_sign_sh_is_accepted() {
+    use std::process::Command;
+    let (user, server) = (User::new("signsh"), Server::start());
+    user.install("1.0.0");
+    let dist = user.root.join("dist dir");
+    std::fs::create_dir(&dist).unwrap();
+    std::fs::write(dist.join("clad-desktop-linux-x86_64"), program("1.2.0")).unwrap();
+    std::fs::write(dist.join("clad-desktop-windows-x86_64.exe"), "windows").unwrap();
+    let pem = user.root.join("throwaway.pem");
+    let openssl = |args: &[&str]| {
+        let out = Command::new("openssl").args(args).output().unwrap();
+        assert!(out.status.success(), "{}", text(&out));
+        out.stdout
+    };
+    openssl(&["genpkey", "-algorithm", "ed25519", "-out", pem.to_str().unwrap()]);
+    let public = openssl(&["pkey", "-in", pem.to_str().unwrap(), "-pubout", "-outform", "DER"]);
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/sign.sh");
+    let out = Command::new("sh")
+        .arg(script)
+        .arg("1.2.0")
+        .arg(&dist)
+        .arg(&pem)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out));
+    {
+        let mut s = server.served.lock().unwrap();
+        for (file, path) in [
+            ("clad-desktop.manifest", "latest/download/clad-desktop.manifest"),
+            ("clad-desktop.manifest.sig", "latest/download/clad-desktop.manifest.sig"),
+            ("clad-desktop-linux-x86_64", "download/v1.2.0/clad-desktop-linux-x86_64"),
+        ] {
+            s.files.insert(
+                format!("/me/clad/releases/{path}"),
+                std::fs::read(dist.join(file)).unwrap(),
+            );
+        }
+    }
+    let mut c = user.command(&user.installed());
+    c.env("CLAD_DESKTOP_TEST_URL", &server.url)
+        .env("CLAD_DESKTOP_TEST_REPO", "me/clad")
+        .env("CLAD_DESKTOP_TEST_PUBKEY", hex(&public[public.len() - 32..]));
+    let out = run(c.arg("--check-update"));
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(user.version(), "1.2.0");
+}
+
+// ---------------------------------------------------------------- install and uninstall
+
+#[cfg(unix)]
+#[test]
+fn a_download_installs_itself_opens_and_is_removed_again() {
+    let user = User::new("install");
+    user.add_browser("chromium");
+    let download = user.root.join("down loads");
+    std::fs::create_dir(&download).unwrap();
+    let download = download.join(ASSET);
+    write_program(&download, &program("1.0.0"));
+
+    // "double click": installs and opens
+    let out = run(&mut user.command(&download));
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(wait_for(|| user.starts().lines().count() == 1));
+    let (base, starts) = (user.base(), user.starts());
+    let url = base
+        .join("connect.html")
+        .to_str()
+        .unwrap()
+        .replace('%', "%25")
+        .replace(' ', "%20");
+    assert!(starts.starts_with(&format!("--app=file://{url} ")), "{starts}");
+    assert!(
+        starts.contains(&format!("--user-data-dir={}/profile", base.display())),
+        "{starts}"
+    );
+    assert!(
+        starts.contains("--class=clad-desktop") && !starts.contains("gpu") && !starts.contains("sandbox"),
+        "{starts}"
+    );
+    let entry_path = user.home().join(".local/share/applications/clad-desktop.desktop");
+    let entry = std::fs::read_to_string(&entry_path).unwrap();
+    let exe = user.installed().to_str().unwrap().replace('%', "%%");
+    assert!(entry.contains(&format!("Exec=\"{exe}\"\n")), "{entry}");
+    assert!(entry.contains(&format!("Exec=\"{exe}\" --change-address\n")), "{entry}");
+    assert!(entry.contains("StartupWMClass=clad-desktop\n"), "{entry}");
+    assert!(std::path::Path::new(&format!("{}/clad.png", base.display())).exists());
+    if let Ok(out) = std::process::Command::new("desktop-file-validate")
+        .arg(&entry_path)
+        .output()
+    {
+        assert!(out.status.success(), "{}", text(&out));
+    }
+
+    assert!(
+        run(user.command(&user.installed()).arg("--change-address"))
+            .status
+            .success()
+    );
+    assert!(wait_for(|| user.starts().lines().count() == 2));
+    assert!(
+        user.starts().lines().nth(1).unwrap().contains("connect.html#change "),
+        "{}",
+        user.starts()
+    );
+
+    // a second install keeps the profile and a newer program
+    std::fs::create_dir_all(base.join("profile")).unwrap();
+    std::fs::write(base.join("profile/saved"), "address").unwrap();
+    assert!(run(user.command(&download).arg("--install")).status.success());
+    assert!(base.join("profile/saved").exists());
+    write_program(&download, &program("1.5.0"));
+    assert!(run(user.command(&download).arg("--install")).status.success());
+    assert_eq!(user.version(), "1.5.0");
+    write_program(&download, &program("1.0.0"));
+    assert!(run(&mut user.command(&download)).status.success());
+    assert_eq!(user.version(), "1.5.0", "an old download must not downgrade");
+
+    std::fs::write(base.join("not ours"), "").unwrap();
+    let out = run(user.command(&user.installed()).arg("--uninstall"));
+    assert!(out.status.success() && text(&out).contains("profile"), "{}", text(&out));
+    assert!(!entry_path.exists());
+    let left: Vec<_> = std::fs::read_dir(&base)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["not ours"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn without_a_browser_nothing_is_changed() {
+    let user = User::new("nobrowser");
+    let out = run(user.command(std::path::Path::new(BIN)).arg("--install"));
+    assert!(
+        !out.status.success() && text(&out).contains("Install one of them"),
+        "{}",
+        text(&out)
+    );
+    assert_eq!(std::fs::read_dir(user.home()).unwrap().count(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn snap_and_flatpak_browsers_get_a_folder_they_can_read() {
+    use std::os::unix::fs::PermissionsExt;
+    // Ubuntu's chromium-browser wrapper is not a native browser: the snap is used, and its own folder
+    let user = User::new("snap");
+    let wrapper = user.add_browser("chromium-browser");
+    std::fs::write(&wrapper, "#!/bin/sh\nexec /snap/bin/chromium \"$@\"\n").unwrap();
+    let snap = user.root.join("snap/chromium");
+    std::fs::copy(&wrapper, &snap).unwrap();
+    std::fs::write(
+        &snap,
+        format!("#!/bin/sh\necho \"$*\" >> \"{}/starts.log\"\n", user.root.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&snap, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let out = run(&mut user.command(std::path::Path::new(BIN)));
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(wait_for(|| !user.starts().is_empty()));
+    let data = user.home().join("snap/chromium/common/clad-desktop");
+    assert!(data.join("connect.html").exists());
+    assert!(
+        user.starts()
+            .contains(&format!("--user-data-dir={}/profile", data.display())),
+        "{}",
+        user.starts()
+    );
+    // the earlier browser is gone and a native one appears: the profile moves along
+    std::fs::create_dir_all(data.join("profile")).unwrap();
+    std::fs::write(data.join("profile/saved"), "address").unwrap();
+    std::fs::remove_file(&snap).unwrap();
+    user.add_browser("google-chrome");
+    assert!(run(user.command(&user.installed()).arg("--install")).status.success());
+    assert!(user.base().join("profile/saved").exists() && !data.exists());
+
+    let user = User::new("flatpak");
+    let flatpak = user.add_browser("flatpak");
+    std::fs::write(&flatpak, format!(
+        "#!/bin/sh\n[ \"$1\" = info ] && {{ [ \"$2\" = org.chromium.Chromium ]; exit; }}\necho \"$*\" >> \"{}/starts.log\"\n",
+        user.root.display()
+    )).unwrap();
+    assert!(run(&mut user.command(std::path::Path::new(BIN))).status.success());
+    assert!(wait_for(|| !user.starts().is_empty()));
+    let data = user.home().join(".var/app/org.chromium.Chromium/data/clad-desktop");
+    assert!(data.join("connect.html").exists());
+    assert!(
+        user.starts().starts_with("run org.chromium.Chromium --app=file://"),
+        "{}",
+        user.starts()
+    );
+    assert!(run(user.command(&user.installed()).arg("--uninstall")).status.success());
+    assert!(!data.exists() && !user.base().exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn a_download_installs_itself_and_is_removed_again() {
+    let user = User::new("install");
+    let download = user.root.join(ASSET);
+    write_program(&download, &program("1.0.0"));
+    assert!(run(&mut user.command(&download)).status.success());
+    assert!(user.installed().exists() && user.base().join("connect.html").exists());
+    let links = [
+        user.home().join("Programs/Clad.lnk"),
+        user.home().join("Programs/Clad - change address.lnk"),
+        user.home().join("Desktop/Clad.lnk"),
+    ];
+    assert!(links.iter().all(|l| l.exists()));
+    assert!(run(user.command(&download).arg("--install")).status.success());
+    assert!(run(user.command(&user.installed()).arg("--uninstall")).status.success());
+    assert!(links.iter().all(|l| !l.exists()));
+    assert!(
+        wait_for(|| !user.installed().exists()),
+        "the program removes itself a moment later"
+    );
+}

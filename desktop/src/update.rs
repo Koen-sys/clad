@@ -1,0 +1,312 @@
+//! Updates from the GitHub releases of the repository fixed at build time. A release holds the programs and a manifest
+//! signed with ed25519; only what the signed manifest describes is installed, for the next start.
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use ring::{digest, signature};
+use semver::Version;
+
+use crate::{paths, version};
+
+const REPO: Option<&str> = option_env!("CLAD_DESKTOP_REPO");
+/// the ed25519 public key, 64 hex digits
+const PUBKEY: Option<&str> = option_env!("CLAD_DESKTOP_PUBKEY");
+
+pub const ASSET: &str = if cfg!(windows) {
+    "clad-desktop-windows-x86_64.exe"
+} else {
+    "clad-desktop-linux-x86_64"
+};
+const MANIFEST: &str = "clad-desktop.manifest";
+const HEADER: &str = "clad-desktop manifest 1";
+const MAX_PROGRAM: u64 = 64 << 20;
+const DAY: u64 = 24 * 60 * 60;
+const OFF: &str = "Updating is off: this build has no update repository and key.";
+
+struct Source {
+    /// https://github.com/owner/name/releases
+    releases: String,
+    key: Vec<u8>,
+}
+
+fn setting(test_name: &str, built_in: Option<&str>) -> Option<String> {
+    let test = paths::test_env(test_name).and_then(|v| v.into_string().ok());
+    test.or_else(|| built_in.map(String::from)).filter(|s| !s.is_empty())
+}
+
+fn source() -> Option<Source> {
+    let repo = setting("CLAD_DESKTOP_TEST_REPO", REPO)?;
+    let key = unhex(&setting("CLAD_DESKTOP_TEST_PUBKEY", PUBKEY)?).filter(|k| k.len() == 32)?;
+    let name = |s: &str| {
+        !s.is_empty() && !s.starts_with('.') && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    };
+    let (owner, repository) = repo.split_once('/')?;
+    if !name(owner) || !name(repository) {
+        return None;
+    }
+    let server = setting("CLAD_DESKTOP_TEST_URL", None).unwrap_or_else(|| "https://github.com".into());
+    Some(Source {
+        releases: format!("{server}/{repo}/releases"),
+        key,
+    })
+}
+
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    let digits = s
+        .trim()
+        .bytes()
+        .map(|b| (b as char).to_digit(16))
+        .collect::<Option<Vec<_>>>()?;
+    (digits.len() % 2 == 0).then(|| digits.chunks(2).map(|d| (d[0] * 16 + d[1]) as u8).collect())
+}
+
+#[derive(Debug, PartialEq)]
+struct Release {
+    version: Version,
+    size: u64,
+    sha256: Vec<u8>,
+}
+
+/// The manifest's entry for this platform. Its signature has been checked before.
+fn parse(manifest: &[u8]) -> Result<Release, String> {
+    let bad = || "the release manifest is not valid".to_string();
+    let text = std::str::from_utf8(manifest).map_err(|_| bad())?;
+    let mut lines = text.lines();
+    if lines.next() != Some(HEADER) {
+        return Err(bad());
+    }
+    let version = lines
+        .next()
+        .and_then(|l| l.strip_prefix("version "))
+        .and_then(|v| Version::parse(v).ok())
+        .ok_or_else(bad)?;
+    for line in lines {
+        if let ["file", name, size, hash] = line.split(' ').collect::<Vec<_>>()[..]
+            && name == ASSET
+        {
+            let size = size
+                .parse()
+                .ok()
+                .filter(|&n| n > 0 && n <= MAX_PROGRAM)
+                .ok_or_else(bad)?;
+            let sha256 = unhex(hash).filter(|h| h.len() == 32).ok_or_else(bad)?;
+            return Ok(Release { version, size, sha256 });
+        }
+    }
+    Err("the release has no program for this computer".into())
+}
+
+fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .https_only(!cfg!(feature = "test-server"))
+        .timeout_connect(Some(Duration::from_secs(10)))
+        .timeout_global(Some(Duration::from_secs(300)))
+        .user_agent("clad-desktop")
+        .build()
+        .into()
+}
+
+fn get(agent: &ureq::Agent, url: &str) -> Result<impl Read, String> {
+    let response = agent
+        .get(url)
+        .call()
+        .map_err(|e| format!("could not download {url}: {e}"))?;
+    Ok(response.into_body().into_reader())
+}
+
+fn get_small(agent: &ureq::Agent, url: &str, max: u64) -> Result<Vec<u8>, String> {
+    let mut data = Vec::new();
+    get(agent, url)?
+        .take(max + 1)
+        .read_to_end(&mut data)
+        .map_err(|e| format!("could not download {url}: {e}"))?;
+    if data.len() as u64 > max {
+        return Err(format!("{url} is too large"));
+    }
+    Ok(data)
+}
+
+/// Downloads into `file` and checks size and hash.
+fn download(agent: &ureq::Agent, url: &str, release: &Release, file: &Path) -> Result<(), String> {
+    let io = |e: std::io::Error| format!("could not save the update: {e}");
+    let mut body = get(agent, url)?.take(release.size + 1);
+    let mut out = File::options().write(true).create_new(true).open(file).map_err(io)?;
+    let mut hash = digest::Context::new(&digest::SHA256);
+    let (mut total, mut buf) = (0u64, vec![0u8; 64 * 1024]);
+    loop {
+        let n = body
+            .read(&mut buf)
+            .map_err(|e| format!("the download broke off: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        total += n as u64;
+        hash.update(&buf[..n]);
+        out.write_all(&buf[..n]).map_err(io)?;
+    }
+    if total != release.size {
+        return Err("the download does not have the size in the manifest".into());
+    }
+    if hash.finish().as_ref() != release.sha256 {
+        return Err("the download does not have the hash in the manifest".into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        out.set_permissions(fs::Permissions::from_mode(0o755)).map_err(io)?;
+    }
+    out.sync_all().map_err(io)
+}
+
+/// Puts `new` in place of `current`, keeping the previous program as `old`, and restores that one if `runs` says no.
+fn swap(new: &Path, current: &Path, old: &Path, runs: impl Fn(&Path) -> bool) -> Result<(), String> {
+    let io = |e: std::io::Error| format!("could not put the update in place: {e}");
+    if old.exists() && fs::remove_file(old).is_err() {
+        // Windows: still running; move it out of the way
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        fs::rename(old, old.with_extension(format!("old-{nanos}"))).map_err(io)?;
+    }
+    // Unix: a second name, then one atomic rename over the current one. Windows cannot overwrite a running .exe.
+    #[cfg(unix)]
+    fs::hard_link(current, old)
+        .or_else(|_| fs::copy(current, old).map(drop))
+        .map_err(io)?;
+    #[cfg(windows)]
+    fs::rename(current, old).map_err(io)?;
+    if let Err(e) = fs::rename(new, current) {
+        if cfg!(windows) {
+            let _ = fs::rename(old, current);
+        }
+        return Err(io(e));
+    }
+    if !runs(current) {
+        #[cfg(windows)]
+        let _ = fs::remove_file(current);
+        fs::rename(old, current).map_err(io)?;
+        return Err("the new version does not run; the previous one was restored".into());
+    }
+    Ok(())
+}
+
+fn update(source: &Source, base: &Path, exe: &Path) -> Result<String, String> {
+    let lock = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(base.join("update.lock"));
+    let lock = lock.map_err(|e| format!("could not lock: {e}"))?;
+    if lock.try_lock().is_err() {
+        return Ok("Another update check is running.".into());
+    }
+    let agent = agent();
+    let manifest = get_small(
+        &agent,
+        &format!("{}/latest/download/{MANIFEST}", source.releases),
+        16 * 1024,
+    )?;
+    let signed = get_small(
+        &agent,
+        &format!("{}/latest/download/{MANIFEST}.sig", source.releases),
+        64,
+    )?;
+    signature::UnparsedPublicKey::new(&signature::ED25519, &source.key)
+        .verify(&manifest, &signed)
+        .map_err(|_| "the release is not signed with the right key: refused")?;
+    let release = parse(&manifest)?;
+    let current = version::of(exe).ok_or("the installed program does not say its version")?;
+    if !release.version.pre.is_empty() || release.version <= current {
+        return Ok(format!("Clad desktop {current} is up to date."));
+    }
+
+    let new: PathBuf = exe.with_extension("new");
+    let _ = fs::remove_file(&new); // left over from an interrupted update; we hold the lock
+    let runs = |p: &Path| version::of(p).as_ref() == Some(&release.version);
+    let url = format!("{}/download/v{}/{ASSET}", source.releases, release.version);
+    let result = download(&agent, &url, &release, &new)
+        .and_then(|()| {
+            if runs(&new) {
+                Ok(())
+            } else {
+                Err("the new version does not run: kept the old one".into())
+            }
+        })
+        .and_then(|()| swap(&new, exe, &exe.with_extension("old"), runs));
+    let _ = fs::remove_file(&new);
+    result.map(|()| format!("Updated to Clad desktop {}: used from the next start.", release.version))
+}
+
+pub fn check_now() -> Result<String, String> {
+    let Some(source) = source() else { return Ok(OFF.into()) };
+    let exe = paths::installed_exe()?;
+    if !exe.exists() {
+        return Err("Clad desktop is not installed: run it with --install first.".into());
+    }
+    update(&source, &paths::base()?, &exe).map_err(|e| format!("Update check: {e}."))
+}
+
+/// After the browser is started: at most once a day, and silent whatever happens.
+pub fn daily() {
+    let (Some(source), Ok(base), Ok(exe)) = (source(), paths::base(), paths::installed_exe()) else {
+        return;
+    };
+    let stamp = base.join("last-check");
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let last: u64 = fs::read_to_string(&stamp)
+        .ok()
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(0);
+    // (a stamp from the future means the clock was changed)
+    if (last..last.saturating_add(DAY)).contains(&now) || fs::write(&stamp, now.to_string()).is_err() {
+        return;
+    }
+    let _ = update(&source, &base, &exe);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifest_is_read_strictly() {
+        let hash = "ab".repeat(32);
+        let good = format!("{HEADER}\nversion 1.2.3\nfile other 1 {hash}\nfile {ASSET} 42 {hash}\n");
+        assert_eq!(
+            parse(good.as_bytes()).unwrap(),
+            Release {
+                version: Version::new(1, 2, 3),
+                size: 42,
+                sha256: vec![0xab; 32]
+            }
+        );
+        for bad in [
+            good.replace(HEADER, "something else"),
+            good.replace("1.2.3", "1.2"),
+            good.replace(" 42 ", " 0 "),
+            good.replace(" 42 ", &format!(" {} ", MAX_PROGRAM + 1)),
+            good.replace(&format!("42 {hash}"), "42 abcd"),
+            good.replace(ASSET, "something-else"),
+        ] {
+            assert!(parse(bad.as_bytes()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn swap_keeps_the_previous_one_and_restores_it() {
+        let dir = std::env::temp_dir().join(format!("clad swap {}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (new, current, old) = (dir.join("p.new"), dir.join("p"), dir.join("p.old"));
+        fs::write(&current, "one").unwrap();
+        fs::write(&new, "two").unwrap();
+        swap(&new, &current, &old, |_| true).unwrap();
+        assert_eq!(
+            (fs::read(&current).unwrap(), fs::read(&old).unwrap()),
+            (b"two".to_vec(), b"one".to_vec())
+        );
+        fs::write(&new, "broken").unwrap();
+        assert!(swap(&new, &current, &old, |_| false).is_err());
+        assert_eq!(fs::read(&current).unwrap(), b"two");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

@@ -1,0 +1,37 @@
+[package]
+name = "clad-desktop"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.89"
+description = "Desktop launcher for a Clad server: opens it in an installed Chromium-based browser in app mode"
+publish = false
+
+[features]
+# For the tests only: update address, key, folders and version can be overridden. Refuses to build in release.
+test-server = []
+
+[dependencies]
+ring = "0.17"
+semver = "1"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_System_Registry",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[[test]]
+name = "cli"
+required-features = ["test-server"]
