@@ -109,8 +109,14 @@ pub fn shortcuts(exe: &Path, icon: &Path) -> Result<(), String> {
 
 pub fn remove_shortcuts(exe: &Path) -> Result<(), String> {
     for (file, _) in links()? {
-        // only our own: another "Clad" shortcut points elsewhere
-        let ours = |t: PathBuf| t.to_string_lossy().eq_ignore_ascii_case(&exe.to_string_lossy());
+        // only our own: another "Clad" shortcut points elsewhere. Windows may store the long form of a short (8.3) path,
+        // so compare the resolved paths (the program still exists here)
+        let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+        let ours = |t: PathBuf| {
+            real(&t)
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&real(exe).to_string_lossy())
+        };
         if file.exists() && target(&file).is_ok_and(ours) {
             let _ = std::fs::remove_file(&file);
         }
