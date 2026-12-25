@@ -20,6 +20,8 @@ MAIN_TAIL = 2 * 1024 * 1024                                       # the main fil
 AGENT_TAIL = 256 * 1024
 VERBS = {"Read": "Reading", "Edit": "Editing", "Write": "Writing"}
 INTERRUPTED = "[Request interrupted by user"
+NOT_A_TURN = ("isMeta", "queueTranscriptOnly", "isCompactSummary")  # user lines the session only records
+LOCAL = ("<command-", "<local-command-", "<bash-")               # slash commands and `!` commands
 
 _lock = threading.RLock()
 
@@ -136,6 +138,8 @@ def _line(d):
         if any(isinstance(t, str) and t.startswith(INTERRUPTED) for t in texts):
             _turn_end(ts)
         elif isinstance(c, str):
+            if any(d.get(k) for k in NOT_A_TURN) or c.lstrip().startswith(LOCAL):
+                return                                              # if Claude does answer, its own lines open the turn
             if c.startswith("You were restarted"):
                 _R.update(agents={}, action=None)
             _R["turn_open"] = True

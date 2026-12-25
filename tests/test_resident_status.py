@@ -379,3 +379,16 @@ def test_replay_of_delegated_work(appmod, service, proj, tr, monkeypatch):
         tr.end(pending=pending)
     s = settled(pid)
     assert s["state"] in ("idle", "listening") and s["request"] is None
+
+
+def test_recorded_lines_do_not_open_a_turn(tr):
+    tr.user()
+    tr.end()
+    assert resident.snapshot()["turn_open"] is False
+    for text, kw in (("<command-name>/model</command-name>", {}), ("<local-command-stdout>ok</local-command-stdout>", {}),
+                     ("<task-notification>\n<task-id>b1</task-id>", {"queueTranscriptOnly": True}), ("Caveat: note", {"isMeta": True}),
+                     ("Summary so far", {"isCompactSummary": True})):
+        tr.line("user", message={"role": "user", "content": text}, **kw)
+        assert resident.snapshot()["turn_open"] is False, text
+    tr.bash("Checking the part")                 # Claude answers after all
+    assert resident.snapshot()["turn_open"] is True
