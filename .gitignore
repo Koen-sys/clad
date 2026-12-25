@@ -20,3 +20,7 @@ __pycache__/
 .pytest_cache/
 slicer/
 .tmp/
+
+# start page: demo copy of the data and screenshots (local only)
+.demo/
+.shots/

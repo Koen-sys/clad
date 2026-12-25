@@ -91,14 +91,8 @@ function openDialog() {
   };
 }
 
-// ---- home page: a New project button, the old name-only form is hidden
-function setupHome() {
-  const row = $('#importbtn')?.parentElement; if (!row || $('#newbtn')) return;
-  const b = document.createElement('button'); b.id = 'newbtn'; b.className = 'primary'; b.textContent = 'New project'; b.onclick = openDialog;
-  row.insertBefore(b, $('#importbtn')); $('#importbtn').classList.remove('primary');
-  const f = $('#newproj'); if (f) { f.hidden = true; f.previousElementSibling && (f.previousElementSibling.hidden = true); }
-}
-setupHome();
+// ---- start page
+$('#newbtn').onclick = openDialog;
 
 // ---- chat attachments
 const chat = { pk: null, files: [] };
@@ -131,4 +125,4 @@ function syncChat() {
   if ($('#attachbtn')) $('#attachbtn').hidden = !chatOn();
 }
 setInterval(syncChat, 2000);
-addEventListener('hashchange', () => { setupHome(); setTimeout(syncChat, 300); });
+addEventListener('hashchange', () => setTimeout(syncChat, 300));

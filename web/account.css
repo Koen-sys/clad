@@ -53,4 +53,3 @@
 .thumb button{position:absolute;top:-6px;right:-6px;width:18px;height:18px;line-height:14px;padding:0;border-radius:50%;font-size:13px}
 #chatimgs{margin-bottom:6px}
 #toast.bad{background:var(--err)}
-.pcard[hidden]{display:none}

@@ -410,7 +410,7 @@ addEventListener('keydown', ev => {
   $('#lightbox').hidden = true;
 }, true);
 addEventListener('keydown', ev => {
-  if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || ev.ctrlKey || ev.metaKey || ev.altKey || S.view === 'home') return;
   const k = ev.key.toLowerCase();
   if (k === '1') setMode('face'); else if (k === '2' || k === 'e') setMode('edge'); else if (k === '3' || k === 'v') setMode('vertex');
   else if (k === '4' || k === 'p') setMode('point'); else if (k === '5') setMode('part'); else if (k === 's') $('#secbtn').click();
@@ -664,7 +664,10 @@ async function route() {
   if (!slug) return showHome();
   $('#home').hidden = true; $('#proj').hidden = false; resize();
   const sameProject = S.project?.slug === slug;
-  try { S.project = await api(`/api/projects/${slug}`); } catch { return showHome(); }
+  const left = () => location.hash.replace(/^#\/?/, '').split('/').filter(Boolean)[0] !== slug;      // went elsewhere meanwhile
+  let project; try { project = await api(`/api/projects/${slug}`); } catch { return left() ? undefined : showHome(); }
+  if (left()) return;
+  S.project = project;
   if (!sameProject) { S.part = null; S.selInst = null; S.asm = null; S.versionId = null; S.mesh = null; S.check = null; S.selection = []; gUser.clear(); }
   pollChat();
   const kind = seg[1];
@@ -695,7 +698,9 @@ async function showPart(ps, vparam, sameProject) {
   $('#tab-comments').hidden = C.tab !== 'comments'; $('[data-tab=comments]').hidden = false;
   $('#hint').textContent = HINT_PART;
   const samePart = S.part?.slug === ps.slug && sameProject;
-  S.part = await api(`/api/projects/${S.project.slug}/parts/${ps.slug}`);
+  const part = await api(`/api/projects/${S.project.slug}/parts/${ps.slug}`);
+  if (S.view !== 'part') return;                   // back on the start page meanwhile
+  S.part = part;
   setCrumb(S.part.name);
   const vs = S.part.versions;
   if (!vs.length) {
@@ -710,6 +715,7 @@ async function showPart(ps, vparam, sameProject) {
     const keepCam = samePart && S.mesh;
     S.versionId = ver.id;
     const [meta, mesh] = await Promise.all([api(`/api/versions/${ver.id}`), import('./meshload.js').then(m => m.loadMesh(`/api/versions/${ver.id}/mesh`, () => api(`/api/versions/${ver.id}/mesh`)))]);
+    if (S.view !== 'part') { S.versionId = null; return; }
     S.version = meta; S.mesh = mesh; S.selection = []; S.hover = null; S.highlightCheck = null; S.focusComment = null;
     buildScene(mesh, meta.report); renderChips();
     if (!keepCam) { setView('iso'); if (S.section.on) { section.forget(); section.setOn(true); } }
@@ -720,42 +726,30 @@ async function showPart(ps, vparam, sameProject) {
   renderVersions(); renderPart(); await loadComments(true);
 }
 
-async function showHome() {
+function showHome() {                         // the start page is home.js
   S.view = 'home'; S.part = null; document.body.classList.remove('asm');
   $('#proj').hidden = true; $('#home').hidden = false; $('#crumb').textContent = ''; $('#buildinfo').textContent = '';
-  S.project = null; S.versionId = null; renderPresence(); loadHome();
+  S.project = null; S.versionId = null; renderPresence(); window.CladHome.show();
 }
-async function loadHome() {
-  let ps; try { ps = await api('/api/projects'); } catch { return; }
-  if ($('#home').hidden) return;
-  ps.sort((a, b) => (b.last_activity || 0) - (a.last_activity || 0));
-  $('#projlist').innerHTML = ps.length ? ps.map(p => {
-    const np = (p.parts || []).length, last = p.last_activity || p.versions.at(-1)?.created;
-    return `<a class="card proj" href="#/${p.slug}"><div class="th">${p.thumbnail ? `<img src="${esc(p.thumbnail)}" alt="" loading="lazy">` : icon('box')}</div>
-      <div class="bd"><b>${esc(p.name)}</b>${p.description ? `<div class="ds">${esc(p.description)}</div>` : ''}
-      <span class="mute">${np} part${np === 1 ? '' : 's'}</span><br>
-      <span class="mute">${last ? 'updated ' + ago(last) : 'empty'}</span></div></a>`;
-  }).join('') : '<p class="mute">No projects yet. Create one below, or the Designer runs <code>clad new "Name"</code>.</p>';
+let pendingShow = null;                        // start page "Show in assembly": {slug, part} to select once the assembly is up
+function showInAssembly(slug, part) { pendingShow = { slug, part }; navigate(`#/${slug}/assembly`); }
+function selectPending() {
+  const want = pendingShow; pendingShow = null;
+  if (!want || want.slug !== S.project.slug) return;
+  const ids = S.project.assembly.instances.filter(i => i.part === want.part).map(i => i.id);
+  if (!ids.length) return;
+  S.selection = ids.map(id => ({ kind: 'part', inst: id }));
+  followSel(ids[0]); renderChips(); paint();       // followSel: the category unfolds, the row is scrolled to, the triad is placed
 }
-$('#newproj').onsubmit = async e => {
-  e.preventDefault(); const p = await api('/api/projects', { method: 'POST', body: { name: $('#newname').value, description: $('#newdesc').value } });
-  $('#newname').value = ''; $('#newdesc').value = ''; go(p.slug);
-};
 
 // ---------------------------------------------------------------- presence
 async function pollPresence() {
   try { S.pres = await api('/api/presence'); } catch { S.pres = null; }
   updateStatus(); renderPresence();
-  if (!$('#home').hidden) loadHome();
+  if (!$('#home').hidden) window.CladHome.poll();
 }
-function renderPresence() {             // the home page card: the Claude Code session on this server (admins)
-  const p = S.pres, seen = p?.last_seen != null ? ago(Date.now() / 1000 - (p.seconds_ago ?? 0)) : null;
-  const st = p?.connected ? 'on' : p?.last_seen ? 'idle' : 'off';
-  const title = st === 'on' ? 'Designer connected on this server' : st === 'idle' ? `Designer on this server idle: last seen ${esc(seen)}` : 'Designer on this server: not connected';
-  const sub = st === 'on' ? esc([p.activity, p.waiting ? 'listening for messages' : ''].filter(Boolean).join(' · '))
-    : st === 'idle' ? '' : 'Open Claude Code on this server and ask it to watch Clad (it runs <code>clad wait</code>), or connect your Claude in <a href="#/settings">Settings</a>';
-  const c = $('#presence'); c.className = `pcard ${st}`;
-  c.lastElementChild.innerHTML = `<b>${title}</b><div class="mute">${sub}</div>`;
+function renderPresence() {             // the start page's status line: the Claude Code session on this server
+  window.CladHome?.presence(S.pres);
   window.CladLive?.paintPill();          // live.js: the project's pill and chat status line
 }
 setInterval(pollPresence, 5000); pollPresence();
@@ -1174,6 +1168,7 @@ async function showAsm(sameProject) {
   $('#partslist').style.paddingTop = '';
   await renderAsm();
   if (newCam || was === 'part') setView(newCam ? 'iso' : 'fit');
+  selectPending();
   await loadComments(true);
 }
 
@@ -1563,6 +1558,6 @@ for (const [btn, inp] of [['#importbtn', '#importfile'], ['#importplate', '#impo
 }
 
 addEventListener('hashchange', route);
-window.CladApp = { S, C, api, runCheck, addCommentImages, imgError, fileToUrl, thumbsHtml, zoomable, pollProject, pollChat, toast, esc, ago, setWork, xhrPost, busy, loadComments, focusComment, repaint: () => { paint(); renderComments(); }, setTab, selTexts, clickComment, selOut, describe };   // for live.js (contract 6)
+window.CladApp = { S, C, api, runCheck, addCommentImages, imgError, fileToUrl, thumbsHtml, zoomable, pollProject, pollChat, toast, esc, ago, setWork, xhrPost, busy, showInAssembly, loadComments, focusComment, repaint: () => { paint(); renderComments(); }, setTab, selTexts, clickComment, selOut, describe };   // for live.js (contract 6)
 route(); resize(); loop();
 window.CLAD = { renderer, paint, pick, S, hl, world, asmRecs, camera, nav: controls, section, asmMove, profile, lasso, shownMeshes, overlay, scene, setView, pickMeasure, instRec, toScreen: (x, y, z) => { const r = canvas.getBoundingClientRect(); const [px, py] = project([x, y, z], r); return [r.left + px, r.top + py]; } };

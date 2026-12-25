@@ -61,6 +61,16 @@ def forget_project(m, pid):
             RUNNER.cancel(i)
 
 
+def forget_part(m, pid, part_id):
+    """A part is being deleted: stop the print jobs of that part alone (the caller removes their rows and files)."""
+    with m.db() as con:
+        ids = [r[0] for r in con.execute("SELECT id FROM print_jobs WHERE project_id=? AND part_id=? AND (status IN "
+                                         "('queued','slicing') OR pending IS NOT NULL)", (pid, part_id))]
+    for i in ids:
+        if RUNNER:
+            RUNNER.cancel(i)
+
+
 def register(app, m):
     global RUNNER
     with m.db() as con:

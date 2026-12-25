@@ -18,6 +18,7 @@
 <link rel="stylesheet" href="/snip.css">
 <link rel="stylesheet" href="/library.css">
 <link rel="stylesheet" href="/robot.css">
+<link rel="stylesheet" href="/home.css">
 <script type="importmap">{"imports":{"three":"/vendor/three.module.js","three/addons/":"/vendor/"}}</script>
 </head>
 <body>
@@ -33,18 +34,20 @@
 <!-- Project list -->
 <main id="home" hidden>
   <div class="home-wrap">
-    <div id="presence" class="pcard off"><i></i><div><b>Designer on this server: not connected</b><div class="mute">Open Claude Code on this server and ask it to watch Clad (it runs <code>clad wait</code>), or connect your Claude in <a href="#/settings">Settings</a></div></div></div>
-    <div class="row" style="margin-bottom:16px"><h1 class="grow" style="margin:0">Recent projects</h1>
-      <button id="importbtn" class="primary" title="Create a project from STEP files">Import STEP</button>
-      <input type="file" id="importfile" accept=".step,.stp,.STEP,.STP" multiple hidden></div>
-    <div class="mute" style="margin-top:-6px">Tip: drag a .step file anywhere on this page to create a project from it.</div>
-    <div id="projlist" class="cards"></div>
-    <h3 style="margin-top:28px">New project</h3>
-    <form id="newproj" class="npform">
-      <input id="newname" placeholder="Project name" required>
-      <input id="newdesc" placeholder="Description (optional)">
-      <button>Create</button>
-    </form>
+    <div class="hbar">
+      <div class="hsearch"><input id="hq" type="search" placeholder="Search projects and parts" aria-label="Search projects and parts" autocomplete="off" spellcheck="false"><kbd aria-hidden="true">/</kbd></div>
+      <div id="presence" class="hstatus off" role="status"><i></i><span>Designer</span></div>
+      <div class="hacts">
+        <button id="newbtn" class="primary">New project</button>
+        <button id="importbtn" title="Create a project from STEP files. You can also drop a .step file anywhere on this page.">Import STEP</button>
+        <input type="file" id="importfile" accept=".step,.stp,.STEP,.STP" multiple hidden>
+        <a id="libhome" href="#/library" class="btnlink" title="Motors, bearings, screws, rails … you can place in a project">Component library</a>
+      </div>
+    </div>
+    <div class="hbody">
+      <aside class="hside" aria-label="Projects"><h3>Projects</h3><nav id="projlist" aria-label="Projects"></nav></aside>
+      <section id="hmain" aria-label="Parts"></section>
+    </div>
   </div>
 </main>
 
@@ -157,6 +160,7 @@
 <script type="module" src="/edits.js"></script>
 <script type="module" src="/edittray.js"></script>
 <script type="module" src="/library.js"></script>
+<script type="module" src="/home.js"></script>
 <script type="module" src="/app.js"></script>
 <script type="module" src="/live.js"></script>
 <script type="module" src="/chatux.js"></script>

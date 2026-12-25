@@ -1,6 +1,5 @@
-import { icon } from './icons.js';
-// Deleting projects: a "⋯" menu on every project card (home) and in the project header, with a confirmation modal
-// where the project name has to be typed. Self-contained: it decorates the DOM that app.js renders.
+// Deleting projects: a "⋯" menu on every project row (start page, home.js) and in the project header, with a confirmation modal
+// where the project name has to be typed.
 const A = window.CladAccount;
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -57,32 +56,38 @@ function confirmDelete(slug, name, fromProject) {
       const err = d.querySelector('[data-err]'); err.textContent = ex.message; err.hidden = false; return;
     }
     close(); toast(`Deleted ${name}`);
-    document.querySelectorAll('#projlist a.card.proj').forEach(c => { if (c.getAttribute('href') === `#/${slug}`) c.remove(); });
+    window.CladHome?.removeProject(slug);
     if (fromProject || hashSlug() === slug) location.hash = '#/';
-    else window.dispatchEvent(new HashChangeEvent('hashchange'));
   };
   inp.focus();
 }
 
-// ---- home page: a "⋯" button on each card
-function decorateCards() {
-  document.querySelectorAll('#projlist a.card.proj').forEach(card => {
-    if (card.querySelector('.pmore')) return;
-    const slug = (card.getAttribute('href') || '').replace(/^#\//, ''), name = card.querySelector('.bd b')?.textContent || slug;
-    const b = document.createElement('button'); b.type = 'button'; b.className = 'pmore'; b.title = 'Project actions'; b.setAttribute('aria-haspopup', 'menu');
-    b.setAttribute('aria-label', `Actions for ${name}`); b.innerHTML = icon('more');
-    b.onclick = e => { e.preventDefault(); e.stopPropagation(); openMenu(b, slug, name, { fromProject: false }); };
-    card.appendChild(b);
+// ---- start page: the "⋯" button of a row, or a right-click on the row
+const list = $('#projlist');
+const rowInfo = row => ({ slug: (row.getAttribute('href') || '').replace(/^#\//, ''), name: row.querySelector('.bd b')?.textContent || '' });
+function rowMenu(at, row) {
+  const { slug, name } = rowInfo(row);
+  openMenu(at, slug, name, { fromProject: false });
+  const m = menu, from = row.querySelector('.pmore');
+  setTimeout(() => m.querySelector('button')?.focus());
+  m.addEventListener('keydown', e => {
+    const items = [...m.querySelectorAll('button')], i = items.indexOf(document.activeElement);
+    const to = { ArrowDown: i + 1, ArrowUp: i - 1 }[e.key];
+    if (to !== undefined) { e.preventDefault(); items[(to + items.length) % items.length].focus(); }
+    else if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); closeMenu(); from?.focus(); }
   });
 }
-const list = $('#projlist');
-if (list) list.addEventListener('contextmenu', e => {      // right-click on a card = same menu as the ⋯ button, at the pointer
-  const card = e.target.closest('a.card.proj'); if (!card) return;
-  e.preventDefault(); e.stopPropagation();
-  const slug = (card.getAttribute('href') || '').replace(/^#\//, ''), name = card.querySelector('.bd b')?.textContent || slug;
-  openMenu({ x: e.clientX, y: e.clientY }, slug, name, { fromProject: false });
-});
-if (list) { new MutationObserver(decorateCards).observe(list, { childList: true }); decorateCards(); }
+if (list) {
+  list.addEventListener('click', e => {
+    const b = e.target.closest('.pmore'); if (!b) return;
+    e.preventDefault(); e.stopPropagation(); rowMenu(b, b.closest('a.card.proj'));
+  });
+  list.addEventListener('contextmenu', e => {      // right-click on a row = same menu as the ⋯ button, at the pointer
+    const row = e.target.closest('a.card.proj'); if (!row) return;
+    e.preventDefault(); e.stopPropagation();
+    rowMenu(e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : row.querySelector('.pmore'), row);
+  });
+}
 
 // ---- project page: project actions live in the user menu (top right), above Settings / Log out
 function fillUserMenu() {
