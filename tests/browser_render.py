@@ -1,4 +1,4 @@
-"""Browser flow of the render window (contract 21): menu item, preview, viewer camera handed over, material saved and reloaded,
+"""Browser flow of the render window (contract 21): Tools > Render, preview, viewer camera handed over, material saved and reloaded,
 render with progress, cancel, finished picture, failed render, missing engine. Needs a running test server with LuxCore.
 
   CLAD_URL=http://127.0.0.1:8845 CLAD_DATA=<test data dir> tests/pw.sh tests/browser_render.py    (see tests/pw.sh)
@@ -292,26 +292,28 @@ with sync_playwright() as p:
     pg = ctx.new_page()
     watch(pg, "APP")
 
-    # an account on the test server (the project menu lives in the user menu, so it needs a login)
+    # an account on the test server (the project's account menu section needs a login)
     who = {"email": "render-test@example.com", "password": "test-server-only-pw"}
     if not ctx.request.post(f"{BASE}/api/auth/signup", data=who).ok:
         assert ctx.request.post(f"{BASE}/api/auth/login", data=who).ok, "cannot log in to the test server"
 
-    # ---- the menu item on the home card and on the project page
+    # ---- no Render in the home card menu or the account menu; Tools > Render opens the window
     pg.goto(f"{BASE}/")
     more = pg.locator(f'#projlist a.card.proj[href="#/{SLUG}"] .pmore')
     more.click(timeout=30000)
-    check("Render in the home card menu, once", pg.locator(".pmenu [data-render]").count() == 1)
+    check("no Render in the home card menu", pg.locator(".pmenu button").all_inner_texts() == ["Delete project…"], pg.locator(".pmenu button").all_inner_texts())
     pg.keyboard.press("Escape")
     pg.goto(f"{BASE}/#/{SLUG}")
     pg.wait_for_function("window.CLAD && CLAD.asmRecs.length === 3", timeout=30000)
     pg.click("#usermenu .umbtn")
     time.sleep(0.5)
-    check("Render in the project menu, once", pg.locator(".umproj [data-render]").count() == 1)
+    items = [t.strip() for t in pg.locator("#usermenu .umenu").locator("a, button").all_inner_texts()]
+    check("no Render in the account menu", items == ["Delete project…", "Settings", "Log out"], items)
     pg.evaluate("CLAD.nav.rotateBy(0.5, 0, 0, false)")
     cam = pg.evaluate("CLAD.camera.position.toArray()")
     with ctx.expect_page() as pi:
-        pg.evaluate("document.querySelector('.umproj [data-render]').click()")
+        pg.click("#toolsbtn")
+        pg.click("#toolsmenu [data-t=render]")
     w = pi.value
     watch(w, "RENDER")
     w.set_viewport_size({"width": 1600, "height": 1000})
