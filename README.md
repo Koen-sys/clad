@@ -132,6 +132,38 @@ assemblies whose parts need supports take many minutes. Slicers run in the build
 job directory). Setting changes are limited to a fixed list of keys: no G-code and no post-processing scripts.
 Bambu Studio is AGPL-3.0; Clad only runs it as a separate program.
 
+## Printer
+
+Clad can show the status of one Bambu Lab printer and copy a file to it. **It never starts, pauses or stops a print**, and
+it has no code that could: the only MQTT message it sends asks the printer for its status.
+
+The printer stays in its normal cloud mode, without Developer Mode, so Bambu Handy keeps working. In that mode Bambu
+blocks control commands from other software, so **you** start a file in Bambu Handy, Bambu Studio or on the printer.
+Bambu does not document whether the status connection and the file upload work in this mode on every model and firmware:
+**Test connection** and the test print show what yours does.
+
+Setup (admins only): **Settings > Printer**.
+1. Enter the model, IP address, serial number and access code (all on the printer's screen) and press Save. Give the
+   printer a fixed address in your router, and put a USB drive or SD card in it.
+2. **Test connection** reaches the printer, logs in, waits for a status report, lists its storage and copies, checks and
+   deletes a small file. Each step says what failed.
+3. **Send test file** slices a 20 x 20 x 2 mm tag and copies it as `Clad-test-HHMM.gcode.3mf`. No file is overwritten.
+   Start it yourself; Clad says so when it sees the printer print it.
+
+The status is on that card and in the print window. The server needs to reach TCP ports 8883 and 990 of the printer on
+the local network.
+
+The access code is stored encrypted (key derived from `data/secret.key`) and is never shown again. The printer's
+certificate cannot be checked against public authorities: Clad remembers it at the first successful test, and when it
+changes it stops before sending the code until you trust the new one. Agents (the CLI, MCP, the service token) cannot
+use any of this.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `CLAD_PRINTER_MQTT_PORT` | `8883` | For tests only |
+| `CLAD_PRINTER_FTPS_PORT` | `990` | For tests only |
+| `CLAD_PRINTER_ALLOW_LOOPBACK` | unset | `1` allows a printer on this computer (for tests only) |
+
 ## Component library
 **Library** (home page, `#/library`; folder tree on the left: your own nested folders, drag components and folders to organise, bulk select and delete, admin-only "Deleted" view with restore) holds reusable read-only components: motors (NEMA 17/23), bearings (608, 625, LM8UU),
 socket head screws, nuts, 2020 V-slot, MGN12 rail and carriage, a GT2 pulley, plus anything you upload as a STEP file (thumbnail, 3D view with
@@ -225,7 +257,7 @@ CLI inside the container needs the service token (it reads `/data/service.token`
 
 **Upgrading from a version with the built-in API designer:** on first start the database drops the assistant choice and
 the stored API keys (`api_key` columns; the file is vacuumed). `data/secret.key`, which encrypted those keys, is not
-deleted: remove it yourself if you like. Database backups made before the upgrade still contain the encrypted keys.
+deleted (the printer's access code is now encrypted with a key derived from it, so keep it if you set up a printer). Database backups made before the upgrade still contain the encrypted keys.
 `CLAD_SECRET_KEY` and `ANTHROPIC_API_KEY` are no longer used.
 
 ## Configuration
