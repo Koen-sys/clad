@@ -115,12 +115,13 @@ The UI shows whether I'm connected (every `clad` call is a heartbeat; `clad wait
 3. Then report each meaningful step so the user sees live what I do:
    `clad activity <project> --part <slug> [--comments 3,4] "Widening the base…"` (short present-tense sentence; `--comments`
    marks the comments I'm working on). Reading (`inbox`, `comments`, `source`, `measure`, `asm ...`) and `clad build`
-   (with its stages) are recorded automatically; steps only cover the rest. Use `clad activity <project> --done` at the end
-   if no build follows. Working times out after 10 min without any call; a lone `clad say` (the acknowledgment) keeps
-   it going for 90 s, a second `clad say` (the answer) ends it.
+   (with its stages) are recorded automatically; steps only cover the rest. `clad activity` texts are still welcome.
+   Working now ends by itself: the server reads my transcript and keeps "working" until my turn **and** my subagents are
+   finished, so subagents don't need `--done` (and `clad say`, `--done` or a build do not end it). Only when the
+   transcript can't be read do the old rules apply: end with `--done` if no build follows; 10 min timeout; a lone
+   `clad say` keeps it going for 90 s, a second one ends it.
 4. **Keep chat short**: every `clad say` is at most 2 sentences (about 300 characters), plain text, no lists unless the user asks. Details go in a comment reply (`clad reply`, explanations only) or are left out.
-   Answer with `clad say <project> "..."`. After a build the server posts "vN built: ..." in the chat itself, ends the
-   working state and the open viewers load the new version with a "What changed" diff.
+   Answer with `clad say <project> "..."`. After a build the server posts "vN built: ..." in the chat itself and the open viewers load the new version with a "What changed" diff.
 5. For exact numbers use `clad measure <project> face:6 face:9` (distance, closest points, angle),
    `clad measure <project> face:5` (area, radius/diameter, ...), `point:x,y,z@face:3`, `edge:7`, `vertex:2`.
    Indices are the same as in the selections of comments and messages. Measure before guessing dimensions.

@@ -110,22 +110,30 @@ def _ts(s):
         return None
 
 
-def transcript_files():
+def transcript_location():
+    """(transcripts root, session id) of the resident Claude, or None when not configured."""
     root = os.environ.get("CLAD_CLAUDE_TRANSCRIPTS")
     if not root:
-        return []
+        return None
     sid = os.environ.get("CLAD_RESIDENT_SESSION")
     if not sid:
         f = os.environ.get("CLAD_RESIDENT_SESSION_FILE")
         if not f:
-            return []
+            return None
         try:
             sid = Path(f).read_text().strip()
-        except OSError:
-            return []
+        except (OSError, UnicodeDecodeError):
+            return None
     if not sid or "/" in sid or ".." in sid:
+        return None
+    return Path(root), sid
+
+
+def transcript_files():
+    loc = transcript_location()
+    if not loc:
         return []
-    base = Path(root)
+    base, sid = loc
     out = []
     main = base / f"{sid}.jsonl"
     if main.is_file():

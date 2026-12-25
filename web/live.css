@@ -10,7 +10,8 @@
 #workbanner[hidden]{display:none}
 #workbanner .wb-main{display:flex;align-items:center;gap:8px;padding:6px 14px;cursor:pointer;white-space:nowrap}
 #workbanner .wb-text{overflow:hidden;text-overflow:ellipsis;font-weight:600}
-#workbanner .wb-part,#workbanner .wb-el{color:var(--mute);flex:none}
+#workbanner .wb-part,#workbanner .wb-ag,#workbanner .wb-el{color:var(--mute);flex:none}
+#workbanner .wb-ag[hidden]{display:none}
 #workbanner .wb-el{margin-left:auto;font-variant-numeric:tabular-nums;padding-left:8px}
 #workbanner .wb-x{cursor:pointer;color:var(--mute);padding-left:6px}
 .cdot{flex:none;width:10px;height:10px;border-radius:50%;background:var(--wk);animation:lv-pulse 1.2s ease-in-out infinite}
@@ -23,6 +24,9 @@
 #workbanner .wb-seg i.on{background:var(--wk)}#workbanner .wb-seg i.cur{background:var(--wk);animation:lv-pulse 1s ease-in-out infinite}
 #workbanner .wb-tl{border-top:1px solid var(--line);padding:6px 14px 8px;max-height:220px;overflow:auto;font-size:12px}
 #workbanner .wb-tl>div{display:flex;gap:8px;padding:1px 0}
+#workbanner .wb-tl .wb-req{display:block;font-weight:600;padding-bottom:4px;overflow-wrap:anywhere}
+#workbanner .wb-tl .wb-agent .d{flex:none;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--wk)}
+#workbanner .wb-tl .wb-agent:last-of-type{padding-bottom:4px}
 #workbanner .wb-tl .t{color:var(--mute);font-variant-numeric:tabular-nums;flex:none}
 #workbanner .wb-tl .s{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #workbanner .wb-tl .c{color:var(--ok);flex:none}#workbanner .wb-tl .act .s{font-weight:600}

@@ -7,7 +7,7 @@ const $$ = s => [...document.querySelectorAll(s)];
 const A = () => window.CladApp;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-const L = { slug: null, es: null, lastEvt: 0, state: null, got: 0, steps: [], seen: new Map(), shownResult: 0, doneT: 0, dismissed: 0, open: false, err: '' };
+const L = { slug: null, es: null, lastEvt: 0, state: null, got: 0, steps: [], seen: new Map(), shownResult: 0, doneT: 0, dismissed: 0, open: false, err: '', since: null };
 const live = window.CladLive = {
   get ok() { return !!L.es && L.es.readyState === 1 && Date.now() - L.lastEvt < 45000; },
   get state() { return L.state; }, paintPill, connect: slug => connect(slug),
@@ -17,7 +17,7 @@ const live = window.CladLive = {
 const vp = $('#viewport');
 const wb = document.createElement('div');
 wb.id = 'workbanner'; wb.hidden = true;
-wb.innerHTML = `<div class="wb-main"><i class="cdot"></i><span class="wb-text"></span><span class="wb-part"></span><span class="wb-el"></span><b class="wb-x" title="Dismiss" hidden>${icon('x')}</b></div>
+wb.innerHTML = `<div class="wb-main"><i class="cdot"></i><span class="wb-text"></span><span class="wb-part"></span><span class="wb-ag" hidden></span><span class="wb-el"></span><b class="wb-x" title="Dismiss" hidden>${icon('x')}</b></div>
   <div class="wb-seg" hidden><i></i><i></i><i></i><i></i><i></i></div><div class="wb-tl" hidden></div>`;
 vp.insertBefore(wb, $('#banner'));
 const typing = document.createElement('div');
@@ -38,7 +38,7 @@ const clock = t => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', 
 // ---------------------------------------------------------------- connection
 function connect(slug) {
   if (L.es) { L.es.close(); L.es = null; }
-  Object.assign(L, { slug, state: null, steps: [], seen: new Map(), lastEvt: 0, shownResult: 0, dismissed: 0, open: false });
+  Object.assign(L, { slug, state: null, steps: [], seen: new Map(), lastEvt: 0, shownResult: 0, dismissed: 0, open: false, since: null });
   render();
   if (!slug) return;
   const es = new EventSource(`/api/projects/${encodeURIComponent(slug)}/events`);
@@ -52,7 +52,7 @@ function connect(slug) {
       if (d.step.active) L.steps.forEach(x => { x.active = false; });
       const i = L.steps.findIndex(x => x.id === d.step.id);
       if (i < 0) L.steps.push(d.step); else L.steps[i] = d.step;
-      L.steps = L.steps.slice(-30);
+      L.steps = L.steps.slice(-60);
     }
     if (d.state) { setState(d.state); if (d.state.state === 'idle' || d.state.state === 'listening') L.steps.forEach(x => { x.active = false; }); }
     render();
@@ -68,7 +68,9 @@ function connect(slug) {
 function setState(s, first) {
   const prev = L.state;
   L.state = s; L.got = Date.now();
-  if (s?.result && s.result.ts > L.shownResult) {
+  if (isWork(s)) L.since = s.request?.started_at || s.started_at;     // the steps shown are those of this request
+  // a build that failed during the current work is not used up here: it is shown when the work ends without a fix
+  if (s?.result && s.result.ts > L.shownResult && !(isWork(s) && s.request && !s.result.ok)) {
     const age = s.now - s.result.ts;
     if (first ? age < (s.result.ok ? 4 : 300) : true) { L.shownResult = s.result.ts; L.showResult = s.result; L.showAt = Date.now() - (first ? age * 1000 : 0); L.dismissed = 0; }
     else L.shownResult = s.result.ts;
@@ -126,6 +128,7 @@ function paintBanner() {
   const Sx = A().S;
   A().setWork(inProj && showWork && partMatches(s) ? (s.part || (Sx.view === 'part' ? Sx.part?.slug : null)) : null);
   if (!show) { wb.classList.remove('open'); return; }
+  wb.querySelector('.wb-ag').hidden = true;
   wb.className = (showWork ? (s.state === 'building' ? 'building' : 'working') : showImp ? (imp.active ? 'import' : imp.ok ? 'done' : 'failed') : r.ok ? 'done' : 'failed') + (L.open ? ' open' : '');
   const txt = wb.querySelector('.wb-text'), part = wb.querySelector('.wb-part'), seg = wb.querySelector('.wb-seg'), x = wb.querySelector('.wb-x');
   if (showImp) {
@@ -135,6 +138,8 @@ function paintBanner() {
   } else if (showWork) {
     txt.textContent = s.step || (s.state === 'building' ? 'Building…' : 'Working…');
     part.textContent = s.part_name ? `· ${s.part_name}` : '';
+    const n = s.agents?.length || 0, ag = wb.querySelector('.wb-ag');
+    ag.hidden = !n; ag.textContent = `· ${n} agent${n === 1 ? '' : 's'}`;
     seg.hidden = s.state !== 'building';
     if (s.state === 'building') seg.querySelectorAll('i').forEach((e, i) => { e.className = i < s.stage_idx ? 'on' : i === s.stage_idx ? 'cur' : ''; });
     x.hidden = true;
@@ -151,7 +156,10 @@ function paintBannerTick() {
   const el = wb.querySelector('.wb-el'), im = s?.import;
   if (!isWork(s) && im && wb.classList.contains('import')) el.textContent = fmtEl(im.elapsed + (Date.now() - L.got) / 1000);
   else if (!isWork(s) && im && !im.active && im.ok && !wb.hidden && !importVisible()) paintBanner();
-  else if (isWork(s)) el.textContent = fmtEl(elapsed());
+  else if (isWork(s)) {
+    el.textContent = fmtEl(elapsed());
+    wb.querySelectorAll('.wb-tl [data-el]').forEach(e => { e.textContent = fmtEl(+e.dataset.el + (Date.now() - L.got) / 1000); });
+  }
   else { const r = L.showResult; el.textContent = r?.seconds != null ? `${r.seconds}s` : ''; if (r?.ok && Date.now() - L.showAt >= 4000) paintBanner(); }
 }
 function partMatches(s) {
@@ -162,9 +170,22 @@ function partMatches(s) {
 function paintTimeline() {
   const tl = wb.querySelector('.wb-tl'); tl.hidden = !L.open;
   if (!L.open) return;
-  const r = L.showResult;
-  const rows = L.steps.slice(-8).reverse().map(x => `<div class="${x.active ? 'act' : ''}"><span class="t">${clock(x.ts)}</span><span class="s">${esc(x.text)}</span><span class="c">${x.active ? '<i class="mini"></i>' : icon('check')}</span></div>`).join('');
-  tl.innerHTML = (r && !r.ok ? `<pre class="err">${esc(L.err || r.error)}</pre>` : '') + (rows || '<div class="mute">No steps yet</div>');
+  const s = L.state, working = isWork(s), q = working ? s.request : null;
+  const r = working ? (s.result && !s.result.ok ? s.result : null) : L.showResult;
+  const err = r && !r.ok ? `<pre class="err">${esc((!working && L.err) || r.error)}</pre>` : '';
+  const req = q?.title ? `<div class="wb-req">${q.kind === 'edits' ? 'Your edits' : 'Your message'}: “${esc(q.title)}”</div>` : '';
+  const agents = (working && s.agents || []).map(a => `<div class="wb-agent"><span class="d">${esc(a.description)}</span><span class="s">${esc(a.action || '')}</span><span class="t" data-el="${+a.elapsed}">${fmtEl(a.elapsed + (Date.now() - L.got) / 1000)}</span></div>`).join('');
+  const rows = requestSteps().map(x => `<div class="${working && x.active ? 'act' : ''}"><span class="t">${clock(x.ts)}</span><span class="s">${esc(x.text)}</span><span class="c">${working && x.active ? '<i class="mini"></i>' : icon('check')}</span></div>`).join('');
+  tl.innerHTML = req + agents + err + (rows || (req || agents || err ? '' : '<div class="mute">No steps yet</div>'));
+}
+// the last 5 steps of the current request, newest first: no build stages, no "Done"/"Answered", equal neighbours merged
+function requestSteps() {
+  const out = [];
+  for (const x of L.steps) {
+    if (x.ts < (L.since || 0) || x.kind === 'done' || (x.kind === 'build' && x.ref?.startsWith('stage:')) || x.kind.startsWith('import')) continue;
+    if (out.length && out[out.length - 1].text === x.text) out[out.length - 1] = x; else out.push(x);
+  }
+  return out.slice(-5).reverse();
 }
 wb.querySelector('.wb-main').onclick = async e => {
   if (e.target.classList.contains('wb-x') && L.curImp && wb.classList.contains('failed') && L.state?.import === L.curImp) { L.impDismissed = L.curImp.ts; return paintBanner(); }
@@ -192,7 +213,12 @@ function paintPill() {
     cls = 'on'; label = p.waiting ? 'Listening' : 'Claude connected'; title = p.waiting ? 'Claude is waiting for your messages' : 'Claude is connected';
   } else { cls = 'off'; label = 'Not connected'; title = 'Not connected: open Claude Code on the VM and ask it to watch Clad'; }
   pill.className = `pill ${cls}`; pill.title = title;
-  const cs = $('#cstatus'); if (cs) { cs.dataset.st = cls; if (cls === 'work' || cls === 'build') cs.textContent = `${label}${title ? ': ' + title : ''}`; }
+  const cs = $('#cstatus');
+  if (cs) {
+    const was = cs.dataset.st; cs.dataset.st = cls;
+    if (cls === 'work' || cls === 'build') cs.textContent = `${label}${title ? ': ' + title : ''}`;
+    else if (was === 'work' || was === 'build') cs.textContent = title;          // don't leave "working" until app.js repaints
+  }
   const lbl = pill.lastElementChild; if (lbl.textContent !== label) lbl.textContent = label;
 }
 

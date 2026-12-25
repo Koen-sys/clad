@@ -5,6 +5,8 @@
 * steps are derived automatically from the requests the `clad` CLI makes (it sends `X-Clad-Agent: claude`),
   from `clad activity` and from the build pipeline (stages parsed from the worker's `@@stage` stdout lines),
 * read receipts (`seen_by_claude_at` on messages and comments),
+* for projects answered by the resident Claude, a job per request that stays "working" until its transcript
+  (server/resident.py) says the turn and the subagents are finished (contract 24),
 * GET /api/projects/{ref}/events (Server-Sent Events), GET/POST /api/projects/{ref}/activity,
   GET .../versions/{n}/diff (unified diff of part.py + changed named constants).
 Everything is in-process; the only shared state is this module's dicts, guarded by one lock.
@@ -23,10 +25,16 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from . import resident
+
 WORK_TTL = float(os.environ.get("CLAD_WORK_TTL", "600"))          # working times out after this many s without a call
 ACK_GRACE = float(os.environ.get("CLAD_ACK_GRACE", "90"))         # after the first `clad say` (the acknowledgment)
 BATCH_TTL = float(os.environ.get("CLAD_BATCH_TTL", "2700"))       # batch-driven working: stuck after this long without ANY clad call
 KEEPALIVE = float(os.environ.get("CLAD_SSE_KEEPALIVE", "15"))
+SETTLE = float(os.environ.get("CLAD_SETTLE", "3"))                # a job ends when the resident has been done this long
+EXPLICIT_HOLD = 10.0                                              # a `clad activity` text stays at least this long
+AUTO_QUIET = 60.0                                                 # automatic steps only count without a live action this long
+TICK = 1.0
 QUEUE_MAX = 200
 KEEP_ROWS = 500
 
@@ -44,6 +52,7 @@ _S = {}                          # project id -> state dict
 _subs = {}                       # project id -> {(loop, queue)}
 _waiting = {}                    # project id (or "*") -> number of `clad wait` calls in flight
 _meta = {}                       # project id -> slug
+_J = {}                          # project id -> job of the current request, resident only (contract 24)
 _H = {}                          # project id -> batch hold {"ids": set, "batch_id", "started_at", "touched", "stuck", "step", "part"} (contract 14)
 
 SCHEMA = """
@@ -67,6 +76,130 @@ def migrate(db_path):
                     con.execute("UPDATE comments SET seen_by_claude_at=created WHERE author='user' AND seen_by_claude=1")
     finally:
         con.close()
+
+
+# ------------------------------------------------------------------ jobs: the resident Claude's current request (contract 24)
+def _resident(pid):
+    """True when the project is answered by the resident Claude and its transcript can be read."""
+    try:
+        with _app.db() as con:
+            r = con.execute("SELECT assistant FROM projects WHERE id=?", (pid,)).fetchone()
+        return bool(r) and r["assistant"] not in ("builtin", "own") and resident.available()
+    except Exception:
+        return False
+
+
+def _mentions(prompt, pid):
+    slug = _slug(pid)
+    return bool(slug) and re.search(rf"(?<![\w-]){re.escape(slug)}(?![\w-])", prompt) is not None
+
+
+def _project_agents(pid, snap):
+    """Running agents of this project: its slug is in the prompt, or no slug of a project with an open job is."""
+    others = [p for p in list(_J) if p != pid]
+    return [a for a in snap["agents"] if _mentions(a["prompt"], pid) or not any(_mentions(a["prompt"], p) for p in others)]
+
+
+def _agents(pid, job, snap):
+    return [a for a in _project_agents(pid, snap) if a["started_at"] >= job["since"]]
+
+
+def _busy(pid, job, snap=None):
+    snap = snap or resident.snapshot()
+    return snap["turn_open"] or bool(_agents(pid, job, snap))
+
+
+def _new_job(since, started_at):
+    return {"since": since, "started_at": started_at, "message_id": None, "comment_ids": [], "title": None, "kind": None,
+            "explicit": None, "note": None, "auto": None, "quiet_since": None, "last": None}
+
+
+def _ensure_job(pid, started_at=None):
+    """The open job, or a new one (no title) when the resident is busy right now. None otherwise."""
+    if pid in _J:
+        return _J[pid]
+    if not _resident(pid):
+        return None
+    snap = resident.snapshot()
+    agents = _project_agents(pid, snap)
+    if not (snap["turn_open"] or agents):
+        return None
+    now = started_at or time.time()
+    with _lock:
+        return _J.setdefault(pid, _new_job(min([now] + [a["started_at"] for a in agents]), now))
+
+
+def _one_line(text, n=120):
+    text = " ".join((text or "").split())
+    return text if len(text) <= n else text[:n - 1].rstrip() + "…"
+
+
+def _pickup(pid, mids, cids):
+    """Claude picked up messages/comments: they are the job's current request from now on."""
+    if not (mids or cids) or not _resident(pid):
+        return
+    with _app.db() as con:
+        if cids:
+            r = con.execute("SELECT text FROM comments WHERE id=?", (cids[0],)).fetchone() if len(cids) == 1 else None
+            title = _one_line(r["text"]) if r else f"{len(cids)} edits"
+        else:
+            r = con.execute("SELECT text FROM messages WHERE id=?", (max(mids),)).fetchone()
+            title = _one_line(r["text"]) if r else None
+    now = time.time()
+    with _lock:
+        j = _J.get(pid) or _J.setdefault(pid, _new_job(now, now))
+        j.update(started_at=now, title=title or None, kind="edits" if cids else "message",
+                 message_id=None if cids else max(mids), comment_ids=list(cids or []),
+                 explicit=None, note=None, auto=None, quiet_since=None, last=None)
+
+
+def end_job(pid, text="Done"):
+    """The user or the server ends the work at once (assistant switched). No job: nothing changes."""
+    with _lock:
+        had = _J.pop(pid, None)
+    if had:
+        end_work(pid, text, force=True)
+
+
+def _check_job(pid):
+    """Ends the job once a turn has ended after the request and nothing has been busy for SETTLE seconds."""
+    job = _J.get(pid)
+    if not job:
+        return
+    if not _resident(pid):                       # transcript gone or other assistant: the old rules apply again
+        _J.pop(pid, None)
+        return
+    snap, now = resident.snapshot(), time.time()
+    ended = (snap["turn_ended_at"] or 0) > job["started_at"]
+    with _lock:
+        h = _H.get(pid)
+        if _busy(pid, job, snap) or _st(pid)["state"] == "building" or not (ended or (h and h["stuck"])):
+            job["quiet_since"] = None
+            return
+        job["quiet_since"] = job["quiet_since"] or now
+        if now - job["quiet_since"] < SETTLE or _J.pop(pid, None) is None:
+            return
+    end_work(pid, "Done")
+
+
+def _now_step(job, snap, agents, now):
+    """What happens right now: the newest of the `clad activity` text, the picked-up note and the live actions."""
+    live = []                                    # (ts, text, is an action)
+    if snap["turn_open"] and snap["action"]:
+        live.append((snap["action"]["ts"], snap["action"]["text"], True))
+    for a in agents:
+        act = a["action"]
+        live.append((act["ts"], f"{a['description']}: {act['text']}", True) if act else (a["started_at"], a["description"], False))
+    ex = job["explicit"]
+    idle = not (snap["turn_open"] or agents)
+    if idle and job["last"] and not (ex and ex[0] > job["last"][0]):
+        return job["last"][1]                    # settling: keep the last thing shown, not an older note
+    if ex and now - ex[0] < EXPLICIT_HOLD:
+        return ex[1]
+    cand = [(ts, text) for ts, text, _ in live] + [x for x in (ex, job["note"]) if x]
+    if job["auto"] and not any(is_act and now - ts < AUTO_QUIET for ts, _, is_act in live):
+        cand.append(job["auto"])
+    return max(cand, key=lambda c: c[0])[1] if cand else None
 
 
 # ------------------------------------------------------------------ state
@@ -116,6 +249,13 @@ def listening(pid):
 
 def _expire_locked(pid, st, now):
     """Timeouts. Returns a row to announce or None."""
+    job = _J.get(pid)
+    if job and st["state"] != "building":
+        snap = resident.snapshot()
+        if _busy(pid, job, snap) or (snap["turn_ended_at"] or 0) > job["started_at"]:
+            return None                  # busy, or about to end (_check_job)
+        # no turn since the pickup (stopped at a dialog): only the old no-activity timeout
+        return "Timed out (no activity)" if now - st["touched"] > WORK_TTL else None
     if st["state"] == "working" and pid in _H:
         return None                      # a sent batch keeps the working state; _check_hold decides about stuck / done
     if st["state"] == "working":
@@ -155,7 +295,7 @@ def _check_hold(pid):
         return
     with _lock:
         h["pending"] = pend
-        if not h["stuck"] and time.time() - h["touched"] > BATCH_TTL:
+        if not h["stuck"] and time.time() - h["touched"] > BATCH_TTL and not (pid in _J and _busy(pid, _J[pid])):
             h["stuck"] = True
             flag = True
         else:
@@ -204,7 +344,8 @@ def hold_stop(pid, text="Stopped waiting"):
     """The user pressed 'Stop waiting'."""
     with _lock:
         had = _H.pop(pid, None)
-    if had:
+        job = _J.pop(pid, None)
+    if had or job:
         end_work(pid, text)
     return bool(had)
 
@@ -219,6 +360,7 @@ def _connected(pid):
 
 def state_json(pid):
     _check_hold(pid)
+    _check_job(pid)
     note = None
     with _lock:
         st = _st(pid)
@@ -226,6 +368,9 @@ def state_json(pid):
         note = _expire_locked(pid, st, now)
     if note:
         end_work(pid, note, force=True)
+    job = _J.get(pid)
+    snap = resident.snapshot() if job else None
+    agents = _agents(pid, job, snap) if job else []
     with _lock:
         st = _st(pid)
         now = time.time()
@@ -247,12 +392,24 @@ def state_json(pid):
                 cids = sorted(set(cids) | set(pend))
             elif h["stuck"]:
                 step_txt = "Claude seems stuck. Stop waiting?"
+        mid, request = st["message_id"], None
+        if job:
+            if s != "building":
+                s = "working"
+                step_txt = _now_step(job, snap, agents, now) or "Working…"
+                if snap["turn_open"] or agents:
+                    job["last"] = (now, step_txt)
+            started, mid = job["started_at"], job["message_id"]
+            cids = sorted(set(cids) | set(job["comment_ids"]))
+            request = {k: job[k] for k in ("kind", "title", "started_at", "message_id", "comment_ids")}
         if s == "idle" and listening(pid):
             s = "listening"
         b = st["build"]
         return {"state": s, "step": step_txt, "part": part, "part_name": part_name, "hold": hold,
                 "started_at": started, "elapsed": round(now - started, 1) if started and s not in ("idle", "listening") else None,
-                "comment_ids": cids, "message_id": st["message_id"],
+                "comment_ids": cids, "message_id": mid, "request": request,
+                "agents": [{"description": a["description"], "action": a["action"]["text"] if a["action"] else None,
+                            "elapsed": round(now - a["started_at"], 1)} for a in agents],
                 "stage": st["stage"], "stage_idx": STAGE_IDX.get(st["stage"], -1) if st["state"] == "building" else -1,
                 "stages": STAGES,
                 "build": ({"num": b["num"], "part": b["part"], "started_at": b["t0"], "elapsed": round(now - b["t0"], 1)}
@@ -292,9 +449,12 @@ def _set_presence(pid, text):
 def step(pid, text, part=None, comments=None, kind="step", ref=None):
     """Record a step and make sure the project is in the working state (unless a build is running)."""
     pslug, pname = _part_info(pid, part)
+    job = _ensure_job(pid)
     now = time.time()
     with _lock:
         st = _st(pid)
+        if job:
+            job[{"auto": "auto", "read": "note"}.get(kind, "explicit")] = (now, text)
         if st["state"] != "building":
             if st["state"] != "working":
                 st.update(state="working", started_at=now, comment_ids=[], message_id=None, acked=True)
@@ -317,9 +477,12 @@ def step(pid, text, part=None, comments=None, kind="step", ref=None):
 
 
 def end_work(pid, text="Done", force=False, kind="done"):
+    """With an open job only a forced end counts: `clad say`, `--done` and builds do not know about running subagents."""
     with _lock:
         st = _st(pid)
-        if st["state"] == "building" and not force:
+        if force:
+            _J.pop(pid, None)
+        elif st["state"] == "building" or pid in _J:
             return None
         was = st["state"] != "idle"
         part = st["part"]
@@ -391,6 +554,7 @@ def mark_seen(pid, message_ids=None, upto=None, comment_ids=None):
 
 def read_steps(pid, mids, cids):
     """Claude picked up messages/comments: start working and say so."""
+    _pickup(pid, mids, cids)
     if mids:
         step(pid, "Read your message" if len(mids) == 1 else f"Read your {len(mids)} messages", kind="read",
              ref=f"message:{max(mids)}")
@@ -411,7 +575,7 @@ def on_say(pid):
     grace period. Any later one is the answer and ends the working state (unless a build runs)."""
     with _lock:
         st = _st(pid)
-        if st["state"] != "working":
+        if st["state"] != "working" or pid in _J:
             return
         if not st["acked"]:
             st["acked"], st["soft_until"] = True, time.time() + ACK_GRACE
@@ -438,6 +602,8 @@ class Build:
             t = time.time() - self.t0
             label = STAGE_TEXT.get(name, name)
             text = f"{label}{' ' + extra if extra else ''} ({t:.1f}s)"
+            if name == "queued":
+                _ensure_job(self.pid, self.t0)
             with _lock:
                 st = _st(self.pid)
                 st.update(state="building", stage=name, step=f"{label}" + (f" v{self.num}" if self.num else ""), touched=time.time(),
@@ -519,6 +685,10 @@ class Build:
             st = _st(self.pid)
             st.update(state="idle", step=None, started_at=None, stage=None, build=None, comment_ids=[], message_id=None,
                       soft_until=None, acked=True, result=result)
+            job = _J.get(self.pid)
+            if job:                              # the resident is not finished just because a build is
+                st.update(state="working", started_at=job["started_at"], comment_ids=list(job["comment_ids"]),
+                          message_id=job["message_id"], touched=time.time())
         row = _insert(self.pid, kind, text, self.part, f"v{result.get('version')}" if result.get("ok") else None, active=0)
         with _app.db() as con:
             con.execute("UPDATE activity SET active=0 WHERE project_id=? AND active=1", (self.pid,))
@@ -797,7 +967,7 @@ async def events(ref: str, request: Request):
     async def gen():
         try:
             state = await asyncio.to_thread(state_json, pid)
-            steps = await asyncio.to_thread(_recent, pid, 0, 8)
+            steps = await asyncio.to_thread(_recent, pid, 0, 30)
             yield _sse("hello", {"state": state, "steps": steps, "keepalive": KEEPALIVE})
             last = time.monotonic()
             while not SHUTDOWN.is_set():
@@ -1024,6 +1194,7 @@ def forget_project(pid):
     """Drop the in-memory state of a deleted project (rows go with the project through ON DELETE CASCADE)."""
     with _lock:
         _S.pop(pid, None)
+        _J.pop(pid, None)
         _imp.pop(pid, None)
         _H.pop(pid, None)
         _meta.pop(pid, None)
@@ -1031,13 +1202,28 @@ def forget_project(pid):
     _subs.pop(pid, None)
 
 
+def _signature(s):
+    """What the UI shows of a state, without the running clocks."""
+    return json.dumps([s["state"], s["step"], s["stage"], s["comment_ids"], (s["hold"] or {}).get("pending"),
+                       (s["hold"] or {}).get("stuck"), s["request"], [(a["description"], a["action"]) for a in s["agents"]]],
+                      default=str)
+
+
 def _ticker():
+    sent = {}                                    # project id -> signature of the last published job state
     while True:
-        time.sleep(1)
+        time.sleep(TICK)
         try:
-            for pid in list(_S.keys() | _H.keys()):
-                if pid in _H or _S.get(pid, {}).get("state", "idle") != "idle":
-                    state_json(pid)      # applies timeouts and pushes the end of work
+            for pid in list(_S.keys() | _H.keys() | _J.keys()):
+                if pid in _H or pid in _J or _S.get(pid, {}).get("state", "idle") != "idle":
+                    state = state_json(pid)      # applies timeouts and pushes the end of work
+                    if pid in _J:
+                        sig = _signature(state)
+                        if sent.get(pid) != sig:
+                            sent[pid] = sig
+                            publish(pid, "activity", {"step": None, "state": state})
+                    else:
+                        sent.pop(pid, None)
         except Exception:
             pass
 

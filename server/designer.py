@@ -589,10 +589,11 @@ def switch_assistant(ref, assistant):
     if assistant == "resident":
         post_chat(pid, "system", "Switched to the resident Claude; the built-in run was stopped." if old == "builtin"
                   else "Switched to the resident Claude.")
+    from . import activity
+    activity.end_job(pid, "Switched Claude")           # before the change: afterwards the job would be silently dropped
     with appmod.db() as con:
         con.execute("UPDATE projects SET assistant=? WHERE id=?", (assistant, pid))
     if "own" in (old, assistant):
-        from . import activity
         activity.hold_stop(pid)                       # the old assistant's working state is over
         activity.end_work(pid, "Switched Claude", force=True)
     if assistant == "own":
