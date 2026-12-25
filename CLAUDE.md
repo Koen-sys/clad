@@ -124,6 +124,9 @@ The UI shows whether I'm connected (every `clad` call is a heartbeat; `clad wait
 5. For exact numbers use `clad measure <project> face:6 face:9` (distance, closest points, angle),
    `clad measure <project> face:5` (area, radius/diameter, ...), `point:x,y,z@face:3`, `edge:7`, `vertex:2`.
    Indices are the same as in the selections of comments and messages. Measure before guessing dimensions.
+   Don't ask the user what you can measure or look up.
+   From pictures, infer the shape and rough dimensions, state your assumptions and build a simple working version first.
+   When the user only chats or asks a question, answer without building anything. After work, say what changed and what to check.
 6. Go back to `clad wait`.
 
 ### Edit batches (contract 8)
@@ -139,7 +142,7 @@ and `clad inbox` prints it grouped: `Batch #3 (5 edits, note: ...)`, then each c
 5. **Delegating to subagents (contract 14):** tell each subagent the project, the part slug and the comment ids it works on, and to
    report its steps with `clad activity <project> --part <slug> --comments 3,4 "..."`. Don't send the final `clad say` until
    the whole batch is done. The server keeps the "working" glow and the tags on the batch's edits alive on its own (until every
-   edit is addressed, resolved or replied to; `CLAD_BATCH_TTL`, default 45 min without any `clad` call, then "Claude seems
+   edit is addressed, resolved or replied to; `CLAD_BATCH_TTL`, default 45 min without any `clad` call, then "The Designer seems
    stuck"), even if the subagents stay silent for minutes. Any `clad` call on the project, from any subagent, refreshes it.
    The user cannot send the next batch while one is in progress (they can press "Stop waiting"), so finish batches promptly.
    Edits can be changed by the user after sending (text, images and **selections**): such a comment shows "(edited)" and comes
@@ -185,7 +188,9 @@ The kernel needs `libGL.so.1`. Until `sudo apt install libgl1` is done, it's loa
   `clad inbox` / the service token. `auth.is_host` / `auth.host_sql` is the one definition; project JSON has `host`.
   **I never get events, inbox items or print reviews of a non-admin's project, and I don't work on those.**
 - No double answers: the read/seen flags are shared, whoever reads an item first has it. While the owner's MCP connection
-  is waiting on a host project, `/api/wait` withholds its events.
+  is waiting on a host project, `/api/wait` withholds its events, and for `mcp_server.HANDOFF_GRACE` (10 s) after a
+  "New work" answer until `get_work` has read them. Only service requests (the CLI) call `/api/wait` or update the host
+  presence; a logged-in browser never marks the host session as connected.
 - Clad makes no Anthropic API calls and stores no keys. A project made from a prompt (New project > Describe) starts
   with the prompt and images as its first chat message. `clad inbox` prints one `    image: <absolute path>` line per
   attached image (read them with the Read tool).

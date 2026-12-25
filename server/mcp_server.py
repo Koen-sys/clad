@@ -54,16 +54,17 @@ INSTRUCTIONS = """You are the Designer in Clad, a web app where the user reviews
 Workflow
 - Start with list_projects, then project_overview. Use create_project for something new.
 - get_work returns the user's unread messages, comments (with the selected geometry and snapshot pictures; look at them) and answers to your questions, and marks them read. Right after it, acknowledge with one short `say`.
-- Each `selected:` line is a pick on the comment's part, except one starting "on <part> (instance #N name):": that face, edge or vertex index belongs to that other part, so one comment can cover several parts and instances.
+- Each `selected:` line is a pick on the comment's part, except one starting "on <part> (instance #N name):": that face, edge or vertex index belongs to that other part.
 - Read the code with get_part, change it, and build_part it with `addresses` = the comment ids it solves. Build each changed part once per round, even for many edits. Read the print checks and fix errors before handing back.
+- From pictures, infer shape and rough dimensions, state your assumptions and build a simple working version first. When the user only chats or asks, answer without building.
 - Keep every part in a functional group (set_groups). Check assemblies with assembly_check.
-- Keep chat short: each say is at most 2 sentences, plain text, no lists unless asked. Explanations of one edit go in reply_comment.
-- Ask with ask_user (one clear question, options when the choices are obvious); never guess important choices. The answer arrives through get_work. Never resolve comments: the user does that.
+- Keep chat short: each say is at most 2 sentences, plain text, no lists unless asked. Say what changed and what to check. Explanations of one edit go in reply_comment.
+- Ask with ask_user (one clear question, options when the choices are obvious); never guess important choices, but don't ask what you can measure or look up. The answer arrives through get_work. Never resolve comments: the user does that.
 - report_activity shows the user what you are doing during long work; finish with done=true if no build or say follows.
 - Run simulations only when the user asks whether something holds, how stiff it is or how it vibrates. Exception: after changing a part in a project with a vibration goal set by the user, you may check the vibration; otherwise at most suggest it in one sentence.{IMPROVE}
 - Before modelling a standard part (motor, bearing, screw, rail), search the library.
 - Show threads with `cosmetic_thread(size, at=, dir=, length=None, pitch=None, starts=1, left=False)` in part.py (built in; "M5", "Tr8x2"): drawn on the plain cylinder. Model real thread geometry only when the user wants to print or export the thread.
-- Model a spring in part.py with `compression_spring(od, wire, free, coils)` or `flex(free=, min=)` (built in, no import), never as a rigid solid. Never size a gap from its free length: place it with spring_set (between_a/between_b) and check both ends of the motion.
+- Model a spring in part.py with `compression_spring(od, wire, free, coils)` or `flex(free=, min=)` (built in, no import), never as a rigid solid. Never size a housing or gap from its free length: place it with spring_set (between_a/between_b), check both ends of travel, leave radial clearance. Bought springs: datasheet values.
 
 Staying available
 When the user asks you to stay available or watch Clad: loop on wait_for_work. It returns when there is new work (then call get_work), or after a few minutes with nothing (call it again). Stop when the user tells you to.
@@ -85,6 +86,8 @@ class Fail(Exception):
 _SEEN: dict = {}                  # user id -> time of the last MCP call
 _WAITS: dict = {}                 # user id -> {project id or "*": [(call info, deadline) of each wait_for_work]}
 _SHOWN: dict = {}                 # user id -> (connected, waiting) last pushed to viewers
+HANDOFF_GRACE = 10.0              # seconds a "New work" answer keeps the items for the get_work that should follow
+_HANDOFF: dict = {}               # project id -> (deadline, user id, {(kind, item id)}) of such an answer
 
 
 def _live(entries):
@@ -113,6 +116,11 @@ def waited_projects(con):
             continue
         owned = {r[0] for r in con.execute("SELECT id FROM projects WHERE owner_id=?", (uid,))}
         out |= owned if "*" in keys else owned & set(keys)
+    for pid, (end, uid, items) in list(_HANDOFF.items()):
+        if time.monotonic() < end and items & {(kind, r["id"]) for kind, r in _pending_rows(con, uid, pid)}:
+            out.add(pid)
+        else:                               # read by get_work, or it never came
+            _HANDOFF.pop(pid, None)
     return out
 
 
@@ -410,12 +418,17 @@ def t_get_comment(c):
 async def t_wait_for_work(c, ctx):
     limit = min(max(float(c.args.get("timeout_s") or WAIT_MAX), 1.0), WAIT_MAX)
 
+    seen = {}                               # project id -> items of the last look
+
     def look():
         with _app.db() as con:
             if con.execute("SELECT 1 FROM oauth_grants WHERE id=? AND revoked IS NULL", (c.info["grant"],)).fetchone() is None:
                 return None, []
             pid = _project(con, c.uid, c.args["project"])["id"] if c.args.get("project") else None
             rows = _pending_rows(con, c.uid, pid)
+            seen.clear()
+            for kind, r in rows:
+                seen.setdefault(r["project_id"], set()).add((kind, r["id"]))
             found = {}
             for kind, r in rows:
                 slug = con.execute("SELECT slug FROM projects WHERE id=?", (r["project_id"],)).fetchone()["slug"]
@@ -432,6 +445,9 @@ async def t_wait_for_work(c, ctx):
         await asyncio.to_thread(_publish_presence, c.uid)
         while True:
             if found:
+                end = time.monotonic() + HANDOFF_GRACE      # set before this wait ends: no gap for /api/wait
+                for ppid, items in seen.items():
+                    _HANDOFF[ppid] = (end, c.uid, items)
                 return "New work: " + "; ".join(f"{s}: {n['message']} message(s), {n['comment']} comment(s)"
                                                 for s, n in found.items()) + ". Call get_work now."
             now = time.monotonic()

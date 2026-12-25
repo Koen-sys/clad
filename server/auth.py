@@ -344,8 +344,8 @@ def authorize(principal, method, path):
             if principal["service"] and method not in ("GET", "HEAD") and not path.endswith("/measure"):
                 return 403
             return None
-        if area == "wait" or (area == "presence" and method != "GET"):
-            return None if admin_only else 403
+        if area == "wait" or (area == "presence" and method != "GET"):    # both mark the host session as connected
+            return None if principal["service"] else 403
     return None
 
 

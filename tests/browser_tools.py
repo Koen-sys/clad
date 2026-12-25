@@ -113,7 +113,7 @@ with sync_playwright() as p:
         check("one Tools button in the toolbar", pg.locator("#toolbar #toolsbtn").count() == 1 and pg.get_attribute("#toolsbtn", "aria-haspopup") == "menu" and menu_shut())
         pg.click("#toolsbtn")
         names = pg.locator("#toolsmenu [role=menuitem] b").all_inner_texts()
-        check("items", names == ["Static", "Modal", "Vibration", "Interference check"], names)
+        check("items", names == ["Static", "Modal", "Vibration", "Interference check", "Render"], names)
         check("every item has an explanation", all(t.strip() for t in pg.locator("#toolsmenu [role=menuitem] span").all_inner_texts()))
         check("open, on screen", menu_open() and on_screen())
         check("check enabled in the assembly", pg.is_enabled("#toolsmenu [data-t=check]"))
@@ -129,7 +129,7 @@ with sync_playwright() as p:
         pg.keyboard.press("ArrowDown")
         check("arrows move between items", ev("document.activeElement.dataset.t") == "modal")
         pg.keyboard.press("End")
-        check("End goes to the last item", ev("document.activeElement.dataset.t") == "check")
+        check("End goes to the last item", ev("document.activeElement.dataset.t") == "render")
         pg.keyboard.press("Escape")
         check("Esc closes, focus back, selection kept", menu_shut() and ev("document.activeElement.id") == "toolsbtn" and ev("CLAD.S.selection.length") == 1)
         pg.keyboard.press("Enter")
@@ -166,6 +166,40 @@ with sync_playwright() as p:
             s = create(t, "assembly")
             check(f"assembly {t}: every instance is a body", len(s["bodies"]) == 2 and s["name"] == "Assembly study", (s["name"], s["bodies"]))
 
+        def render(where, part):
+            ev("(() => { CLAD.camera.position.x += 25; CLAD.camera.position.z += 10; CLAD.camera.lookAt(CLAD.nav.target); })()")
+            pg.click("#toolsbtn")
+            check(f"{where}: exactly one Render in Tools, enabled", pg.locator("#toolsmenu [role=menuitem]", has_text="Render").count() == 1 and pg.is_enabled("#toolsmenu [data-t=render]"))
+            cam = ev("CLAD.camera.position.toArray()")
+            with ctx.expect_page(timeout=30000) as info:
+                pg.click("#toolsmenu [data-t=render]")
+            win = info.value
+            check(f"{where} render: menu closed", menu_shut())
+            win.wait_for_function("window.CLAD_RENDER && CLAD_RENDER.S.items.length && !CLAD_RENDER.S.loading", timeout=90000)
+            check(f"{where} render: window of the project", win.url == f"{BASE}/render.html#/{NAME}", win.url)
+            got = win.evaluate("({cam: CLAD_RENDER.S.viewerCam, part: CLAD_RENDER.S.viewerPart, target: CLAD_RENDER.S.target})")     # render.js takes the key at once
+            check(f"{where} render: current camera handed over", got["cam"] and max(abs(x - y) for x, y in zip(got["cam"]["position"], cam)) < 1e-6, (got, cam))
+            check(f"{where} render: what is shown", (got["part"], got["target"]) == (part, part), got)
+            win.close()
+            # window.open has to run inside the click itself, or a pop-up blocker stops it
+            url = ev("""(() => { const real = window.open; let url = null; window.open = u => { url = u; };
+              document.querySelector('#toolsbtn').click(); document.querySelector('#toolsmenu [data-t=render]').click();
+              window.open = real; localStorage.removeItem(`clad-render-open:${CLAD.S.project.slug}`); return url; })()""")
+            check(f"{where} render: opened synchronously in the click", url == f"/render.html#/{NAME}", url)
+
+        render("assembly", "")
+
+        print("== \"...\" menus")
+        ev("CladAccount.user = { name: 'Tester', email: 't@example.com' }; CladAccount.renderMenu()")     # the project's menu needs a login; faked in the page only
+        pg.click("#usermenu .umbtn")
+        pg.wait_for_selector("#usermenu .umproj [data-render]", timeout=5000)
+        check("project menu: one Render of its own", pg.locator("#usermenu [data-render]").count() == 1 and pg.locator("[data-render]").count() == 1)
+        pg.keyboard.press("Escape")
+        pg.goto(f"{BASE}/#/")
+        pg.click(f"a.card.proj[href='#/{NAME}']", button="right")
+        check("card menu: one Render", pg.locator(".pmenu [data-render]").count() == 1)
+        open_("/assembly")
+
         print("== interference check")
         check("not run before", "Not run yet" in pg.inner_text("#icheck"))
         pg.set_viewport_size({"width": 1500, "height": 480})
@@ -186,9 +220,12 @@ with sync_playwright() as p:
         it = pg.locator("#toolsmenu [data-t=check]")
         check("check disabled, says why", it.is_disabled() and it.locator("span").inner_text() == "Only in an assembly")
         pg.keyboard.press("End")
+        check("End goes to Render", ev("document.activeElement.dataset.t") == "render")
+        pg.keyboard.press("ArrowUp")
         check("keyboard skips the disabled item", ev("document.activeElement.dataset.t") == "vibration")
         pg.screenshot(path=f"{OUT}/tools-menu-part.png")
         pg.keyboard.press("Escape")
+        render("part", "post")
         for t in TYPES:
             s = create(t, "part")
             check(f"part {t}: the open part", [x["part"] for x in s["bodies"]] == ["post"] and not s["bodies"][0].get("instance"), s["bodies"])

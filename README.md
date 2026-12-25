@@ -79,7 +79,7 @@ the surface, `scipy`, and CalculiX as above. The `CLAD_GEN_*` variables are in C
 
 ## Renders
 Photorealistic still images and video clips of an assembly or one part, made on the server (LuxCore, no GPU needed). Both
-are made in their own window in the web UI ("..." menu > Render: live preview, materials per part, expected time, progress,
+are made in their own window in the web UI (**Tools > Render** in the toolbar, or Render in a project's "..." menu: live preview, materials per part, expected time, progress,
 cancel) or with the CLI and the API.
 
     clad render PROJECT [--part SLUG] [--view iso|front|...|AZ,EL] [--size 1600x1000|4k] [--look light|dark|transparent]
@@ -232,6 +232,7 @@ deleted: remove it yourself if you like. Database backups made before the upgrad
 | `CLAD_URL` | `http://127.0.0.1:8801` | Server the CLI talks to |
 | `CLAD_PUBLIC_URL` | unset | Public base URL of this server (e.g. `https://clad.example.com`). The server reports it in `/healthz`; the CLI uses it for printed links (its own `CLAD_PUBLIC_URL` wins, else the server's, else `CLAD_URL`). Also the https origin users need to connect their own Claude from other computers |
 | `CLAD_CLAUDE_TRANSCRIPTS` | unset | Directory of Claude Code session transcripts. Together with `CLAD_RESIDENT_SESSION` (session id) or `CLAD_RESIDENT_SESSION_FILE` (file holding the id) it turns on token accounting for the Claude Code session on this server; otherwise tokens are null |
+| `CLAD_USAGE_FILE` | unset | JSON file with the host owner's Claude plan usage (5-hour and weekly window), written by the host's Claude Code status line. Turns on the usage robot over the chat (admins only, on host projects: their own and unowned ones). In Docker, mount the file's directory read-only: the file is replaced atomically |
 | `CLAD_CCX` | `ccx` on PATH | CalculiX solver binary for simulations (Docker image: `/usr/bin/ccx`; Debian/Ubuntu: `apt-get install calculix-ccx`) |
 | `CLAD_SIM_WAIT` | `240` | Seconds the Designer's `sim_run` tool waits for a run (queue included) before answering "still running" |
 | `CLAD_SIM_IMPROVE` | `1` | `0` switches the improvement loop off (no `sim_improve` tool, no rounds in the window); vibration studies keep working. Read at start |

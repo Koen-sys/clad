@@ -444,7 +444,8 @@ def _insert(pid, kind, text, part=None, ref=None, active=1):
 
 
 def _set_presence(pid, text):
-    if _over_mcp() or not _is_host(pid):      # the global presence card is the host session's
+    p = auth.current()                  # no principal: the server's own threads, following the host session's calls
+    if _over_mcp() or not _is_host(pid) or (p and not p["service"]):     # the global presence card is the host session's
         return
     try:
         _app.PRESENCE.update(last_seen=time.time(), activity=text, activity_project=_slug(pid), activity_at=time.time())
@@ -596,6 +597,8 @@ class Build:
     def __init__(self, pid, part_slug, part_name):
         self.pid, self.part, self.name, self.num = pid, part_slug, part_name, None
         self.t0 = time.time()
+        p = auth.current()          # asked now: later stages come from the sandbox's reader thread, which has no request
+        self.browser = bool(p and not p["service"])
         self.stage_name = None
         self.closed = False          # set once done/fail ran: the state can no longer get stuck on this build
         with _lock:                  # when the resident picked the work up (start of the token window), None if idle
@@ -621,7 +624,8 @@ class Build:
                 if h:
                     h["touched"], h["stuck"] = time.time(), False
             row = _insert(self.pid, "build", (f"v{self.num}: " if self.num else "") + text, self.part, f"stage:{name}")
-            _set_presence(self.pid, row["text"])
+            if not self.browser:
+                _set_presence(self.pid, row["text"])
             publish(self.pid, "activity", {"step": row, "state": state_json(self.pid)})
         except Exception:
             pass
@@ -1152,7 +1156,8 @@ class Middleware:
             return await self.app(scope, receive, send)
         method, path = scope["method"], scope["path"]
         headers = {k: v for k, v in scope.get("headers", [])}
-        agent = headers.get(b"x-clad-agent", b"").lower() == b"claude"
+        agent = headers.get(b"x-clad-agent", b"").lower() == b"claude" \
+            and not auth._cookie_of(scope.get("headers", []))        # a browser session is never the host session
         is_wait = path == "/api/wait"
         if not (is_wait or method in ("POST", "PUT", "PATCH", "DELETE") or (agent and method == "GET")) \
                 or path.endswith("/events") or path.endswith("/activity"):

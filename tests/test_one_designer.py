@@ -22,6 +22,17 @@ STORED_KEY = b"gAAAAA-STORED-KEY-CIPHERTEXT-0123456789"
 STORED_HINT = "sk-test-hint-zz9q"
 
 
+@pytest.fixture(autouse=True)
+def _signups(appmod):
+    """The whole suite signs up users from one address: these tests neither inherit that limit nor add to it."""
+    from server import auth
+    saved = dict(auth._FAILS)
+    auth._FAILS.clear()
+    yield
+    auth._FAILS.clear()
+    auth._FAILS.update(saved)
+
+
 # ---------------------------------------------------------------- migration
 def dump(path, drop=()):
     con = sqlite3.connect(path)
@@ -240,6 +251,53 @@ def test_another_users_wait_withholds_nothing(web, appmod, boss, service, mods):
         assert len(events(service, p["slug"])) == 1
     finally:
         server._WAITS.pop(other.user["id"], None)
+
+
+def handoff(web, appmod, boss, service, mods, monkeypatch, grace):
+    """A message arrives for a host project, the owner's wait_for_work answers "New work". -> (slug, token)"""
+    server = mods[1]
+    monkeypatch.setattr(server, "HANDOFF_GRACE", grace)
+    slug = project(boss, "Handoff")["slug"]
+    say(boss, slug, "first")
+    coro, _info = wait_coroutine(web, appmod, boss, slug, 20)
+    assert "New work" in asyncio.run(coro)
+    assert not server._waits(boss.user["id"])            # the wait itself is over
+    assert events(service, slug) == []                   # still kept for the get_work that follows
+    return slug, sign_in(web, boss)["access_token"]
+
+
+def test_handoff_ends_when_get_work_has_read(web, appmod, boss, service, mods, monkeypatch):
+    slug, tok = handoff(web, appmod, boss, service, mods, monkeypatch, 60)
+    assert "first" in text(web, tok, "get_work", project=slug)
+    assert events(service, slug) == []
+    say(boss, slug, "second")                            # long before the grace period is over
+    assert [e["text"] for e in events(service, slug)] == ["second"]
+
+
+def test_handoff_without_get_work_releases(web, appmod, boss, service, mods, monkeypatch):
+    slug, _tok = handoff(web, appmod, boss, service, mods, monkeypatch, 1.5)
+    time.sleep(1.7)
+    assert [e["text"] for e in events(service, slug)] == ["first"]
+
+
+# ---------------------------------------------------------------- the host session's presence
+def test_browser_sessions_never_mark_the_host_connected(appmod, admin, service):
+    appmod.PRESENCE.update(last_seen=None, activity=None, activity_project=None, waiting=0)
+    slug = project(admin, "Browser build")["slug"]
+    r = admin.post(f"/api/projects/{slug}/versions", json={"source": BOX, "message": "v1"})
+    assert r.status_code == 201, r.text
+    assert admin.post(f"/api/projects/{slug}/activity", json={"text": "from a browser"}).status_code == 200
+    say(admin, slug, "hi")
+    agent = {"X-Clad-Agent": "claude"}
+    assert admin.post(f"/api/projects/{slug}/messages/read", json={"upto": 10**9}, headers=agent).status_code == 200
+    assert admin.post("/api/presence", json={"agent": "claude"}).status_code == 403
+    assert admin.get("/api/wait", params={"timeout": 0}).status_code == 403
+    assert appmod.PRESENCE["last_seen"] is None and appmod.PRESENCE["activity"] is None, appmod.PRESENCE
+    assert service.get("/api/presence").json()["connected"] is False
+    # the host session's own build does
+    r = service.post(f"/api/projects/{slug}/versions", json={"source": BOX, "message": "v2"})
+    assert r.status_code == 201, r.text
+    assert service.get("/api/presence").json()["connected"] is True
 
 
 # ---------------------------------------------------------------- old clients, describing without a key

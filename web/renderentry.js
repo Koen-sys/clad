@@ -1,6 +1,7 @@
 // Entry point to the render window (contract 21): one "Render" item in a project's "..." menu, wherever that menu exists
 // (home cards, and the project section of the user menu). Self-contained: it adds the item to the menus deleteproject.js
 // builds. From an open project the viewer's camera (and the part shown) is handed over through localStorage.
+// The toolbar's Tools menu (tools.js) opens the same window through renderProject().
 const route = () => location.hash.replace(/^#\/?/, '').split('/').filter(Boolean)[0];
 let card = null;                                   // slug of the home card whose menu was opened last
 const cardSlug = e => {
@@ -21,6 +22,8 @@ function openRender(slug, state) {
   try { localStorage.setItem(`clad-render-open:${slug}`, JSON.stringify({ t: Date.now(), ...state })); } catch {}
   window.open(`/render.html#/${encodeURIComponent(slug)}`, `clad-render-${slug}`);
 }
+// The open project as the viewer shows it. Call it right in the click, so pop-up blockers allow the window.
+export const renderProject = slug => openRender(slug, viewerState(slug));
 function addItem(menu, slug, fromProject) {
   if (!slug || menu.querySelector('[data-render]')) return;
   const b = document.createElement('button');
