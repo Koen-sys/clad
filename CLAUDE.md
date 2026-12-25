@@ -249,6 +249,8 @@ fails), then **always** `clad print done PROJECT JOB "one or two sentences"`. Ne
 unless they ask. Code: `server/print/` (profiles, recipe, orient, slicer, runner, store, routes, agent), `web/print.*`,
 tests `tests/test_print_*.py`; slicer installed by `tools/install_slicer.sh` into `slicer/` (gitignored).
 
+Agents can't use the printer (contract 29, `server/printer/`): `/api/printer` is for admins in a browser only, and Clad never controls a print.
+
 ## Component library (contract 13)
 Reusable **read-only** solids (motors, bearings, screws, rails, pulleys; STEP uploads and a built-in starter set) live in the library
 (`#/library`). **Before modelling a standard part, search the library**, then use it:

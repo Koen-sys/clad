@@ -12,3 +12,6 @@ gmsh==5.0.0
 mcp==2.4.0
 jsonschema==4.26.0
 pillow==13.0.0
+# the printer (contract 29): status over MQTT (imported only when used) and the encrypted access code
+paho-mqtt==2.2.0
+cryptography==51.0.1

@@ -1,4 +1,4 @@
-// Settings page: name, connecting the Designer (your own Claude), password.
+// Settings page: name, connecting the Designer (your own Claude), the printer (printer.js, admins), password.
 const A = window.CladAccount, { jfetch, esc } = A;
 
 A.pages.settings = async root => {
@@ -13,12 +13,14 @@ A.pages.settings = async root => {
     <div id="s-mcp" class="mute">Loading…</div>
     <h4>Connected apps</h4>
     <div id="s-apps" class="mute">Loading…</div></section>
+  ${u.is_admin ? '<div id="s-printer"></div>' : ''}
   <section class="acct-card"><h3>Change password</h3>
     <form id="s-pw" class="acct-col"><input type="password" name="old" placeholder="Current password" autocomplete="current-password" required>
       <input type="password" name="new" placeholder="New password (at least 8 characters)" autocomplete="new-password" required minlength="8">
       <div><button>Change password</button> <span id="s-pwmsg" class="mute"></span></div></form></section>`;
   const $ = s => root.querySelector(s);
   loadMcp($);
+  if (u.is_admin) import('./printer.js').then(m => m.card($('#s-printer')));
 
   $('#s-name').onsubmit = async e => {
     e.preventDefault();

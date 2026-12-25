@@ -1,9 +1,11 @@
 // Entry points to the simulation window (contract 11): a "Simulate" section in Part view and a "Simulations" list in the
 // project's left panel. Self-contained: it reads the route from location.hash and talks to /api/projects/{ref}/sims.
+import { openWindow } from './appwindow.js';
+
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const route = () => { const s = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean); return { proj: s[0], part: s[1] === 'part' ? s[2] : null }; };
-const open = (proj, id) => window.open(`/sim.html#/${encodeURIComponent(proj)}/${id}`, `clad-sim-${proj}-${id}`);
+const open = (proj, id) => openWindow(`/sim.html#/${encodeURIComponent(proj)}/${id}`, `clad-sim-${proj}-${id}`);
 let seq = 0;
 
 async function api(path, opt = {}) {

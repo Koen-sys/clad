@@ -340,6 +340,8 @@ def authorize(principal, method, path):
             if not row:
                 return None
             return None if _can(principal, row[0]) else 404
+        if area == "printer" and (principal["service"] or not principal["is_admin"]):
+            return 403                                 # contract 29: admins with a browser session only
         if area == "library":                          # contract 13: global; service/agent requests are read-only
             if principal["service"] and method not in ("GET", "HEAD") and not path.endswith("/measure"):
                 return 403
@@ -373,6 +375,10 @@ class AuthMiddleware:
                 return await _json(403, "cross-origin request refused")(scope, receive, send)
         principal, extended = await asyncio.to_thread(identify, scope)
         is_auth_route = path.startswith("/api/auth/")
+        if principal is None and (path == "/api/printer" or path.startswith("/api/printer/")):
+            from . import oauth                             # an MCP token is refused for good (403), not asked to log in
+            if any(p in (_hdr(headers, b"authorization") or "") for p in oauth.TOKEN_PREFIXES):
+                return await _json(403, "not allowed")(scope, receive, send)
         if not is_auth_route:
             status = await asyncio.to_thread(authorize, principal, method, path)
             if status:

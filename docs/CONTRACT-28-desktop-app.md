@@ -83,3 +83,18 @@ This replaces "No Rust", "No program of our own runs" and section 3's scripts. S
 - **Tests:** a fake GitHub server on localhost (its address injectable in test builds only, not in release builds): newer, same and older version, prerelease, bad
   signature, wrong hash, truncated download, offline, new binary that does not start (rollback), two starts at once. Install, uninstall and a second install in a
   temporary HOME with spaces. The limit of 20 runs per test stays. `tests/browser_desktop.py` keeps testing connect.html, now started through the binary where possible.
+
+## 7. One logo, and a GNOME title bar (user, 2026-12-25: "I see double the clad logo and header. I want to see it once and have it work nicely with the standard gnome interface of fedora")
+Found: in GNOME (Wayland) the browser draws a pale title bar with icon + "Clad", and Clad's own header repeats logo + name below it.
+- **Web** (`web/style.css`, small markup changes only if needed): inside `@media (display-mode: standalone)` (true in the app window, false in a normal tab)
+  Clad's header shows no logo and no name. `.brand` is also the way home: on every page except the project list it becomes an outline home icon in the style of
+  `web/icons.js`, same link, accessible name and tooltip "All projects". On the project list it is gone, and the header bar there (it only holds the account
+  menu) blends into the page: no panel colour, no line, as low as the menu allows. The login card keeps its logo. index, sim, gen, render and print pages. In a normal
+  browser tab nothing changes. Note: `~/clad-home` (branch start-page-calm) changes web/home.* and one line of index.html: do not touch those.
+- **Launcher, Linux only:** the profile gets Chromium's GTK look: `extensions.theme.system_theme = 1` and `browser.custom_chrome_frame = true` in
+  `<profile>/Default/Preferences`. New profiles before the first start; existing ones once, at the next start while no browser uses the profile (SingletonLock).
+  Done once (remembered next to browser.txt), so a theme the user picks later stays. Everything else in the file stays, the write is atomic, an unreadable
+  file is left alone, and a failure never stops the start. `serde_json` is fine. Windows: unchanged.
+- Version 1.0.1 in Cargo.toml and Cargo.lock.
+- Tests: extend tests/cli.rs (new profile, existing one keeps its other settings, only once, in use = skipped and tried again, broken file) and
+  tests/browser_desktop.py (app window vs normal tab: logo count, home icon goes home, project list, login, sim/gen/render/print headers). Max 20 runs per test.

@@ -7,6 +7,8 @@ compile_error!("the test-server feature must never be part of a release build");
 
 mod browser;
 mod install;
+#[cfg(unix)]
+mod look;
 mod paths;
 mod ui;
 mod update;

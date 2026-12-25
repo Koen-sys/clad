@@ -7,16 +7,19 @@
 <title>Clad print</title>
 <link rel="icon" type="image/png" href="/favicon.png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<script type="module" src="/appwindow.js"></script>
 <script src="/nopaste.js"></script>
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/polish.css">
 <link rel="stylesheet" href="/print.css">
+<link rel="stylesheet" href="/printer.css">
 <script type="importmap">{"imports":{"three":"/vendor/three.module.js","three/addons/":"/vendor/"}}</script>
 </head>
 <body class="printpage" data-step="load">
 <header id="top">
   <a href="/" class="brand" title="Back to Clad"><img src="/logo.png" alt="">Clad</a>
   <span id="crumb"></span>
+  <span id="pr-line" hidden></span>
 </header>
 
 <div id="loading" class="mute">Loading…</div>
@@ -73,5 +76,6 @@
 <div id="login-ov" hidden><div><b>Login required</b><p>Log in to Clad, then open the print window again.</p><a href="/#/login">Open the login page</a></div></div>
 <div id="toast" role="status" hidden></div>
 <script type="module" src="/print.js"></script>
+<script type="module" src="/printer.js"></script>
 </body>
 </html>

@@ -230,17 +230,17 @@ def room(alone):
                 s.release()
 
 
-def run(job, stl_dir, out_dir, ctls, slice_it=True):
+def run(job, stl_dir, out_dir, ctls, slice_it=True, extra=()):
     """_run; a plate that ran out of memory gets one more try with no other slicer beside it and a higher cap."""
     try:
-        return _run(job, stl_dir, out_dir, ctls, slice_it, env_int("CLAD_SLICE_MEM_MB", 3072))
+        return _run(job, stl_dir, out_dir, ctls, slice_it, env_int("CLAD_SLICE_MEM_MB", 3072), extra=extra)
     except SliceError as err:
         if "out of memory" not in str(err):
             raise
-        return _run(job, stl_dir, out_dir, ctls, slice_it, env_int("CLAD_SLICE_MEM_RETRY_MB", 4608), alone=True)
+        return _run(job, stl_dir, out_dir, ctls, slice_it, env_int("CLAD_SLICE_MEM_RETRY_MB", 4608), alone=True, extra=extra)
 
 
-def _run(job, stl_dir, out_dir, ctls, slice_it, mem_mb, alone=False):
+def _run(job, stl_dir, out_dir, ctls, slice_it, mem_mb, alone=False, extra=()):
     """job: {machine, process, filament (flat presets), bed, plates: [[{stl, x, y}]]}. Writes out.3mf into out_dir
     and returns the parsed plates (slice_it) or None (only the project file)."""
     root = profiles.slicer_dir()
@@ -253,7 +253,7 @@ def _run(job, stl_dir, out_dir, ctls, slice_it, mem_mb, alone=False):
     argv = [profiles.binary(), "--debug", "1", "--datadir", d / "dd", "--curr-bed-type", job["bed"],
             "--load-settings", f"{d}/m.json;{d}/p.json", "--load-filaments", d / "f.json",
             "--load-assemble-list", d / "a.json", *(["--slice", "0"] if slice_it else []),
-            "--export-3mf", OUT, "--outputdir", d]
+            "--export-3mf", OUT, *extra, "--outputdir", d]
     timeout = env_int("CLAD_SLICE_TIMEOUT", 900)
     libs = ":".join(str(x) for x in (root / "app" / "bin", root / "libs"))
     with room(alone):
