@@ -109,7 +109,7 @@ async function showGrid() {
       <button id="libselbtn" title="Select several components to move or delete them">Select</button>
       <button id="libreseed" class="hide-unless-admin" hidden title="Add the starter components that are missing">Re-seed starter set</button>
       <button id="libadd" class="primary">+ Add component</button></div>
-      <div class="mute libsub">Read-only components (motors, bearings, screws, rails …) you can place in a project or reference from part code with <code>library("slug")</code>. Claude can search and measure them, never edit them.</div>
+      <div class="mute libsub">Read-only components (motors, bearings, screws, rails …) you can place in a project or reference from part code with <code>library("slug")</code>. The Designer can search and measure them, never edit them.</div>
       <div class="libmain"><aside class="libtree"><div class="treehead"><b>Folders</b><button id="newfolder" title="New folder (inside the selected one)">+ Folder</button></div><div id="libtree" class="treebody"></div></aside>
         <section class="libright"><div class="libcrumbs" id="libcrumbs"></div><div class="libbulk" id="libbulk" hidden></div><div id="libgrid" class="cards libcards"></div></section></div></div>`;
     $('#libq', r).oninput = e => { L.q = e.target.value; clearTimeout(showGrid.t); showGrid.t = setTimeout(refreshGrid, 180); };

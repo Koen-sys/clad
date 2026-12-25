@@ -58,8 +58,7 @@ position and rotation). `clad parts <project>` lists the parts with their work d
   as "(in assembly, instance #N name, world point [...])".
 
 ### Mates (agent only; the UI shows nothing about them)
-Mates position assembly instances relative to each other, can fully constrain them (DOF 0) or leave restricted motion. **Only I (CLI), the
-built-in designer and the user's own Claude over MCP (both with tools `mate_list`, `mate_add`, `mate_update`, `mate_remove`,
+Mates position assembly instances relative to each other, can fully constrain them (DOF 0) or leave restricted motion. **Only the Designer (CLI, or MCP with tools `mate_list`, `mate_add`, `mate_update`, `mate_remove`,
 `instance_ground`) create/edit/delete mates**; logged-in users get 403 on
 mate writes but can *drive* mated instances (drag/triad in the assembly view).
 - `clad mate PROJECT TYPE A-REF B-REF [--offset N] [--angle DEG] [--limits min:max[,min:max]] [--value v[,v]] [--flip] [--rotate DEG] [--flip-a] [--rotate-a DEG] [--name N]`,
@@ -77,7 +76,7 @@ mate writes but can *drive* mated instances (drag/triad in the assembly view).
 - **Drag** (UI): a mated instance moves only along its free directions, its downstream chain follows; DOF 0 shows the toast "Fixed by mates". The client previews with `GET mates/free?instance=ID`
   (free axes, limits, chain) and commits with `POST mates/drive {instance, target}` (or `{values}` for undo). Server code: `server/mates.py` (data model in its docstring, tables `mates` + `instances.ground`).
 - **Rebuilds**: after every part build the connectors of that part's mates are re-found by geometric signature (like comment anchors) and the assembly re-solves, so mated parts follow geometry changes.
-  A reference that cannot be found marks the mate `broken` (parts stay put); it shows in `clad mates`, `clad asm check`, the designer's tool results and as a system chat notice that does not wake `clad wait`. Fix it with `clad mate set ... --a/--b REF` or `clad mate rm`.
+  A reference that cannot be found marks the mate `broken` (parts stay put); it shows in `clad mates`, `clad asm check`, the design tools' results and as a system chat notice that does not wake `clad wait`. Fix it with `clad mate set ... --a/--b REF` or `clad mate rm`.
 - Simulations read the mates (see Simulations below): fastened = bonded, moving mates stay free in their free directions.
 
 ### Threads (contract 22)
@@ -105,12 +104,12 @@ bellows, plungers) has a real shape for every length in its range. Both are buil
 **Questions.** All questions to the user go into the project's Clad chat with `clad ask` (options when there are obvious choices, `--comment ID` when it's about an edit). Never ask in the terminal, with AskUserQuestion, or via Remote Control about Clad work. After asking, continue with the parts of the task that don't depend on the answer, then `clad wait`.
 `clad ask <project> "question" [-o "option" ...] [--comment ID] [--part SLUG] [--wait SECONDS]` posts a question card (one concise question, max ~400 chars, no 2-sentence limit)
 and prints its id; options are 2 to 6 short buttons. The answer (a clicked option or any typed message while the question is open) wakes `clad wait` like any message and shows in `clad inbox` as
-"answer to question #Q: ...". `--wait` blocks for the answer (exit 2 on timeout). The built-in designer has the tool `ask_user` (ends its run). A question with `--comment` counts like a reply for batch completion.
+"answer to question #Q: ...". `--wait` blocks for the answer (exit 2 on timeout). Over MCP the tool is `ask_user`. A question with `--comment` counts like a reply for batch completion.
 The UI shows whether I'm connected (every `clad` call is a heartbeat; `clad wait` counts as listening).
 1. Greet with `clad say <project> "..."`, then loop on `clad wait -p <project> -t 120`.
    Exit 0 = events (the user wrote a chat message or a comment), exit 2 = timeout: just wait again.
 2. On events run `clad inbox <project>`: it prints the messages and comments with the selected geometry and
-   `snapshot:` PNG paths (**read the PNG**) and marks them read (the user sees "Seen by Claude").
+   `snapshot:` PNG paths (**read the PNG**) and marks them read (the user sees "Seen by the Designer").
    **Immediately afterwards** send a one-line acknowledgment: `clad say <project> "On it: making the shelf 6 mm thick"`.
 3. Then report each meaningful step so the user sees live what I do:
    `clad activity <project> --part <slug> [--comments 3,4] "Widening the base…"` (short present-tense sentence; `--comments`
@@ -156,22 +155,19 @@ Deployment: regular app by default; the Docker/Portainer files are `Dockerfile` 
 The kernel needs `libGL.so.1`. Until `sudo apt install libgl1` is done, it's loaded from
 `~/clad/syslibs` through LD_LIBRARY_PATH (set in the systemd unit).
 
-## Accounts and the built-in designer (contract 4)
+## Accounts (contract 4)
 - Every `/api/*` route needs a session (cookie `clad_session`) or **service access**: `Authorization: Bearer <data/service.token>`
   or a loopback request without a cookie (unless `CLAD_TRUST_LOOPBACK=0`). Service access acts as admin. `bin/clad` sends the
   token itself (`CLAD_TOKEN`, or the file in `CLAD_DATA`, default `~/clad/data/service.token`); tools on this host work through loopback.
-- Projects have `owner_id` and `assistant` (`resident` = me via `clad wait`, `builtin` = the in-app designer on the user's own
-  API key). Everything that existed before accounts is `resident`. **`clad wait`, `clad inbox` (without a project) and
-  `/api/wait` only see resident projects**, so the designer and I never both answer. Projects made with `clad new` are resident
-  and visible to admins only.
+- Projects have `owner_id`. Projects made with `clad new` have no owner and are visible to admins only.
 - Authorization is one ASGI middleware (`server/auth.py`): it resolves `/api/projects/{ref}/...`, `/api/versions/{id}/...`,
   `/api/comments/{id}/...`, `/api/messages/{id}/...` to the project owner and answers 404 for other users. New routes under
   those prefixes are covered automatically; an id-only route under a different prefix must be added to `auth.authorize`.
-- Files: `server/auth.py` (users, sessions, middleware), `server/keys.py` (Fernet keys), `server/designer.py` (run queue and tool
-  loop), `web/login.js`, `web/settings.js`, `web/newproject.js`, `web/account.css`, `tests/` (`.venv/bin/python -m pytest tests`).
-- Designer tools: only `build_part`, `measure`, `rename_project`, `ask_user` and `reply_comment` are `strict`. The API allows 20 strict
-  tools, 24 optional parameters and 16 union types per request, so make new tools non-strict; `run_tool` checks every input against
-  its schema. The assembly tools of the designer and MCP share `server/asmtools.py`.
+- Files: `server/auth.py` (users, sessions, middleware), `server/designer.py` (the design tools shared with MCP, images,
+  generate and message routes), `web/login.js`, `web/settings.js`, `web/newproject.js`, `web/account.css`, `tests/`
+  (`.venv/bin/python -m pytest tests`).
+- `run_tool` checks every tool input against its schema. The assembly tools of `server/designer.py` and MCP share
+  `server/asmtools.py`.
 
 ## Build sandbox and deleting projects (contract 5)
 - Every build, STEP inspection and measurement goes through `sandbox.run()` (`server/sandbox.py`; launcher
@@ -183,16 +179,22 @@ The kernel needs `libGL.so.1`. Until `sudo apt install libgl1` is done, it's loa
 - `clad delete PROJECT --yes` (or the "..." menu in the UI) deletes a project with all parts, versions, comments, chat and
   files. It cannot be undone. Never delete a project the user didn't ask me to delete.
 
-## Resident vs built-in Claude (contract 7)
-- **Resident mode (me, via `clad wait`/`clad inbox`) runs on the host owner's own Claude subscription, so it is admin-only.** Non-admins
-  get the built-in designer on their own API key, or their own Claude over MCP (`own`, contract 17); 403 if they try to set `resident`.
-- `users.default_assistant` (nullable): admins default to `resident`, non-admins to `builtin`; admins can also set `builtin`, and everyone can set `own`.
-  `GET /api/auth/me` returns `default_assistant` (effective) and `can_use_resident`; `PUT /api/me/settings {default_assistant}`.
-  Per project: `PATCH /api/projects/{ref} {"assistant": "resident"|"builtin"|"own"}` (also `assistant` on project create, `/api/projects/generate`
-  and `/api/projects/import`). Switching to resident stops a running designer run and posts a system message; switching to builtin
-  starts a run for unread items. UI: Settings (admins), New project > Describe selector, project "..." menu.
-- A generated project in resident mode needs no API key and starts no designer run: the prompt and images wait as the first chat
-  message for `clad wait`. `clad inbox` prints one `    image: <absolute path>` line per attached image (read them with the Read tool).
+## The Designer (contracts 17 and 26)
+- Every project is answered by one assistant, "the Designer": the project owner's own Claude, connected over MCP
+  (`/mcp`, all projects they own) or, for **host projects** (no owner, or owned by an admin), also me through `clad wait` /
+  `clad inbox` / the service token. `auth.is_host` / `auth.host_sql` is the one definition; project JSON has `host`.
+  **I never get events, inbox items or print reviews of a non-admin's project, and I don't work on those.**
+- No double answers: the read/seen flags are shared, whoever reads an item first has it. While the owner's MCP connection
+  is waiting on a host project, `/api/wait` withholds its events.
+- Clad makes no Anthropic API calls and stores no keys. A project made from a prompt (New project > Describe) starts
+  with the prompt and images as its first chat message. `clad inbox` prints one `    image: <absolute path>` line per
+  attached image (read them with the Read tool).
+- Code: `server/oauth.py` (OAuth 2.1: DCR, PKCE, rotating refresh tokens, consent page), `server/mcp_server.py` (tools,
+  server instructions, presence). Tests: `tests/test_mcp.py`, `tests/test_one_designer.py`. The MCP isolation test
+  iterates over every tool: a tool with a new argument fails it until the argument is added to `ARGS`.
+- Rules: an MCP token acts only as its user (also for admins: owned projects only), `/mcp` has no loopback, cookie or
+  service-token access, and MCP tokens don't work on `/api/*`. Keep that when adding tools; a new tool must check that
+  every id belongs to the named project. Settings in `README.md`.
 
 ## Simulations (contracts 11 and 12: static, bonded assemblies, modal)
 Studies live in the **sim window** (`/sim.html#/<project>/<study id>`), but I can set up, run and read them from the CLI in a few calls.
@@ -207,7 +209,7 @@ Units: mm, N, MPa, tonne/mm3. Runs are immutable snapshots (gmsh quadratic tetra
   as the default target). Force directions: push, pull, +z, -x, `x,y,z`. Whole parts only take gravity. It prints the resolved faces
   (type, area), a size estimate and **problems before anything runs**. `clad sim set PROJECT STUDY ...` updates it (same name = same study).
 - `clad sim run PROJECT STUDY --wait` prints the compact result (~1,200 chars); `clad sim results PROJECT STUDY [--run N] [--detail] [--json]`
-  re-reads it; `clad sim contacts PROJECT STUDY [--off ID] [--on ID]`; `clad sim show|list`. The designer has the same as tools
+  re-reads it; `clad sim contacts PROJECT STUDY [--off ID] [--on ID]`; `clad sim show|list`. The Designer has the same as MCP tools
   `sim_setup`, `sim_run` (waits up to 240 s), `sim_results`.
 - **Loop**: read the hotspots (`face:12 on inst:3 Arm, 41 MPa`) -> `clad measure PROJECT face:12` -> change that geometry in part.py -> `clad build`
   -> `clad sim run ... --wait` to compare. The safety factor of printed materials uses strength x 0.5 ("approximate, FDM parts are anisotropic").
@@ -251,7 +253,7 @@ Reusable **read-only** solids (motors, bearings, screws, rails, pulleys; STEP up
   `clad asm move`. Updating to a newer revision is a user action in the UI.
 - In `part.py`, `library("nema-17")` returns the component's build123d Shape (read-only copy, its own coordinates) for cutouts and
   mounting holes: `part = plate - Pos(0, 0, 8) * library("nema-17")`. Only a literal name (and optional literal `rev=`) works; unknown names fail the
-  build and list close matches. The version records the revisions used (`stats.library`). The designer has the tools `library_search`,
+  build and list close matches. The version records the revisions used (`stats.library`). The Designer has the tools `library_search`,
   `library_get`, `library_measure`, `library_add` (about 1,500 characters per result).
 - **Folders (contract 15)** replace categories: users make their own nested folders (`library_folders`, `library_items.folder_id`, null = Unsorted;
   the old `category` column stays but is not shown; first migration made one folder per category). `--folder F` / `library_search`'s `folder`
@@ -264,14 +266,3 @@ Reusable **read-only** solids (motors, bearings, screws, rails, pulleys; STEP up
   `server/libruntime.py` (AST scan + `library()` for the sandbox), `server/library_seed/` (generator scripts, dimension sources in
   their docstrings), `server/library_thumb.py` (sandboxed thumbnails), `web/library.js|css`, `tests/test_library.py`, `tests/test_library_folders.py`.
   Files: `data/library/<id>/rev-<n>/`. Seed: first start with an empty library (`CLAD_LIBRARY_SEED=0` disables), admin "Re-seed" button.
-
-## Your own Claude (contract 17: MCP server + browser sign-in)
-- A third assistant value, `own`: the project's owner drives it from their own Claude (their subscription) through `/mcp`.
-  `clad wait`, `clad inbox`, `/api/wait` and the built-in designer ignore such projects. Don't work on them as resident
-  unless the user switches the project back.
-- Code: `server/oauth.py` (OAuth 2.1: DCR, PKCE, rotating refresh tokens, consent page), `server/mcp_server.py` (tools,
-  server instructions, presence). Tests: `tests/test_mcp.py`. Its isolation test iterates over every tool: a tool with a
-  new argument fails it until the argument is added to `ARGS`.
-- Rules: an MCP token acts only as its user (also for admins: owned projects only), `/mcp` has no loopback, cookie or
-  service-token access, and MCP tokens don't work on `/api/*`. Keep that when adding tools; a new tool must check that
-  every id belongs to the named project. Settings in `README.md`.

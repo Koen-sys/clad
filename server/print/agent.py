@@ -7,10 +7,10 @@ from . import recipe, store
 from .store import PrintError
 
 
-def pending_events(con, pid=None):
-    """One event per ready job waiting for review; each is delivered once."""
+def pending_events(con, pid, host_sql):
+    """One event per ready job waiting for review; each is delivered once. `host_sql`: auth.host_sql("p")."""
     q = ("SELECT j.id, j.printer, j.result, j.review_at, p.slug FROM print_jobs j JOIN projects p ON p.id=j.project_id "
-         "WHERE j.review='waiting' AND j.review_seen=0 AND j.status='ready' AND p.assistant='resident'"
+         f"WHERE j.review='waiting' AND j.review_seen=0 AND j.status='ready' AND {host_sql}"
          + (" AND j.project_id=?" if pid else "") + " ORDER BY j.id")
     out = []
     for r in con.execute(q, (pid,) if pid else ()).fetchall():

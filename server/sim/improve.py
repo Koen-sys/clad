@@ -1156,7 +1156,7 @@ def repick(m, con, p, row, goal, gone=None):
              *commands]
     if judged:
         lines.append('The judged point moved to other geometry: that needs the user\'s ok (--user-ok "their words").')
-    lines.append("Built-in designer: the same strings in sim_setup. Then call improve again.")
+    lines.append("Over MCP: the same strings in sim_setup. Then call sim_improve again.")
     return "\n".join(lines)
 
 

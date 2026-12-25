@@ -26,13 +26,13 @@
   <span class="spacer"></span>
   <span id="buildinfo" class="mute"></span>
   <span id="usermenu"></span>
-  <span id="pill" class="pill off" title="Claude connection"><i></i><span>Not connected</span></span>
+  <span id="pill" class="pill off" title="Designer connection"><i></i><span>Designer: not connected</span></span>
 </header>
 
 <!-- Project list -->
 <main id="home" hidden>
   <div class="home-wrap">
-    <div id="presence" class="pcard off"><i></i><div><b>Not connected</b><div class="mute">Open Claude Code on the VM and ask it to watch Clad (it runs <code>clad wait</code>)</div></div></div>
+    <div id="presence" class="pcard off"><i></i><div><b>Designer on this server: not connected</b><div class="mute">Open Claude Code on this server and ask it to watch Clad (it runs <code>clad wait</code>), or connect your Claude in <a href="#/settings">Settings</a></div></div></div>
     <div class="row" style="margin-bottom:16px"><h1 class="grow" style="margin:0">Recent projects</h1>
       <button id="importbtn" class="primary" title="Create a project from STEP files">Import STEP</button>
       <input type="file" id="importfile" accept=".step,.stp,.STEP,.STP" multiple hidden></div>
@@ -126,10 +126,10 @@
     <div id="tab-chat" class="tabbody">
       <div id="msgs"></div>
       <div id="cstatus" class="mute"></div>
-      <div id="cwarn" hidden>Claude isn't connected. Your message will wait until a Claude session checks in.</div>
+      <div id="cwarn" hidden></div>
       <div id="chatcomp">
         <label id="attachrow" hidden><input type="checkbox" id="attach" checked> <span id="attachlbl"></span></label>
-        <textarea id="mtext" placeholder="Message Claude… (Enter sends, Shift+Enter newline)"></textarea>
+        <textarea id="mtext" placeholder="Message the Designer… (Enter sends, Shift+Enter newline)"></textarea>
         <div class="row"><span class="spacer"></span><button id="msend" class="primary">Send</button></div>
       </div>
     </div>
@@ -139,7 +139,7 @@
       <div id="selchips"><span class="mute">Nothing selected: comment applies to the whole part</span></div>
       <textarea id="ctext" placeholder="What should change? (Enter adds it to the edits, Shift+Enter newline)"></textarea>
       <div id="cimgs" class="thumbs" hidden></div><input type="file" id="cfile" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
-      <div class="row"><button id="cattach" type="button" title="Attach images (or paste / drop them, or snip with C)">Attach image</button><span class="spacer"></span><button id="cnow" title="Send only this edit to Claude right away">Send now</button><button id="cpost" class="primary" title="Collect it in the Edits tray (Ctrl+Enter)">Add to edits</button></div>
+      <div class="row"><button id="cattach" type="button" title="Attach images (or paste / drop them, or snip with C)">Attach image</button><span class="spacer"></span><button id="cnow" title="Send only this edit to the Designer right away">Send now</button><button id="cpost" class="primary" title="Collect it in the Edits tray (Ctrl+Enter)">Add to edits</button></div>
     </section>
     <div id="editsmount"></div>
     </div>

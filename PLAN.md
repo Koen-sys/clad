@@ -10,7 +10,9 @@ solver grows the optimal shape) and runs on each person's own Claude.
 *Status, 2026-12-22:* phases 1, 2 and 4 are done, and phase 3 is in progress. The text below is the
 original plan. Main deviations: the viewer is a custom three.js one, print checks and the printer
 profile were removed from the UI, both the MCP server and a built-in designer were built, and
-resolving comments stays with the user. See `README.md` for the current state.
+resolving comments stays with the user. The built-in
+designer (route B in section 7) was removed again on 2026-12-25: there is one assistant, the Designer,
+over MCP and the `clad` CLI. See `README.md` for the current state.
 
 ---
 
@@ -153,20 +155,8 @@ connects it to *their own* Claude Code or Claude Desktop, and their own subscrip
 work. This is the most direct reading of "runs with a user's own Claude application", and it
 generalizes the phase 1 `clad` CLI.
 
-**B. Built-in chat using the Claude API (the person's own API key).** A chat panel inside Clad.
-The person enters their Anthropic API key in settings (stored encrypted on their own
-instance, never shared). Technical choices:
-- Python `anthropic` SDK, model `claude-opus-5-5` with adaptive thinking.
-- Streaming responses.
-- Screenshots of the selected faces are sent as images. Claude uses vision to see exactly
-  what was clicked.
-- Tools the model can call: `write_part_code`, `build`, `read_comments`, `resolve_comment`.
-- The agent loop runs either through the Messages API tool runner or through Managed
-  Agents with custom tools. Builds always run locally on the Clad server, which holds the
-  CAD kernel.
-
-**Recommendation:** build A first. It costs nothing extra and reuses the CLI tools. Add B
-for people who want everything inside one page.
+**B. Built-in chat using the Claude API (the person's own API key).** Built, then removed
+(contract 26): Clad makes no Anthropic API calls and stores no keys.
 
 ## 8. Risks
 

@@ -78,7 +78,8 @@ def test_designer_tool(service, appmod):
     assert err is False
     assert designer.run_tool(pid, "set_part_groups", {"groups": {}})[1] is True
     assert "set_part_groups" in {t["name"] for t in designer.TOOLS}
-    assert "functional group" in designer.SYSTEM_PROMPT
+    from server import mcp_server
+    assert "functional group" in mcp_server.INSTRUCTIONS
 
 
 def test_designer_build_creates_part_in_group(service, appmod):

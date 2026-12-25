@@ -1,11 +1,10 @@
-"""Contract 18 through the Claudes' tools: the built-in designer's run_tool and loop, and MCP. Few builds, shared."""
+"""Contract 18 through the design tools: server/designer.py's run_tool and MCP. Few builds, shared."""
 import json
 
 import pytest
 
-from conftest import BOX, new_user, text_msg, tool_msg
-from test_designer import setup  # noqa: F401  (fixture)
-from test_designer_assembly import context, fails, ok, strict_usage
+from conftest import BOX, new_user
+from test_designer_assembly import fails, ok
 from test_springs import BLOCK, MIN, SPRING, add, face, insts, new_project
 
 
@@ -40,12 +39,10 @@ def mcp(own, name, **args):
     return mcp_server.TOOLS[name]["fn"](mcp_server.Call(own["uid"], {"project": own["slug"], **args}, {}))
 
 
-def test_spring_set_is_a_non_strict_tool():
+def test_spring_set_takes_no_unknown_fields():
     from server import designer
     tool, = [t for t in designer.TOOLS if t["name"] == "spring_set"]
-    assert not tool.get("strict") and tool["input_schema"]["additionalProperties"] is False
-    n, optional, unions, bad = strict_usage(designer.TOOLS)
-    assert n <= 20 and optional <= 24 and unions <= 16 and not bad
+    assert tool["input_schema"]["additionalProperties"] is False
 
 
 def test_spring_set_modes(own):
@@ -94,7 +91,6 @@ def test_compressed_spring_in_the_assembly_tools(service, appmod, own):
     f = i["spring"]
     assert f["mode"] == "between" and f["length"] == 30 and f["free"] == 50 and f["compression_mm"] == 20 and f["status"] == "ok"
     assert height(i) == pytest.approx(30, abs=0.1) and i["at"] == pytest.approx([0, 0, 5])
-    assert f"spring 30 of 50 mm [ok]" in context(appmod, pid)
 
     text = fails(pid, "assembly_move", {"instance": s, "at": [1, 0, 0]}, "spring between two seats", "spring_set", "free=true")
     assert "clad " not in text and "`" not in text, text
@@ -110,7 +106,7 @@ def test_compressed_spring_in_the_assembly_tools(service, appmod, own):
 
     res = json.loads(ok(pid, "assembly_check"))
     assert res["ok"] is True and res["springs"] == [] and res["interferences"] == [], res
-    # MCP and the designer: the same function, the same result
+    # MCP and run_tool: the same function, the same result
     for name in ("assembly_list", "assembly_check"):
         assert json.loads(mcp(own, name)) == json.loads(ok(pid, name))
     assert listed(pid)[s]["spring"]["length"] == 20
@@ -121,14 +117,13 @@ def test_compressed_spring_in_the_assembly_tools(service, appmod, own):
     assert res["ok"] is False and hit["instance"] == s and hit["status"] == "solid" and hit["gap"] == 5
     assert hit["min"] == pytest.approx(MIN) and "does NOT fit" in hit["note"]
     assert json.loads(mcp(own, "assembly_check")) == res
-    assert "spring 7.6 of 50 mm [solid]" in context(appmod, pid)
+    assert listed(pid)[s]["spring"]["status"] == "solid"
 
     ok(pid, "assembly_remove", instance=b)
     f = listed(pid)[s]["spring"]
     assert f["status"] == "broken" and "no longer exists" in f["note"], f
     res = json.loads(ok(pid, "assembly_check"))
     assert res["ok"] is False and res["springs"][0]["status"] == "broken", res
-    assert "[broken]" in context(appmod, pid)
 
 
 def test_build_part_reports_flex(own):
@@ -173,35 +168,6 @@ def test_one_assembly_event_from_mcp(own, monkeypatch):
     with pytest.raises(mcp_server.Fail):
         mcp(own, "spring_set", instance=own["fs"], length=25)
     assert events.count((own["pid"], "assembly")) == 1 and not [e for e in events if e[0] == own["fpid"]]
-
-
-def test_one_assembly_event_from_the_designer_loop(appmod, setup, monkeypatch):  # noqa: F811
-    from server import activity, designer, springs
-    u, run, holder = setup
-    events, seen = [], {}
-    real = activity.publish
-    monkeypatch.setattr(springs, "schedule", lambda *a: None)
-    monkeypatch.setattr(activity, "publish", lambda pid, t, d: (events.append(t), real(pid, t, d))[1])
-    args = {"instance": 0, "length": 20}
-    real_call = designer.call_model
-
-    def call(client, model, messages):
-        if len(client.calls) == 2:                                      # the instance exists now
-            with appmod.db() as con:
-                args["instance"] = con.execute("SELECT MAX(id) FROM instances").fetchone()[0]
-            seen["before"] = events.count("assembly")
-        if len(client.calls) == 3:
-            seen["after"] = events.count("assembly")
-        return real_call(client, model, messages)
-
-    monkeypatch.setattr(designer, "call_model", call)
-    run([tool_msg("build_part", {"part": "spring", "code": SPRING, "message": "spring"}, tid="t1"),
-         tool_msg("assembly_add", {"part": "spring", "at": [0, 0, 0]}, tid="t2"),
-         tool_msg("spring_set", args, tid="t3"),
-         text_msg("Set.")])
-    result = holder["client"].calls[-1]["messages"][-1]["content"][0]
-    assert not result.get("is_error") and "length 20 mm" in str(result["content"]), result
-    assert seen["after"] - seen["before"] == 1 and events.count("assembly") == 2, (seen, events)
 
 
 def test_deleting_a_seats_part_breaks_the_spring(service):

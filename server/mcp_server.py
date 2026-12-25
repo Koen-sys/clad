@@ -1,4 +1,5 @@
-"""The MCP endpoint `/mcp` (Streamable HTTP, stateless): a user's own Claude works in Clad on their own subscription.
+"""The MCP endpoint `/mcp` (Streamable HTTP, stateless): a user's own Claude (the Designer) works in Clad on their own
+subscription, on every project they own.
 
 Every request carries an OAuth access token (server/oauth.py). A tool call acts as that user and nobody else: only
 projects the user OWNS exist here (admins too), there is no loopback trust, no cookie and no service token. Every id a
@@ -48,7 +49,7 @@ def _call_wait():
         return 230
 
 
-INSTRUCTIONS = """Clad is a web app where the user reviews 3D printable parts that you design with build123d (Python CAD). You write and build parts with these tools; the user sees them in a 3D viewer, comments on faces and edges and chats with you.
+INSTRUCTIONS = """You are the Designer in Clad, a web app where the user reviews 3D printable parts that you design with build123d (Python CAD). You write and build parts with these tools; the user sees them in a 3D viewer, comments on faces and edges and chats with you.
 
 Workflow
 - Start with list_projects, then project_overview. Use create_project for something new.
@@ -82,17 +83,41 @@ class Fail(Exception):
 
 # ------------------------------------------------------------------ presence of users' own Claude
 _SEEN: dict = {}                  # user id -> time of the last MCP call
-_WAITS: dict = {}                 # user id -> {project id or "*": number of wait_for_work calls}
+_WAITS: dict = {}                 # user id -> {project id or "*": [(call info, deadline) of each wait_for_work]}
 _SHOWN: dict = {}                 # user id -> (connected, waiting) last pushed to viewers
 
 
+def _live(entries):
+    """A wait counts while its client is there and its own time limit has not passed: a wait that is dropped, or whose
+    task never gets to clean up, cannot hold events back from the host session for longer than that."""
+    now = time.monotonic()
+    return any(now < end and not info.get("gone") for info, end in list(entries))
+
+
+def _waits(uid):
+    """Project ids and "*" the user is waiting on right now."""
+    return [k for k, v in list(_WAITS.get(uid, {}).items()) if _live(v)]
+
+
 def waiting(uid, pid):
-    w = _WAITS.get(uid, {})
-    return bool(w.get(pid) or w.get("*"))
+    w = _waits(uid)
+    return pid in w or "*" in w
+
+
+def waited_projects(con):
+    """Ids of all projects whose owner's MCP connection is waiting on them: `/api/wait` leaves their events to it."""
+    out = set()
+    for uid in list(_WAITS):
+        keys = _waits(uid)
+        if not keys:
+            continue
+        owned = {r[0] for r in con.execute("SELECT id FROM projects WHERE owner_id=?", (uid,))}
+        out |= owned if "*" in keys else owned & set(keys)
+    return out
 
 
 def connected(uid):
-    return bool(_WAITS.get(uid)) or time.time() - _SEEN.get(uid, 0) < CONNECTED_WINDOW
+    return bool(_waits(uid)) or time.time() - _SEEN.get(uid, 0) < CONNECTED_WINDOW
 
 
 def forget_user(uid):
@@ -101,17 +126,21 @@ def forget_user(uid):
 
 def _own_pids(uid):
     with _app.db() as con:
-        return [r[0] for r in con.execute("SELECT id FROM projects WHERE owner_id=? AND assistant='own'", (uid,))]
+        return [r[0] for r in con.execute("SELECT id FROM projects WHERE owner_id=?", (uid,))]
+
+
+def _presence_key(uid):
+    return connected(uid), json.dumps(sorted(map(str, _waits(uid))))
 
 
 def _publish_presence(uid):
-    _SHOWN[uid] = (connected(uid), json.dumps(sorted(map(str, _WAITS.get(uid, {})))))
+    _SHOWN[uid] = _presence_key(uid)
     activity._presence_event(_own_pids(uid))
 
 
 def _presence_tick():
     for uid in list(_SHOWN):
-        if (connected(uid), json.dumps(sorted(map(str, _WAITS.get(uid, {}))))) != _SHOWN[uid]:
+        if _presence_key(uid) != _SHOWN[uid]:
             _publish_presence(uid)
 
 
@@ -125,23 +154,13 @@ def _project(con, uid, ref):
     return row
 
 
-def _own(con, uid, ref):
-    """A project whose chat and work queue belong to the user's own Claude."""
-    p = _project(con, uid, ref)
-    if p["assistant"] != "own":
-        who = "the resident Claude" if p["assistant"] == "resident" else "Clad's built-in Claude"
-        raise Fail(f"project {p['slug']!r} is answered by {who}, so its chat and comments are not yours to handle. "
-                   "The user can switch it to 'Your own Claude' in the project menu in Clad.")
-    return p
-
-
 class Call:
     def __init__(self, uid, args, info):
         self.uid, self.args, self.info = uid, args, info
 
-    def project(self, own=False):
+    def project(self):
         with _app.db() as con:
-            return (_own if own else _project)(con, self.uid, self.args.get("project"))
+            return _project(con, self.uid, self.args.get("project"))
 
     def comment(self, con, pid, cid):
         c = con.execute("SELECT * FROM comments WHERE id=? AND project_id=? AND status!='draft'", (cid, pid)).fetchone()
@@ -216,14 +235,12 @@ def t_list_projects(c):
         out = []
         for p in rows:
             n = lambda q: con.execute(q, (p["id"],)).fetchone()[0]
-            out.append({"project": p["slug"], "name": p["name"], "claude": p["assistant"],
+            out.append({"project": p["slug"], "name": p["name"],
                         "parts": n("SELECT COUNT(*) FROM parts WHERE project_id=?"),
                         "open_comments": n("SELECT COUNT(*) FROM comments WHERE project_id=? AND status='open'"),
-                        **({"unread": n("SELECT COUNT(*) FROM messages WHERE project_id=? AND author='user' AND read_by_claude=0")
-                            + n("SELECT COUNT(*) FROM comments WHERE project_id=? AND author='user' AND status='open' AND seen_by_claude=0")}
-                           if p["assistant"] == "own" else {})})
-    return _json({"projects": out[:200], **({"truncated": len(out) - 200} if len(out) > 200 else {}),
-                  "note": "claude 'own' = its chat and comments wait for you"})
+                        "unread": n("SELECT COUNT(*) FROM messages WHERE project_id=? AND author='user' AND read_by_claude=0")
+                        + n("SELECT COUNT(*) FROM comments WHERE project_id=? AND author='user' AND status='open' AND seen_by_claude=0")})
+    return _json({"projects": out[:200], **({"truncated": len(out) - 200} if len(out) > 200 else {})})
 
 
 def t_project_overview(c):
@@ -245,14 +262,14 @@ def t_project_overview(c):
             pt = con.execute("SELECT pt.slug FROM versions v JOIN parts pt ON pt.id=v.part_id WHERE v.id=?", (r["version_id"],)).fetchone()
             cms.append({"comment": r["id"], "part": pt["slug"] if pt else None, "status": r["status"], "text": _short(r["text"], 200),
                         **({"unread": True} if r["status"] == "open" and r["author"] == "user" and not r["seen_by_claude"] else {})})
-        # system notices have their own limit (like designer.build_first_message)
+        # system notices have their own limit, so many of them do not push the conversation out
         hist = con.execute("SELECT * FROM (SELECT * FROM messages WHERE project_id=? AND author!='system' ORDER BY id DESC LIMIT 12) "
                            "UNION ALL SELECT * FROM (SELECT * FROM messages WHERE project_id=? AND author='system' ORDER BY id DESC LIMIT 5) "
                            "ORDER BY id", (p["id"], p["id"])).fetchall()
         chat = [f"#{m['id']} {m['author']}: {_short(m['text'], 300)}" for m in hist]
         studies = [f"{r['id']}: {r['name']} ({r['type']})" for r in
                    con.execute("SELECT id, name, type FROM sim_studies WHERE project_id=? ORDER BY id", (p["id"],))]
-    return _json({"project": p["slug"], "name": p["name"], "claude": p["assistant"], "description": p["description"] or None,
+    return _json({"project": p["slug"], "name": p["name"], "description": p["description"] or None,
                   "printer": json.loads(p["printer"]), "parts": parts, "instances": inst, "comments": cms, "recent_chat": chat,
                   "studies": studies})
 
@@ -284,8 +301,7 @@ def t_get_part(c):
     head = f"part {pt['slug']} (kind {pt['kind']}). Latest build: {summary}"
     if err:
         head += "\nThe last build after that FAILED: " + scrub(_short(err, 3000))
-    if p["assistant"] == "own":
-        activity.step(p["id"], f"Opened {pt['slug']}/part.py", part=pt["slug"], kind="auto")
+    activity.step(p["id"], f"Opened {pt['slug']}/part.py", part=pt["slug"], kind="auto")
     out = [_text(head), _text(chunk or "(no code yet)")]
     if more > 0:
         out.append(_text(f"[{more} more characters: call get_part with offset={offset + len(chunk)}]"))
@@ -294,8 +310,8 @@ def t_get_part(c):
 
 # ------------------------------------------------------------------ work queue
 def _pending_rows(con, uid, pid=None):
-    """-> [(kind, row)] unread user messages and unseen user comments of the user's `own` projects, oldest first."""
-    where = "p.owner_id=? AND p.assistant='own'" + (" AND p.id=?" if pid else "")
+    """-> [(kind, row)] unread user messages and unseen user comments of the user's projects, oldest first."""
+    where = "p.owner_id=?" + (" AND p.id=?" if pid else "")
     args = (uid, pid) if pid else (uid,)
     msgs = con.execute(f"SELECT m.* FROM messages m JOIN projects p ON p.id=m.project_id WHERE {where} AND m.author='user' "
                        "AND m.read_by_claude=0 ORDER BY m.id", args).fetchall()
@@ -352,7 +368,7 @@ def _blocks(text, imgs):
 def t_get_work(c):
     with _app.db() as con:
         con.execute("BEGIN IMMEDIATE")                  # two calls must never hand out the same item twice
-        pid = _own(con, c.uid, c.args["project"])["id"] if c.args.get("project") else None
+        pid = _project(con, c.uid, c.args["project"])["id"] if c.args.get("project") else None
         rows = _pending_rows(con, c.uid, pid)
         taken, used_text, used_img, projects = [], 0, 0, {}
         for kind, r in rows:
@@ -368,7 +384,7 @@ def t_get_work(c):
             con.execute("UPDATE messages SET read_by_claude=1 WHERE id=?" if kind == "message"
                         else "UPDATE comments SET seen_by_claude=1 WHERE id=?", (r["id"],))
     if not taken:
-        return "Nothing new: no unread messages or comments." + ("" if pid else " (Only projects set to 'Your own Claude' queue work.)")
+        return "Nothing new: no unread messages or comments."
     by = {}
     for kind, r, _t, _i in taken:
         by.setdefault(r["project_id"], ([], []))[0 if kind == "message" else 1].append(r["id"])
@@ -398,7 +414,7 @@ async def t_wait_for_work(c, ctx):
         with _app.db() as con:
             if con.execute("SELECT 1 FROM oauth_grants WHERE id=? AND revoked IS NULL", (c.info["grant"],)).fetchone() is None:
                 return None, []
-            pid = _own(con, c.uid, c.args["project"])["id"] if c.args.get("project") else None
+            pid = _project(con, c.uid, c.args["project"])["id"] if c.args.get("project") else None
             rows = _pending_rows(con, c.uid, pid)
             found = {}
             for kind, r in rows:
@@ -409,9 +425,9 @@ async def t_wait_for_work(c, ctx):
     key, found = await asyncio.to_thread(look)
     if key is None:
         raise Fail("this connection was disconnected")
-    w = _WAITS.setdefault(c.uid, {})
-    w[key] = w.get(key, 0) + 1
     start = last = time.monotonic()
+    entry = (c.info, start + limit + 2)
+    _WAITS.setdefault(c.uid, {}).setdefault(key, []).append(entry)
     try:
         await asyncio.to_thread(_publish_presence, c.uid)
         while True:
@@ -429,7 +445,8 @@ async def t_wait_for_work(c, ctx):
             if key2 is None:
                 raise Fail("this connection was disconnected")
     finally:
-        w[key] -= 1
+        w = _WAITS.get(c.uid, {})
+        w[key] = [e for e in w.get(key, []) if e is not entry]
         if not w[key]:
             w.pop(key, None)
         if not w:
@@ -443,7 +460,7 @@ async def t_wait_for_work(c, ctx):
 
 # ------------------------------------------------------------------ chat
 def t_say(c):
-    p = c.project(own=True)
+    p = c.project()
     text = str(c.args["text"]).strip()
     if not text:
         raise Fail("text is empty")
@@ -454,7 +471,7 @@ def t_say(c):
 
 
 def t_reply_comment(c):
-    p = c.project(own=True)
+    p = c.project()
     with _app.db() as con:
         c.comment(con, p["id"], c.args["comment_id"])
     text, err = designer.tool_reply(p["id"], c.args)
@@ -465,7 +482,7 @@ def t_reply_comment(c):
 
 
 def t_ask_user(c):
-    p = c.project(own=True)
+    p = c.project()
     cid = c.args.get("comment_id")
     with _app.db() as con:
         if cid is not None:
@@ -479,7 +496,7 @@ def t_ask_user(c):
 
 
 def t_report_activity(c):
-    p = c.project(own=True)
+    p = c.project()
     part = c.args.get("part")
     cids = c.args.get("comment_ids") or []
     with _app.db() as con:
@@ -499,7 +516,7 @@ def t_create_project(c):
     name = str(c.args["name"]).strip()[:80]
     if not name:
         raise Fail("name is empty")
-    out = _app.create_project(_app.ProjectIn(name=name, description=str(c.args.get("description") or "")[:2000], assistant="own"))
+    out = _app.create_project(_app.ProjectIn(name=name, description=str(c.args.get("description") or "")[:2000]))
     return _json({"project": out["slug"], "name": out["name"], "note": "Build the first part with build_part."})
 
 
@@ -585,7 +602,7 @@ def t_measure_assembly(c):
 
 
 def _designer_tool(name):
-    """sim_*, library_*, mate and spring tools: the built-in designer's own dispatcher, scoped to the checked project."""
+    """sim_*, library_*, mate and spring tools: server/designer.py's dispatcher, scoped to the checked project."""
     def run(c):
         p = c.project()
         args = {k: v for k, v in c.args.items() if k != "project"}
@@ -620,7 +637,7 @@ def _tool(name, description, schema, fn, ro=False, heavy=False):
     TOOLS[name] = {"description": description, "schema": schema, "fn": fn, "ro": ro, "heavy": heavy}
 
 
-_tool("list_projects", "The user's projects, with which Claude answers each and what is unread.", _obj(), t_list_projects, ro=True)
+_tool("list_projects", "The user's projects and what is unread in each.", _obj(), t_list_projects, ro=True)
 _tool("project_overview", "Parts, groups, versions, assembly instances, comments, recent chat and studies of one project.",
       _obj(["project"], project=_PROJECT), t_project_overview, ro=True)
 _tool("create_project", "Create a new project (its chat and comments come to you).",

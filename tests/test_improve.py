@@ -1000,7 +1000,7 @@ def test_the_loop_can_be_switched_off(appmod, admin, fake, monkeypatch):
         assert err and "switched off" in text, text
     p.tool("sim_setup", study="shake", vibration={"speeds": ["spindle 7000"]})                     # the simulation itself still works
     code = ("from server import designer as d, mcp_server as s; assert len(s.TOOLS) > 20; "
-            "assert 'sim_improve' not in str(d.TOOLS) + d.SYSTEM_PROMPT + s.INSTRUCTIONS + str(list(s.TOOLS)); print('clean')")
+            "assert 'sim_improve' not in str(d.TOOLS) + s.INSTRUCTIONS + str(list(s.TOOLS)); print('clean')")
     data = appmod.DATA / "switch-off"
     out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=60,
                          env={**os.environ, "CLAD_SIM_IMPROVE": "0", "CLAD_DATA": str(data), "CLAD_WORK": str(data / "work")})

@@ -1,4 +1,4 @@
-"""The assembly tools of both Claudes (built-in designer and MCP): the web routes' own functions, as text results.
+"""The assembly tools of MCP and server/designer.py: the web routes' own functions, as text results.
 
 Every function takes (appmod, project row, tool arguments) and returns the result text or raises AsmError. The caller has
 already checked the arguments against its tool schema and that the project is the user's; the routes check that every

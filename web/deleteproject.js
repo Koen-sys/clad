@@ -4,8 +4,6 @@ import { icon } from './icons.js';
 const A = window.CladAccount;
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const NAMES = { own: 'Your own', resident: 'Resident', builtin: 'Built-in' };
-const choices = () => ['own', ...(A?.user?.can_use_resident ? ['resident'] : []), 'builtin'];
 const toast = (m, bad) => { const t = $('#toast'); if (!t) return alert(m); t.textContent = m; t.className = bad ? 'bad' : ''; t.hidden = false; setTimeout(() => t.hidden = true, 4000); };
 const hashSlug = () => { const s = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean)[0]; return ['login', 'signup', 'settings'].includes(s) ? null : s; };
 
@@ -15,10 +13,7 @@ function closeMenu() { menu?.remove(); menu = null; }
 function openMenu(anchor, slug, name, { fromProject }) {
   closeMenu();
   menu = document.createElement('div'); menu.className = 'pmenu'; menu.setAttribute('role', 'menu');
-  const cur = window.CLAD?.S?.project?.assistant;
-  const asst = fromProject && A?.user && cur ? choices().map(v =>
-    `<button role="menuitemradio" aria-checked="${cur === v}" data-assist="${v}">${cur === v ? icon('check') + ' ' : '&emsp;'}Claude: ${NAMES[v]}</button>`).join('') : '';
-  menu.innerHTML = asst + '<button role="menuitem" class="danger" data-del>Delete project…</button>';
+  menu.innerHTML = '<button role="menuitem" class="danger" data-del>Delete project…</button>';
   document.body.appendChild(menu);
   if (anchor.getBoundingClientRect) {
     const r = anchor.getBoundingClientRect();
@@ -27,15 +22,6 @@ function openMenu(anchor, slug, name, { fromProject }) {
     menu.style.top = `${Math.max(8, Math.min(anchor.y, innerHeight - menu.offsetHeight - 8))}px`;
     menu.style.left = `${Math.max(8, Math.min(anchor.x, innerWidth - menu.offsetWidth - 8))}px`;
   }
-  menu.querySelectorAll('[data-assist]').forEach(b => b.onclick = async e => {
-    e.stopPropagation(); closeMenu();
-    if (b.dataset.assist === cur) return;
-    try {
-      const p = await A.jfetch(`/api/projects/${encodeURIComponent(slug)}`, { method: 'PATCH', body: { assistant: b.dataset.assist } });
-      if (window.CLAD?.S?.project?.slug === slug) window.CLAD.S.project = p;      // pollers repaint the pills and status
-      toast(`Claude: ${NAMES[b.dataset.assist]}`);
-    } catch (ex) { toast('Switch failed: ' + ex.message, true); }
-  });
   menu.querySelector('[data-del]').onclick = e => { e.stopPropagation(); closeMenu(); confirmDelete(slug, name, fromProject); };
 }
 addEventListener('click', closeMenu);
@@ -103,21 +89,10 @@ function fillUserMenu() {
   const um = $('#usermenu .umenu'); if (!um || um.hidden) return;
   um.querySelector('.umproj')?.remove();
   const slug = hashSlug(); if (!(slug && $('#proj') && !$('#proj').hidden)) return;
-  const S = window.CLAD?.S, name = S?.project?.slug === slug ? S.project.name || slug : slug, cur = S?.project?.assistant;
-  const asst = A?.user && cur ? choices().map(v =>
-    `<button class="linkbtn" role="menuitemradio" aria-checked="${cur === v}" data-assist="${v}">${cur === v ? icon('check') + ' ' : '&emsp;'}Claude: ${NAMES[v]}</button>`).join('') : '';
+  const S = window.CLAD?.S, name = S?.project?.slug === slug ? S.project.name || slug : slug;
   const sec = document.createElement('div'); sec.className = 'umproj';
-  sec.innerHTML = `<div class="mute umhead">Project: ${esc(name)}</div>${asst}<button class="linkbtn umdanger" data-del>Delete project…</button><hr>`;
+  sec.innerHTML = `<div class="mute umhead">Project: ${esc(name)}</div><button class="linkbtn umdanger" data-del>Delete project…</button><hr>`;
   um.insertBefore(sec, um.firstChild);
-  sec.querySelectorAll('[data-assist]').forEach(b => b.onclick = async e => {
-    e.stopPropagation(); um.hidden = true;
-    if (b.dataset.assist === cur) return;
-    try {
-      const p = await A.jfetch(`/api/projects/${encodeURIComponent(slug)}`, { method: 'PATCH', body: { assistant: b.dataset.assist } });
-      if (window.CLAD?.S?.project?.slug === slug) window.CLAD.S.project = p;
-      toast(`Claude: ${NAMES[b.dataset.assist]}`);
-    } catch (ex) { toast('Switch failed: ' + ex.message, true); }
-  });
   sec.querySelector('[data-del]').onclick = e => { e.stopPropagation(); um.hidden = true; confirmDelete(slug, name, true); };
 }
 document.addEventListener('click', e => { if (e.target.closest?.('#usermenu .umbtn')) setTimeout(fillUserMenu, 0); }, true);

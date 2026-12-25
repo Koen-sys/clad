@@ -152,8 +152,8 @@ def btok(web, bob):
     return sign_in(web, bob)["access_token"]
 
 
-def make_project(user, name, assistant="own", build=True):
-    r = user.post("/api/projects", json={"name": name, "assistant": assistant})
+def make_project(user, name, build=True):
+    r = user.post("/api/projects", json={"name": name})
     assert r.status_code == 201, r.text
     slug = r.json()["slug"]
     out = {"slug": slug, "id": r.json()["id"]}
@@ -486,82 +486,48 @@ def test_isolation_every_tool(web, alice, bob, atok, btok, victim, mods, appmod)
     assert "Alice Secret" not in text(web, adm, "list_projects") and "Old Project" in text(web, adm, "list_projects")
 
 
-def test_non_admin_and_resident_projects(web, appmod, seeded, admin, mods):
+def test_every_owned_project_is_answered_over_mcp(web, appmod, seeded, admin, mods):
     erin = account(appmod, "erin@example.com")
     tok = sign_in(web, erin)["access_token"]
-    assert erin.post("/api/projects", json={"name": "r", "assistant": "resident"}).status_code == 403
     content, err = call(web, tok, "get_part", project=seeded["slug"], part=seeded["slug"])
     assert err and content[0]["text"].startswith("not found")
-    pr = make_project(erin, "Erin", assistant="own")
-    assert admin.patch(f"/api/projects/{pr['slug']}", json={"assistant": "resident"}).status_code == 200
-    say_to(erin, pr, "for the resident")
-    for tool, args in (("say", {"text": "x"}), ("get_work", {}), ("ask_user", {"question": "q?"}), ("wait_for_work", {"timeout_s": 1}),
-                       ("report_activity", {"text": "x"}), ("reply_comment", {"comment_id": 1, "text": "x"})):
+    pr = make_project(erin, "Erin")
+    assert admin.patch(f"/api/projects/{pr['slug']}", json={"assistant": "resident"}).status_code == 200       # ignored
+    say_to(erin, pr, "for the Designer")
+    assert "for the Designer" in text(web, tok, "get_work")
+    for tool, args in (("say", {"text": "x"}), ("report_activity", {"text": "x"}), ("ask_user", {"question": "q?"}),
+                       ("wait_for_work", {"timeout_s": 1})):
         content, err = call(web, tok, tool, project=pr["slug"], **args)
-        assert err and "resident Claude" in content[0]["text"], tool
-    assert "for the resident" not in text(web, tok, "get_work")
+        assert not err, (tool, content)
 
 
 # ------------------------------------------------------------------ the user's own queue
-def test_own_queue_and_switching(web, appmod, admin, mods, monkeypatch):
-    _, server, _, designer, activity = mods
+def test_own_queue(web, appmod, admin, mods):
+    _, server, _, _, activity = mods
     fay = account(appmod, "fay@example.com")
     tok = sign_in(web, fay)["access_token"]
-    assert fay.put("/api/me/settings", json={"default_assistant": "resident"}).status_code == 403
-    assert fay.get("/api/auth/me").json()["default_assistant"] == "builtin"
-    assert fay.put("/api/me/settings", json={"default_assistant": "own"}).json()["default_assistant"] == "own"
-    r = fay.post("/api/projects/generate", data={"prompt": "a small hook", "name": "Hook"}, files={"x": ("", b"")})   # no API key
+    r = fay.post("/api/projects/generate", data={"prompt": "a small hook", "name": "Hook"}, files={"x": ("", b"")})
     assert r.status_code == 201, r.text
-    slug, pid = r.json()["slug"], r.json()["id"]
-    assert r.json()["assistant"] == "own"
+    slug = r.json()["slug"]
+    assert r.json()["host"] is False
     local = TestClient(appmod.app, client=("127.0.0.1", 5001))
-    assert not designer.notify(slug)
     assert all(e["project"] != slug for e in local.get("/api/wait?timeout=0").json()["events"])
     assert local.get(f"/api/wait?project={slug}&timeout=0").json()["events"] == []
     other_presence = dict(appmod.PRESENCE)
     state = lambda: fay.get(f"/api/projects/{slug}/activity").json()["state"]
     server.forget_user(fay.user["id"])
     assert state()["connected"] is False
-    activity._waiting["*"] = 1                                        # a `clad wait` elsewhere is not this user's Claude
+    activity._waiting["*"] = 1                                        # a `clad wait` elsewhere is not this user's Designer
     assert state()["state"] == "idle" and not state()["connected"]
     activity._waiting.pop("*")
     out = text(web, tok, "get_work")
     assert "a small hook" in out and state()["state"] == "working" and state()["connected"]
     assert "Nothing new" in text(web, tok, "get_work")                 # not twice
-    assert appmod.PRESENCE["activity"] == other_presence["activity"]   # the resident's card did not change
+    assert appmod.PRESENCE["activity"] == other_presence["activity"]   # the host card did not change
     text(web, tok, "say", project=slug, text="On it")
     text(web, tok, "say", project=slug, text="Which width?")
     assert state()["state"] == "idle"
-    mid = say_to(fay, {"slug": slug}, "20 mm")
-    # own -> builtin: the designer gets exactly the unread message; builtin -> own while it runs: it comes back
-    seen, gate = [], threading.Event()
-
-    class Blocking:
-        def __init__(self, *a):
-            self.beta = self
-
-        messages = property(lambda self: self)
-
-        def stream(self, **kw):
-            seen.append(json.dumps(kw["messages"], default=str))
-            gate.wait(20)
-            raise RuntimeError("stopped")
-
-    from server import keys
-    monkeypatch.setattr(keys, "make_client", lambda key: Blocking())
-    monkeypatch.setattr(keys, "validate", lambda key: None)
-    assert fay.put("/api/me/settings", json={"api_key": "sk-ant-test-000000000000"}).status_code == 200
-    assert fay.patch(f"/api/projects/{slug}", json={"assistant": "builtin"}).status_code == 200
-    end = time.time() + 10
-    while not seen and time.time() < end:
-        time.sleep(0.05)
-    assert seen and "20 mm" in seen[0]
-    unread = lambda: appmod.db()
-    with unread() as con:
-        assert con.execute("SELECT read_by_claude FROM messages WHERE id=?", (mid,)).fetchone()[0] == 1
-    threading.Timer(0.5, gate.set).start()
-    assert fay.patch(f"/api/projects/{slug}", json={"assistant": "own"}).status_code == 200
-    assert designer.wait_idle(pid, 20)
+    say_to(fay, {"slug": slug}, "20 mm")
     out = text(web, tok, "get_work")
     assert "20 mm" in out and "a small hook" not in out
     assert "Nothing new" in text(web, tok, "get_work")
@@ -617,7 +583,7 @@ def test_tools_build_and_web_stays_responsive(web, appmod, mods, monkeypatch):
     built = json.loads(text(web, tok, "build_part", project=slug, part="plate", code=BOX, message="first", group="Frame"))
     assert built["ok"] and built["version"] == 1
     p = hal.get(f"/api/projects/{slug}").json()
-    assert p["assistant"] == "own" and p["parts"][0]["group"] == "Frame" and p["versions"][0]["tokens"] in (None, {}) or True
+    assert p["parts"][0]["group"] == "Frame" and p["versions"][0]["tokens"] in (None, {}) or True
     content, err = call(web, tok, "build_part", project=slug, part="plate", code="import os\npart=1", message="bad")
     assert err and "rejected" in content[0]["text"]
     content, err = call(web, tok, "build_part", project=slug, part="plate",

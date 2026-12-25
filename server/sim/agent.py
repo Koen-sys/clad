@@ -1,4 +1,4 @@
-"""Simulations for the Claude agents (the built-in designer and the resident Claude's CLI): one call sets a whole study up,
+"""Simulations for the Claude agents (MCP and the CLI): one call sets a whole study up,
 one call runs it and waits, one call reads the compact result.
 
 Target strings (`on`), words separated by spaces, commas allowed inside a face list:

@@ -134,7 +134,7 @@ try:
             expand(False)
 
         def working(s, step):
-            return (not s["hidden"] and "working" in s["cls"] and s["text"] == step and s["pill"] == "Claude: working"
+            return (not s["hidden"] and "working" in s["cls"] and s["text"] == step and s["pill"] == "Designer: working"
                     and s["typing"].endswith(step) and s["status"].endswith(step) and s["el"])
 
         # 1. the message is picked up
@@ -191,7 +191,7 @@ try:
         s = bar()
         check("8 finished: not working any more", "working" not in s["cls"] or s["hidden"], s)
         check("8 finished: pill, status line and typing line agree",
-              s["pill"] != "Claude: working" and "working" not in s["status"] and not s["typing"], s)
+              s["pill"] != "Designer: working" and "working" not in s["status"] and not s["typing"], s)
         pg.screenshot(path=str(OUT / "live-8-finished.png"))
         check("no console errors", not [e for e in errors if "422" not in e], errors[:6])
         b.close()

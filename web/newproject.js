@@ -72,34 +72,20 @@ function openDialog() {
   zone.addEventListener('drop', e => { e.preventDefault(); e.stopPropagation(); zone.classList.remove('over'); doImport(e.dataTransfer.files); });
   // describe tab
   const box = d.querySelector('#dlg-describe');
-  if (!A.user) { box.innerHTML = '<p>Log in to describe a part to Claude. <a href="#/login" data-close2>Log in</a></p>'; box.querySelector('a').onclick = close; return; }
-  // without an API key the built-in Claude can't answer: offer the user's own Claude first
-  const pick = A.user.default_assistant === 'builtin' && !A.user.has_api_key && !A.user.can_use_resident ? 'own' : A.user.default_assistant;
-  const opt = (v, t) => `<option value="${v}" ${pick === v ? 'selected' : ''}>${t}</option>`;
+  if (!A.user) { box.innerHTML = '<p>Log in to describe a part to the Designer. <a href="#/login" data-close2>Log in</a></p>'; box.querySelector('a').onclick = close; return; }
   box.innerHTML = `<form id="genform" class="acct-col">
-    <input name="name" placeholder="Name (optional: Claude proposes one)" maxlength="80">
+    <input name="name" placeholder="Name (optional)" maxlength="80">
     <textarea name="prompt" rows="5" required placeholder="Describe the part: what it is for, rough dimensions, how it is printed. Paste or drop pictures for reference."></textarea>
     <div class="imgpick"><div class="dropzone small"><span class="mute">Drop or paste images (up to ${MAX_IMAGES}, 5 MB each)</span> <button type="button" data-pick>Add images</button>
       <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden></div><div class="thumbs"></div></div>
-    <label class="row mute">Claude: <select name="assistant" aria-label="Claude for this project">
-      ${opt('own', 'Your own Claude (subscription)')}${A.user.can_use_resident ? opt('resident', 'Resident (on this VM)') : ''}${opt('builtin', 'Built-in (your API key)')}</select></label>
-      <div class="mute" id="nokeyhint" hidden>The built-in Claude needs an API key. <a href="#/settings">Open Settings</a></div>
-      <div class="mute" id="ownhint" hidden>It waits in the chat until your Claude is connected. <a href="#/settings">How to connect</a></div>
     <div class="acct-err" id="generr" hidden></div>
     <div class="row"><span class="spacer"></span><button class="primary" id="genbtn">Create and start</button></div></form>`;
   const form = box.querySelector('#genform'), pk = picker(box.querySelector('.imgpick'));
   form.prompt.addEventListener('paste', pk.pasteHandler);
-  const syncHint = () => {
-    box.querySelector('#nokeyhint').hidden = !(form.elements.assistant.value === 'builtin' && !A.user.has_api_key);
-    box.querySelector('#ownhint').hidden = form.elements.assistant.value !== 'own';
-  };
-  form.elements.assistant?.addEventListener('change', syncHint); syncHint();
-  box.querySelectorAll('#nokeyhint a, #ownhint a').forEach(a => a.addEventListener('click', close));
   form.onsubmit = async e => {
     e.preventDefault(); const err = box.querySelector('#generr'); err.hidden = true; box.querySelector('#genbtn').disabled = true;
     const fd = new FormData(); fd.append('prompt', form.prompt.value); if (form.elements.name.value.trim()) fd.append('name', form.elements.name.value.trim());
     pk.files.forEach(f => fd.append('image', f));
-    if (form.elements.assistant) fd.append('assistant', form.elements.assistant.value);
     try { const p = await jfetch('/api/projects/generate', { method: 'POST', body: fd, form: true }); close(); location.hash = `#/${p.slug}`; }
     catch (ex) { err.textContent = ex.message; err.hidden = false; box.querySelector('#genbtn').disabled = false; }
   };
@@ -114,9 +100,9 @@ function setupHome() {
 }
 setupHome();
 
-// ---- chat attachments (builtin projects only)
+// ---- chat attachments
 const chat = { pk: null, files: [] };
-const chatOn = () => !!window.CLAD?.S?.project && !$('#proj').hidden;     // both resident and built-in projects
+const chatOn = () => !!window.CLAD?.S?.project && !$('#proj').hidden;
 function setupChat() {
   const comp = $('#chatcomp'); if (!comp || $('#chatimgs')) return;
   const w = document.createElement('div'); w.id = 'chatimgs'; w.className = 'imgpick'; w.hidden = true;
@@ -140,25 +126,9 @@ A.postMultipart = (url, body, imgs) => {
 };
 A.openNewProject = openDialog;
 
-// ---- built-in Claude presence (replaces the resident-Claude pill/status inside builtin projects)
-const D = { slug: null, st: null, timer: null };
-A.builtin = () => window.CLAD?.S?.project?.assistant === 'builtin' && !$('#proj').hidden;
-A.paint = () => {
-  const st = D.st, pill = $('#pill'), s = st?.state; if (!pill) return;
-  const cls = s === 'working' || s === 'queued' ? 'on' : s === 'no_key' ? 'off' : 'idle';
-  const label = s === 'working' ? 'working' : s === 'queued' ? 'queued' : s === 'no_key' ? 'no API key' : 'idle';
-  pill.className = `pill ${cls}`; if (pill.lastElementChild) pill.lastElementChild.textContent = `Claude (built-in): ${label}`;
-  const cs = $('#cstatus');
-  if (cs) cs.dataset.st = cls;
-  if (cs) cs.textContent = s === 'no_key' ? 'No API key: add one in Settings and Claude will answer.' : s !== 'working' && s !== 'queued' && document.querySelector('#msgs .qcard.open') ? 'Claude asked a question' : s === 'no_key' ? 'No API key: add one in Settings and Claude will answer.' : s === 'working' || s === 'queued' ? `Claude is working: ${st.activity || '…'}` : 'Claude (built-in) is ready';
-  const cw = $('#cwarn'); if (cw) cw.hidden = true;
-  const link = s === 'no_key' ? ' <a href="#/settings">Open Settings</a>' : ''; if (link && cs) cs.insertAdjacentHTML('beforeend', link);
-  const ab = $('#attachbtn'); if (ab) ab.hidden = false;
-};
-async function pollDesigner() {
-  const S = window.CLAD?.S; setupChat();
-  if (!A.builtin()) { if ($('#attachbtn')) $('#attachbtn').hidden = !chatOn(); D.slug = null; return; }
-  try { D.st = await jfetch(`/api/projects/${S.project.slug}/designer`); D.slug = S.project.slug; A.paint(); } catch { /* ignore */ }
+function syncChat() {
+  setupChat();
+  if ($('#attachbtn')) $('#attachbtn').hidden = !chatOn();
 }
-setInterval(pollDesigner, 2000);
-addEventListener('hashchange', () => { setupHome(); setTimeout(pollDesigner, 300); });
+setInterval(syncChat, 2000);
+addEventListener('hashchange', () => { setupHome(); setTimeout(syncChat, 300); });

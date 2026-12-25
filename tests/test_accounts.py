@@ -1,4 +1,3 @@
-import json
 import os
 import socket
 import subprocess
@@ -6,17 +5,10 @@ import sys
 import time
 from pathlib import Path
 
-import anthropic
-import httpx2
 import pytest
 from starlette.testclient import TestClient
 
-from conftest import FakeClient, PNG, ROOT, new_user, TMP
-
-
-def api_err(cls, status, msg="x"):
-    req = httpx2.Request("GET", "http://x")
-    return cls(msg, response=httpx2.Response(status, request=req), body=None)
+from conftest import PNG, ROOT, new_user, TMP
 
 
 # 1 -------------------------------------------------------------------------------- ownership
@@ -52,7 +44,7 @@ def test_second_user_sees_nothing_of_others(admin, second, seeded):
     assert second.get("/api/projects/nope").status_code == 404
     # own projects work, and are invisible to the admin-less first user? (admin sees all)
     mine = second.post("/api/projects", json={"name": "Mine"}).json()
-    assert mine["assistant"] == "builtin"
+    assert mine["host"] is False
     assert second.get(f"/api/projects/{mine['slug']}").status_code == 200
     assert [p["slug"] for p in second.get("/api/projects").json()] == [mine["slug"]]
     assert mine["slug"] in [p["slug"] for p in admin.get("/api/projects").json()]      # admin sees all
@@ -154,39 +146,10 @@ def test_signup_closed(appmod, admin, monkeypatch):
     assert cl.post("/api/auth/signup", json={"email": "c@example.com", "password": "long enough 1"}).status_code == 403
 
 
-# 3 -------------------------------------------------------------------------------- API key
-def test_api_key_encrypted_never_returned(appmod, admin, monkeypatch):
-    from server import keys
-    secret = "sk-ant-api03-SECRETSECRETSECRET-a1b2"
-    fake = FakeClient([])
-    monkeypatch.setattr(keys, "make_client", lambda key: fake)
-    u = new_user(appmod, "keyuser@example.com")
-    r = u.put("/api/me/settings", json={"api_key": secret, "model": "claude-haiku-5-5", "name": "Kay"})
-    assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["has_api_key"] and body["api_key_hint"] == "sk-ant-…a1b2" and body["model"] == "claude-haiku-5-5"
-    assert secret not in json.dumps(body) and secret not in u.get("/api/auth/me").text
-    assert secret not in json.dumps(u.get("/api/me/usage").json())
-    raw = Path(appmod.DB_PATH).read_bytes()
-    assert secret.encode() not in raw and b"SECRETSECRET" not in raw
-    import sqlite3
-    enc = sqlite3.connect(appmod.DB_PATH).execute("SELECT api_key_enc FROM users WHERE email='keyuser@example.com'").fetchone()[0]
-    assert keys.decrypt(enc) == secret
-    assert (Path(appmod.DATA) / "secret.key").stat().st_mode & 0o777 == 0o600
+# 3 -------------------------------------------------------------------------------- secrets
+def test_service_token_is_private_and_no_secret_key_is_made(appmod):
     assert (Path(appmod.DATA) / "service.token").stat().st_mode & 0o777 == 0o600
-    assert u.put("/api/me/settings", json={"model": "gpt-4"}).status_code == 400
-    assert u.delete("/api/me/api_key").json()["has_api_key"] is False
-    assert not os.environ.get("ANTHROPIC_API_KEY")
-
-
-def test_api_key_rejected(appmod, admin, monkeypatch):
-    from server import keys
-    monkeypatch.setattr(keys, "make_client", lambda key: FakeClient([], list_error=api_err(anthropic.AuthenticationError, 401)))
-    u = new_user(appmod, "badkey@example.com")
-    r = u.put("/api/me/settings", json={"api_key": "sk-ant-api03-" + "x" * 40})
-    assert r.status_code == 400 and r.json()["detail"] == "That API key was not accepted"
-    assert u.get("/api/auth/me").json()["has_api_key"] is False
-    assert u.put("/api/me/settings", json={"api_key": "short"}).status_code == 400
+    assert not (Path(appmod.DATA) / "secret.key").exists()
 
 
 def test_key_not_in_build_subprocess_env(appmod):
@@ -275,22 +238,19 @@ def test_cli_without_loopback_needs_token(appmod, seeded, monkeypatch):
         proc.wait(10)
 
 
-# 7 -------------------------------------------------------------------------------- resident-only events
-def test_wait_ignores_builtin_projects(appmod, admin, service, monkeypatch):
-    from server import designer
-    monkeypatch.setattr(designer, "notify", lambda ref: False)          # no designer run in this test
+# 7 -------------------------------------------------------------------------------- host-only events
+def test_wait_ignores_other_users_projects(appmod, admin, service):
     u = new_user(appmod, "waiter@example.com")
-    mine = u.post("/api/projects", json={"name": "Builtin Wait"}).json()
-    assert mine["assistant"] == "builtin"
+    mine = u.post("/api/projects", json={"name": "User Wait"}).json()
+    assert mine["host"] is False
     before = service.get("/api/wait?timeout=0").json()["events"]
     assert u.post(f"/api/projects/{mine['slug']}/messages", json={"text": "hi claude"}).status_code == 201
     after = service.get("/api/wait?timeout=0").json()["events"]
     assert [e for e in after if e["project"] == mine["slug"]] == []
     assert len(after) == len(before)
-    # a resident project's message does wake it
-    res = service.post("/api/projects", json={"name": "Resident Wait"}).json()
-    assert res["assistant"] == "resident"
-    # the user message must come from a user (the service default author is 'user')
+    # a host project's message does wake it
+    res = service.post("/api/projects", json={"name": "Host Wait"}).json()
+    assert res["host"] is True
     service.post(f"/api/projects/{res['slug']}/messages", json={"text": "wake up"})
     ev = service.get("/api/wait?timeout=0").json()["events"]
     assert any(e["project"] == res["slug"] for e in ev)
@@ -300,14 +260,7 @@ def test_wait_ignores_builtin_projects(appmod, admin, service, monkeypatch):
 def test_user_cannot_post_as_claude(appmod, admin):
     u = new_user(appmod, "spoof@example.com")
     mine = u.post("/api/projects", json={"name": "Spoof"}).json()
-    from server import designer
-    import server.designer as d
-    d_notify = d.notify
-    d.notify = lambda ref: False
-    try:
-        m = u.post(f"/api/projects/{mine['slug']}/messages", json={"text": "x", "author": "claude"}).json()
-    finally:
-        d.notify = d_notify
+    m = u.post(f"/api/projects/{mine['slug']}/messages", json={"text": "x", "author": "claude"}).json()
     assert m["author"] == "user"
 
 
@@ -316,13 +269,8 @@ def jpeg():
     return b"\xff\xd8\xff\xe0" + b"\x00" * 100
 
 
-def test_generate_validations(appmod, admin, monkeypatch):
-    from server import designer, keys
-    monkeypatch.setattr(designer, "start", lambda pid: None)       # don't run the designer here
-    monkeypatch.setattr(keys, "make_client", lambda key: FakeClient([]))
+def test_generate_validations(appmod, admin):
     u = new_user(appmod, "gen@example.com")
-    assert u.post("/api/projects/generate", data={"prompt": "a box"}).status_code == 400       # no key yet
-    assert u.put("/api/me/settings", json={"api_key": "sk-ant-api03-" + "k" * 40}).status_code == 200
     assert u.post("/api/projects/generate", data={"prompt": "  "}).status_code == 400
     # not an image, whatever the name says
     r = u.post("/api/projects/generate", data={"prompt": "a box"}, files=[("image", ("cat.png", b"GIF-not-really" + b"0" * 50, "image/png"))])
@@ -337,12 +285,12 @@ def test_generate_validations(appmod, admin, monkeypatch):
     assert u.post("/api/projects/generate", data={"prompt": "a box"}, files=many).status_code == 400
     # nothing was created by the failures
     assert u.get("/api/projects").json() == []
-    # success: png + jpeg stored under uploads/, project is builtin, owned by the user, auto-named
+    # success: png + jpeg stored under uploads/, the project is owned by the user, auto-named
     r = u.post("/api/projects/generate", data={"prompt": "a small box with a lid"},
                files=[("image", ("a.png", PNG, "image/png")), ("image", ("b.jpg", jpeg(), "image/jpeg"))])
     assert r.status_code == 201, r.text
     p = r.json()
-    assert p["assistant"] == "builtin" and p["name"] == "Untitled design" and p["name_auto"] is True
+    assert p["host"] is False and p["name"] == "Untitled design" and p["name_auto"] is True
     msgs = u.get(f"/api/projects/{p['slug']}/messages").json()
     assert len(msgs) == 1 and msgs[0]["author"] == "user" and msgs[0]["text"] == "a small box with a lid"
     assert len(msgs[0]["images"]) == 2
@@ -364,7 +312,7 @@ def test_generate_validations(appmod, admin, monkeypatch):
     assert bad.status_code == 400
 
 
-def test_images_allowed_for_resident_projects(service, appmod):
-    p = service.post("/api/projects", json={"name": "Resident Img"}).json()
+def test_images_allowed_for_host_projects(service, appmod):
+    p = service.post("/api/projects", json={"name": "Host Img"}).json()
     r = service.post(f"/api/projects/{p['slug']}/messages", data={"text": "x"}, files=[("image", ("c.png", PNG, "image/png"))])
     assert r.status_code == 201 and len(r.json()["images"]) == 1

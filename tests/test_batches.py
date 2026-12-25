@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from conftest import BOX, FakeClient, PNG_URL, new_user, text_msg, tool_msg
+from conftest import BOX, PNG_URL, new_user
 
 
 def mkproject(service, name):
@@ -109,35 +109,3 @@ def test_migration_is_idempotent(appmod):
         cols = [r[1] for r in con.execute("PRAGMA table_info(comments)")]
         assert cols.count("batch_id") == 1
         assert [r[1] for r in con.execute("PRAGMA table_info(batches)")][:6] == ["id", "project_id", "created", "sent", "note", "status"]
-
-
-def test_builtin_designer_no_run_on_draft_one_run_per_batch(appmod, admin, monkeypatch):
-    from server import designer, keys
-    holder = {"client": FakeClient([])}
-    monkeypatch.setattr(keys, "make_client", lambda key: holder["client"])
-    u = new_user(appmod, f"b{int(time.time() * 1000) % 10**9}@example.com")
-    assert u.put("/api/me/settings", json={"api_key": "sk-ant-api03-" + "z" * 40, "model": "claude-opus-5-5"}).status_code == 200
-    holder["client"] = FakeClient([tool_msg("build_part", {"part": "cube", "code": BOX, "message": "cube"}), text_msg("Built.")])
-    p = u.post("/api/projects/generate", data={"prompt": "a cube"}).json()
-    assert designer.wait_idle(p["id"], 120)
-    slug = p["slug"]
-    vid = u.get(f"/api/projects/{slug}/parts/cube").json()["latest"]["id"]
-    con = sqlite3.connect(appmod.DB_PATH)
-    runs = lambda: con.execute("SELECT COUNT(*) FROM designer_runs").fetchone()[0]
-    base = runs()
-    holder["client"] = FakeClient([text_msg("Acknowledged the batch.")])
-    ids = [draft(u, slug, vid, f"edit number {i}")["id"] for i in range(3)]
-    assert designer.wait_idle(p["id"], 30)
-    assert runs() == base and holder["client"].calls == []          # drafts start no run
-    r = u.post(f"/api/projects/{slug}/batches/send", json={"note": "general remark"})
-    assert r.status_code == 201, r.text
-    assert designer.wait_idle(p["id"], 60)
-    assert runs() == base + 1 and len(holder["client"].calls) == 1  # exactly one run
-    text = holder["client"].calls[0]["messages"][0]["content"][-1]["text"]
-    assert all(f"edit number {i}" in text for i in range(3)) and "general remark" in text
-    # drafts made later are not part of the context of the next run
-    d = draft(u, slug, vid, "SECRET DRAFT")
-    holder["client"] = FakeClient([text_msg("ok")])
-    u.post(f"/api/projects/{slug}/messages", json={"text": "hello"})
-    assert designer.wait_idle(p["id"], 60)
-    assert "SECRET DRAFT" not in holder["client"].calls[0]["messages"][0]["content"][-1]["text"]

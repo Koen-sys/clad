@@ -25,8 +25,7 @@ services:
       CLAD_TRUST_LOOPBACK: "0"                       # no implicit admin for local requests; the CLI uses /data/service.token
       CLAD_SIGNUP: "${CLAD_SIGNUP:-open}"            # open | closed (first account is always allowed and becomes admin)
       CLAD_SECURE_COOKIES: "${CLAD_SECURE_COOKIES:-0}"   # 1 when served over HTTPS
-      CLAD_SECRET_KEY: "${CLAD_SECRET_KEY:-}"        # optional Fernet key; empty = generated in /data/secret.key
-      CLAD_PUBLIC_URL: "${CLAD_PUBLIC_URL:-}"        # https://clad.example.com: needed so users can connect their own Claude
+      CLAD_PUBLIC_URL: "${CLAD_PUBLIC_URL:-}"        # https://clad.example.com: needed so users can connect the Designer
       CLAD_MCP_ORIGINS: "${CLAD_MCP_ORIGINS:-}"      # further allowed https origins, comma separated
       CLAD_SIM_IMPROVE: "${CLAD_SIM_IMPROVE:-1}"     # 0 switches the design improvement loop off
     volumes:

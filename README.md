@@ -152,20 +152,22 @@ clad report phone-stand   |   clad source phone-stand   |   clad failed phone-st
 A part file must define `part` (a build123d Part, Solid or BuildPart). Units are mm and Z is up;
 the print bed is the lowest Z.
 
-## Connect your own Claude (your subscription)
+## The Designer
+Every project is answered by one assistant, **the Designer**: the project owner's own Claude, on their own Claude plan.
+There is no API key and no pasted token: Clad is an MCP server (`/mcp`) with a normal browser sign-in, and it never sees
+your Claude login. For projects owned by an admin (or without an owner), the Claude Code session on the server itself can
+also answer, through the `clad` CLI (`clad wait`, `clad inbox`). It never gets messages, comments or print reviews from
+other users' projects. Whichever of the two reads something first has it.
 
-Each user can drive Clad from their own Claude on their own Claude plan. No API key, no pasted token: Clad is an MCP
-server (`/mcp`) with a normal browser sign-in, and it never sees your Claude login.
-
-1. In Clad, open **Settings > Your own Claude (subscription)** and copy the command shown there, for example
+1. In Clad, open **Settings > Connect the Designer** and copy the command shown there, for example
    `claude mcp add --transport http clad https://clad.example.com/mcp`. Run it in a terminal.
 2. In Claude Code type `/mcp`, pick **clad** and sign in. Your browser opens: log in to Clad and press **Allow**.
-3. Ask Claude: "Watch my Clad projects". Set a project's Claude to **Your own** (project menu, or New project > Describe it).
+3. Ask Claude: "Watch my Clad projects".
 
 In claude.ai, add a custom connector with the same `/mcp` address (the server must be reachable from the internet).
 Settings lists the connected apps; **Disconnect** cuts one off at once. Changing your password disconnects all of them.
 
-Your Claude only reaches projects you own. It can't delete projects, resolve comments, change the library or see your
+The Designer connected this way only reaches projects you own. It can't delete projects, resolve comments, change the library or see your
 password or keys. It can also list, add, move, remove, check and mate assembly instances. Messages wait while it isn't
 connected, and it only answers while you have it working.
 
@@ -204,15 +206,19 @@ Paste `docker-compose.yml` into Portainer and remove the `build: .` line.
 
 Stack variables: `HOST_PORT` (8801), `CLAD_BUILD_TIMEOUT` (120 s), `CLAD_BUILD_MEM_MB` (4096), `CLAD_GEN_MEM_MB` (2560),
 `CLAD_GEN_TIMEOUT` (1800 s), `CLAD_GEN_MAX_CELLS` (300000), `CLAD_GEN_THREADS` (4).
-Data (database, versions, snapshots, `service.token`, `secret.key`) is stored in the `clad-data` volume.
+Data (database, versions, snapshots, `service.token`) is stored in the `clad-data` volume.
 Stop the regular app first if both would use port 8801.
 
 **Portainer steps for accounts:** (1) deploy the stack, (2) open `http://<host>:8801`, (3) **create the first account:
 it becomes the admin**, (4) put Clad behind HTTPS (reverse proxy) before exposing it beyond a trusted network and set
-`CLAD_SECURE_COOKIES=1`, (5) set `CLAD_SIGNUP=closed` once everyone has an account, (6) each user opens Settings and adds
-their own Anthropic Console API key. The stack sets `CLAD_TRUST_LOOPBACK=0`, so the `clad` CLI inside the container needs
-the service token (it reads `/data/service.token` automatically). Set `CLAD_SECRET_KEY` (a Fernet key) to keep the API-key
-encryption key out of the volume; back it up, because without it stored API keys can't be decrypted.
+`CLAD_SECURE_COOKIES=1`, (5) set `CLAD_SIGNUP=closed` once everyone has an account, (6) set `CLAD_PUBLIC_URL` to the
+https address, and each user connects the Designer from Settings. The stack sets `CLAD_TRUST_LOOPBACK=0`, so the `clad`
+CLI inside the container needs the service token (it reads `/data/service.token` automatically).
+
+**Upgrading from a version with the built-in API designer:** on first start the database drops the assistant choice and
+the stored API keys (`api_key` columns; the file is vacuumed). `data/secret.key`, which encrypted those keys, is not
+deleted: remove it yourself if you like. Database backups made before the upgrade still contain the encrypted keys.
+`CLAD_SECRET_KEY` and `ANTHROPIC_API_KEY` are no longer used.
 
 ## Configuration
 | Variable | Default | Meaning |
@@ -225,9 +231,9 @@ encryption key out of the volume; back it up, because without it stored API keys
 | `CLAD_MAX_OUTPUT_MB` | `200` | Largest file a build may leave in its output directory |
 | `CLAD_URL` | `http://127.0.0.1:8801` | Server the CLI talks to |
 | `CLAD_PUBLIC_URL` | unset | Public base URL of this server (e.g. `https://clad.example.com`). The server reports it in `/healthz`; the CLI uses it for printed links (its own `CLAD_PUBLIC_URL` wins, else the server's, else `CLAD_URL`). Also the https origin users need to connect their own Claude from other computers |
-| `CLAD_CLAUDE_TRANSCRIPTS` | unset | Directory of Claude Code session transcripts. Together with `CLAD_RESIDENT_SESSION` (session id) or `CLAD_RESIDENT_SESSION_FILE` (file holding the id) it turns on token accounting for the resident Claude; otherwise tokens are null |
+| `CLAD_CLAUDE_TRANSCRIPTS` | unset | Directory of Claude Code session transcripts. Together with `CLAD_RESIDENT_SESSION` (session id) or `CLAD_RESIDENT_SESSION_FILE` (file holding the id) it turns on token accounting for the Claude Code session on this server; otherwise tokens are null |
 | `CLAD_CCX` | `ccx` on PATH | CalculiX solver binary for simulations (Docker image: `/usr/bin/ccx`; Debian/Ubuntu: `apt-get install calculix-ccx`) |
-| `CLAD_SIM_WAIT` | `240` | Seconds the designer's `sim_run` tool waits for a run (queue included) before answering "still running" |
+| `CLAD_SIM_WAIT` | `240` | Seconds the Designer's `sim_run` tool waits for a run (queue included) before answering "still running" |
 | `CLAD_SIM_IMPROVE` | `1` | `0` switches the improvement loop off (no `sim_improve` tool, no rounds in the window); vibration studies keep working. Read at start |
 | `CLAD_SIM_MEM_MB` / `CLAD_SIM_TIMEOUT` / `CLAD_SIM_MAX_DOF` | `3072` / `600` / `400000` | Memory limit (MB), time limit (s) and largest mesh (degrees of freedom) of a simulation run |
 | `CLAD_GEN_MEM_MB` / `CLAD_GEN_TIMEOUT` | `2560` / `1800` | Memory limit (MB) and time limit (s per stage) of a generative design run |
@@ -238,33 +244,20 @@ encryption key out of the volume; back it up, because without it stored API keys
 | `CLAD_TOKEN` | `<data>/service.token` | Bearer token the `clad` CLI sends |
 | `CLAD_MCP_ORIGINS` | none | Further allowed origins for that sign-in, comma separated |
 | `CLAD_MCP_ACCESS_TTL` | `3600` | Lifetime of MCP access tokens in seconds (refreshed automatically) |
-| `CLAD_SECRET_KEY` | `<data>/secret.key` | Fernet key that encrypts users' API keys |
 | `CLAD_SECURE_COOKIES` | unset | `1` adds `Secure` to the session cookie (use behind HTTPS) |
 
-## Accounts, login and the built-in Claude designer
+## Accounts and login
 - **Accounts:** sign up and log in on the web page (`#/signup`, `#/login`). The first account is the admin and takes over
-  the projects that existed before accounts (they keep `assistant = resident`). Users see only their own projects
+  the projects that existed before accounts. Users see only their own projects
   (other people's projects answer 404 everywhere); admins see all. Passwords use scrypt; sessions are random tokens in an
   HttpOnly cookie, stored only as SHA-256 hashes, valid 30 days (sliding). Login is limited to 10 failures per email and per
   IP per 15 minutes.
-- **Connect Claude:** either connect your own Claude on your subscription (see "Connect your own Claude" above), or, for the
-  built-in designer, add your own **Anthropic Console API key** in Settings (API calls are billed to the Console; Max/Team subscribers can claim their plan's monthly API credits into a Console organization, see
-  https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers). Keys are encrypted at rest (Fernet), checked
-  once with a free `models.list` call, never sent to the browser or logged, and not in the environment of build processes.
-  The model is a per-user setting: Opus 5.5 (default), Sonnet 5.5 or Haiku 5.5.
 - **New project:** import a STEP file, or describe the part (a prompt plus up to 6 PNG/JPEG/WebP/GIF pictures of 5 MB
-  each, by drop, paste or picker). The built-in designer (`server/designer.py`) then builds it with build123d through the
-  normal sandboxed build pipeline, replies in the chat, answers comments and can look at pictures. Per project one run at a
-  time, at most 4 at once; token usage of the last 30 days is shown in Settings.
-  Its tools build, group and measure parts, run simulations, search, measure and add library components, list, add, move,
-  rotate, rename and remove assembly instances, run the interference check, measure across instances, set mates, ground
-  instances, ask you questions, reply to comments and name the project.
-- **Resident Claude / CLI:** the `clad` CLI and other tools on the same host keep working via loopback requests, or the bearer token in
-  `data/service.token` (CLI: `CLAD_TOKEN` or the file), act as admin. `clad wait` and `clad inbox` only see projects with
-  `assistant = resident`. The resident Claude runs on the host owner's own subscription, so it is **admin-only**: admins choose
-  it (default), their own connected Claude or the built-in designer in Settings, in the New project dialog and per project
-  (project "..." menu); other users choose between their own connected Claude and the built-in designer. Resident projects created from a prompt need no API key, and `clad inbox`
-  prints `    image: <path>` lines for attached images.
+  each, by drop, paste or picker). The prompt and pictures become the first chat message, which the Designer picks up
+  when it is connected.
+- **CLI:** the `clad` CLI and other tools on the same host work via loopback requests, or the bearer token in
+  `data/service.token` (CLI: `CLAD_TOKEN` or the file), and act as admin. `clad wait` and `clad inbox` only see projects
+  owned by an admin or without an owner. `clad inbox` prints `    image: <path>` lines for attached images.
 - **Tests:** `uv pip install -r requirements-dev.txt` then `.venv/bin/python -m pytest tests` (no real API calls).
 
 ## Build sandbox and deleting projects
@@ -273,26 +266,26 @@ Every build, STEP import and measurement runs user code or parses user files in 
 `no_new_privs`, **Landlock** (read-only allow-list of Python, the venv, system libraries and `server/`; read-write only the
 build's own directory; no TCP bind/connect; no signals or abstract unix sockets outside the sandbox), **seccomp** (no
 sockets, ptrace, exec, mount, namespaces, bpf, io_uring, ...) and, where `systemd-run --user --scope` works, **cgroup**
-limits (MemoryMax, TasksMax, CPUQuota, RuntimeMaxSec; the whole scope is killed on timeout). The AST check in the designer
+limits (MemoryMax, TasksMax, CPUQuota, RuntimeMaxSec; the whole scope is killed on timeout). The AST check in `server/designer.py`
 is only a friendlier early error. Output directories are scrubbed of symlinks and oversized files after each build.
 Docker: Landlock and seccomp need no privileges, so the compose file is not `privileged`; there is no systemd in the
 container, so cgroup limits fall back to rlimits plus the compose `pids_limit`/memory limit. Docker's default seccomp
 profile must allow the `landlock_*` syscalls (newer engines do); otherwise builds fail closed with "sandbox unavailable".
 
 Projects can be deleted from the "..." menu on a project card or in the project header (type the project name to
-confirm), via `DELETE /api/projects/{ref}` (owner or admin; resident projects admin only) or `clad delete PROJECT --yes`.
+confirm), via `DELETE /api/projects/{ref}` (owner or admin) or `clad delete PROJECT --yes`.
 
 ## Security
 Clad now has accounts (see above). Put it behind HTTPS before exposing it beyond a trusted network (private network or Tailscale).
 Part files are executed as Python. They run in the build sandbox (see "Build sandbox and deleting projects"): no network,
-no files outside the build directory, and limits on time and memory. It fails closed. Code that the built-in designer writes
+no files outside the build directory, and limits on time and memory. It fails closed. Code written through the design tools
 also goes through a best-effort filter (no os/sys/subprocess/file access) first. Docker adds a further layer on shared servers.
 
 ## Roadmap
 Phase 2 (done): 2D section profiles with wall-thickness readout, lasso region selection, version diff (changed `part.py`
 lines and parameters).
 Phase 3 (done): generative design (loads and supports, then topology optimization).
-Phase 4: bring your own Claude (MCP server: done; in-app chat on your own API key: built-in designer).
+Phase 4 (done): bring your own Claude (MCP server).
 See `PLAN.md`.
 
 
@@ -385,7 +378,6 @@ You can see, live, that Claude is working on a part.
   comments, diffs and token totals keep working. Pruned versions are hidden from lists and answer 410 for mesh/files.
   An open comment or draft that has no anchor on a kept version protects its version.
 - Tokens per version (`tokens` in the version JSON, `tokens_total` per part, `clad status PROJECT`, `clad parts`):
-  built-in designer runs attribute the usage since the previous build of the run to each build (trailing usage goes to
-  the last build); for the resident Claude the Claude Code transcript (`CLAD_CLAUDE_TRANSCRIPTS`, `CLAD_RESIDENT_SESSION` or
+  only work by the Claude Code session on this server is counted: its transcript (`CLAD_CLAUDE_TRANSCRIPTS`, `CLAD_RESIDENT_SESSION` or
   `CLAD_RESIDENT_SESSION_FILE`; all three must be set, there are no defaults) is summed over the window from work pickup to the build. It is an approximation when the
-  resident works on several projects at once; without a readable transcript (Docker) the tokens are null.
+  session works on several projects at once; without a readable transcript (Docker) the tokens are null.

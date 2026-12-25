@@ -83,7 +83,7 @@ def chat(appmod, pid, author, text):
 def recent(web, appmod, email, messages):
     """project_overview's recent_chat (without the ids) of a new project with these (author, text) messages."""
     user = account(appmod, email)
-    slug = project(user, email, assistant="own")
+    slug = project(user, email)
     pid = ok(user.get(f"/api/projects/{slug}"))["id"]
     for author, text in messages:
         chat(appmod, pid, author, text)

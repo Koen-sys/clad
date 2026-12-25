@@ -17,7 +17,7 @@ tray.innerHTML = `<div class="ed-hd"><b>Edits</b><span class="ubadge ed-n">0</sp
       <div class="ed-list"></div>
       <div class="ed-empty mute">Nothing collected yet. Select something on the model, describe the change above and press Add to edits.</div>
       <div class="ed-sendbox"><input class="ed-note" placeholder="Anything general?">
-        <button class="primary ed-send" disabled>Send 0 edits to Claude</button><div class="ed-why mute"></div></div></div>
+        <button class="primary ed-send" disabled>Send 0 edits to the Designer</button><div class="ed-why mute"></div></div></div>
     <div class="ed-inprog"></div>
     <div class="ed-hist"></div>
   </div>`;
@@ -60,11 +60,11 @@ function draw() {
 }
 function drawSend() {
   const n = E.drafts.length, ob = openBatches(), b = ob[0];
-  sendBtn.textContent = `Send ${n} edit${n === 1 ? '' : 's'} to Claude`;
+  sendBtn.textContent = `Send ${n} edit${n === 1 ? '' : 's'} to the Designer`;
   sendBtn.disabled = !n || E.busy || !!ob.length;
-  const reason = b ? `Claude is working on batch #${b.id}, ${b.done + (b.asked || 0)} of ${b.total} done` : '';
+  const reason = b ? `The Designer is working on batch #${b.id}, ${b.done + (b.asked || 0)} of ${b.total} done` : '';
   why.textContent = reason; why.hidden = !reason;
-  const now = $('#cnow'); if (now) { now.disabled = !!ob.length; now.title = ob.length ? reason : 'Send only this edit to Claude right away'; }
+  const now = $('#cnow'); if (now) { now.disabled = !!ob.length; now.title = ob.length ? reason : 'Send only this edit to the Designer right away'; }
   tray.querySelector('.ed-sendbox').hidden = !n && !ob.length;
 }
 function drawDrafts() {
@@ -112,17 +112,17 @@ function editState(c) {
   if (c.status === 'addressed' || c.status === 'resolved')
     return { k: 'done', t: c.status === 'resolved' ? 'Resolved' : c.addressed_version ? `Addressed in v${c.addressed_version}` : 'Addressed' };
   const r = [...(c.replies || [])].reverse().find(x => x.author !== 'user');
-  if (r && c.status === 'open') return { k: 'asked', t: 'Claude: ' + r.text };
+  if (r && c.status === 'open') return { k: 'asked', t: 'Designer: ' + r.text };
   if (st && (st.state === 'working' || st.state === 'building') && (st.comment_ids || []).includes(c.id))
     return { k: 'work', t: st.step || 'Working on this' };
-  return { k: 'wait', t: c.seen_by_claude ? 'Seen by Claude, waiting' : 'Waiting for Claude' };
+  return { k: 'wait', t: c.seen_by_claude ? 'Seen by the Designer, waiting' : 'Waiting for the Designer' };
 }
 function rowHtml(c, st) {
   return `<div class="ed-row st-${st.k}" data-id="${c.id}"><span class="num">${c.id}</span>
     <span class="ed-where">${esc(c.part || '')}${c.instance_name ? ' · ' + esc(c.instance_name) : ''}</span>
     <span class="ed-txt">${esc(c.text)}${c.edited ? ' <i class="edmark">(edited)</i>' : ''}</span>
     <span class="ed-st">${esc(st.k === 'work' ? '' : st.t)}</span>
-    ${st.k === 'work' ? `<div class="cwork"><i class="mini"></i>Claude is working on this · ${esc(st.t)}</div>` : ''}
+    ${st.k === 'work' ? `<div class="cwork"><i class="mini"></i>The Designer is working on this · ${esc(st.t)}</div>` : ''}
     ${(c.images || []).length ? `<div class="thumbs ed-imgs">${A().thumbsHtml(c.images)}</div>` : ''}</div>`;
 }
 function paintProgress() {
@@ -138,7 +138,7 @@ function paintProgress() {
         <span class="ed-el mute" data-sent="${b.sent}">${fmtEl(Date.now() / 1000 - b.sent)}</span></div>
       <div class="ed-bar"><i style="width:${pct}%"></i></div>
       <div class="ed-bs"><span>${settled} of ${b.total} done</span><span class="spacer"></span><a href="#" class="ed-stop" title="Stop waiting: the batch counts as finished and you can send again">Stop waiting</a></div>
-      ${stuck ? '<div class="ed-stuck">Claude seems stuck. Stop waiting?</div>' : ''}
+      ${stuck ? '<div class="ed-stuck">The Designer seems stuck. Stop waiting?</div>' : ''}
       <div class="ed-rows">${(b.comments || []).map(c => rowHtml(c, editState(c))).join('')}</div></div>`;
   }).join('');
   inprog.querySelectorAll('.ed-stop').forEach(l => l.onclick = async ev => {
@@ -169,7 +169,7 @@ function histRow(c) {
   return `<div class="ed-hrow"><div class="ed-row st-${st.k}" data-id="${c.id}"><span class="num">${c.id}</span>
       <span class="ed-where">${esc(c.part || '')}${c.instance_name ? ' · ' + esc(c.instance_name) : ''}</span>
       <span class="ed-txt">${esc(c.text)}</span><span class="ed-st">${esc(c.status === 'open' ? 'open' : st.t)}</span></div>
-    ${reps.map(r => `<div class="ed-rep"><b class="${esc(r.author)}">${esc(r.author)}</b> ${esc(r.text)}</div>`).join('')}
+    ${reps.map(r => `<div class="ed-rep"><b class="${esc(r.author)}">${r.author === 'claude' ? 'Designer' : esc(r.author)}</b> ${esc(r.text)}</div>`).join('')}
     <div class="ed-acts">${c.status !== 'resolved' ? `<button data-st="resolved" data-c="${c.id}">${icon('check')} Resolve</button>` : ''}
       ${c.status !== 'open' ? `<button data-st="open" data-c="${c.id}">Reopen</button>` : ''}</div></div>`;
 }

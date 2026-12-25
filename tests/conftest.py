@@ -1,10 +1,9 @@
-"""Test environment: an isolated data dir, the real build pipeline, no real Anthropic calls."""
+"""Test environment: an isolated data dir, the real build pipeline, no model calls."""
 import os
 import shutil
 import sys
 import tempfile
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -36,13 +35,13 @@ def appmod():
 
 @pytest.fixture(scope="session")
 def service(appmod):
-    """Loopback client = the resident Claude / VM Manager (admin without login)."""
+    """Loopback client = the Claude Code session on this server / VM Manager (admin without login)."""
     return TestClient(appmod.app, client=("127.0.0.1", 50001))
 
 
 @pytest.fixture(scope="session")
 def seeded(service):
-    """Old-style data: an unowned resident project with a built part, a comment (with snapshot) and a chat message."""
+    """Old-style data: an unowned (host) project with a built part, a comment (with snapshot) and a chat message."""
     r = service.post("/api/projects", json={"name": "Old Project"})
     assert r.status_code == 201, r.text
     slug = r.json()["slug"]
@@ -78,50 +77,3 @@ def new_user(appmod, email, password="another pass 1"):
 @pytest.fixture(scope="session")
 def second(appmod, admin):
     return new_user(appmod, "second@example.com")
-
-
-class FakeClient:
-    """Stands in for anthropic.Anthropic: scripted responses (or exceptions) for beta.messages.stream."""
-
-    def __init__(self, script, list_error=None):
-        self.script, self.calls, self.list_error = list(script), [], list_error
-        outer = self
-
-        class _Stream:
-            def __init__(s, kw):
-                s.kw = kw
-
-            def __enter__(s):
-                outer.calls.append(s.kw)
-                return s
-
-            def __exit__(s, *a):
-                return False
-
-            def get_final_message(s):
-                item = outer.script.pop(0)
-                if isinstance(item, Exception):
-                    raise item
-                return item
-
-        self.beta = SimpleNamespace(messages=SimpleNamespace(stream=lambda **kw: _Stream(kw)))
-        self.models = SimpleNamespace(list=self._list)
-
-    def _list(self, **kw):
-        if self.list_error:
-            raise self.list_error
-        return []
-
-
-def text_msg(text, stop="end_turn"):
-    return SimpleNamespace(stop_reason=stop, content=[SimpleNamespace(type="text", text=text)],
-                           usage=SimpleNamespace(input_tokens=100, output_tokens=20, cache_read_input_tokens=5,
-                                                 cache_creation_input_tokens=7))
-
-
-def tool_msg(name, inp, tid="toolu_1", text=None):
-    content = ([SimpleNamespace(type="text", text=text)] if text else []) + \
-              [SimpleNamespace(type="tool_use", id=tid, name=name, input=inp)]
-    return SimpleNamespace(stop_reason="tool_use", content=content,
-                           usage=SimpleNamespace(input_tokens=200, output_tokens=50, cache_read_input_tokens=0,
-                                                 cache_creation_input_tokens=0))

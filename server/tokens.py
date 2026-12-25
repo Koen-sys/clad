@@ -1,14 +1,13 @@
 """Token accounting per version (contract 9).
 
-* Built-in designer: server/designer.py registers the run's live usage dict (`run_started`) and ends it
-  (`run_finished`). Each build in the run gets the usage accumulated since the previous build of that run (the model
-  call that produced the build included); usage after the last build (the closing answer) is added to the last build.
-* Resident Claude Code: the session transcript (JSONL, `message.usage` + `timestamp` on assistant lines, main file plus
+* Only the Claude Code session on this server can be counted: its transcript (JSONL, `message.usage` +
+  `timestamp` on assistant lines, main file plus
   `<session>/subagents/*.jsonl`) is summed over the window (work_started, build_finished]. work_started is the start of
   the current work state in server/activity.py, or the end of the previous build of that project, whichever is later.
   This is an approximation: when the resident works on several projects at once, its usage is counted by time, not by
   project. Only numbers and timestamps are read; message contents are never kept or logged.
-  Disabled (tokens = null) when the transcript is missing or unreadable (Docker).
+  Disabled (tokens = null) when the transcript is missing or unreadable (Docker), for work done over MCP and for
+  projects the session does not handle (not a host project).
 * Transcripts are parsed incrementally (file offset per file); lines of the same message id keep the last usage.
 """
 import json
@@ -56,46 +55,6 @@ def sum_tokens(rows):
 
 def _db_vals(t):
     return tuple(t[k] for k in KEYS) if t else (None,) * 4
-
-
-# ------------------------------------------------------------------ built-in designer runs
-_RUN = {}            # project id -> {"tot": live usage dict, "mark": dict, "last": version id | None}
-
-
-def run_started(pid, tot):
-    with _lock:
-        _RUN[pid] = {"tot": tot, "mark": zero(), "last": None}
-
-
-def run_finished(pid, con_factory):
-    """End of a run: usage after the last build goes to that last version."""
-    with _lock:
-        r = _RUN.pop(pid, None)
-    if not r or r["last"] is None:
-        return
-    rest = {k: r["tot"][k] - r["mark"][k] for k in KEYS}
-    if not any(rest.values()):
-        return
-    with con_factory() as con:
-        con.execute("UPDATE versions SET tokens_in=COALESCE(tokens_in,0)+?, tokens_out=COALESCE(tokens_out,0)+?,"
-                    " tokens_cache_read=COALESCE(tokens_cache_read,0)+?, tokens_cache_write=COALESCE(tokens_cache_write,0)+?"
-                    " WHERE id=?", (*[rest[k] for k in KEYS], r["last"]))
-
-
-def _designer_delta(pid):
-    with _lock:
-        r = _RUN.get(pid)
-        if not r:
-            return None
-        d = {k: r["tot"][k] - r["mark"][k] for k in KEYS}
-        r["mark"] = dict(r["tot"])
-        return d
-
-
-def note_version(pid, vid):
-    with _lock:
-        if pid in _RUN:
-            _RUN[pid]["last"] = vid
 
 
 # ------------------------------------------------------------------ resident transcript
@@ -214,14 +173,15 @@ def resident_delta(pid, work_started, now=None):
 
 
 # ------------------------------------------------------------------ entry point for a build
-def for_build(pid, assistant, work_started):
-    """Usage tuple (in, out, cr, cw) for the version being committed, or four Nones."""
+def for_build(pid, project, work_started):
+    """Usage tuple (in, out, cr, cw) for the version being committed, or four Nones. `project`: its row."""
     try:
-        from . import auth
-        if assistant == "own" or (auth.current() or {}).get("mcp"):
-            return (None,) * 4                      # a user's own Claude: its usage is not visible here
-        if assistant == "builtin":
-            return _db_vals(_designer_delta(pid))
+        from . import app, auth
+        if (auth.current() or {}).get("mcp"):
+            return (None,) * 4                      # the owner's Claude over MCP: its usage is not visible here
+        with app.db() as con:
+            if not auth.is_host(con, project):
+                return (None,) * 4
         return _db_vals(resident_delta(pid, work_started))
     except Exception:
         return (None,) * 4

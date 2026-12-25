@@ -5,7 +5,7 @@
 * steps are derived automatically from the requests the `clad` CLI makes (it sends `X-Clad-Agent: claude`),
   from `clad activity` and from the build pipeline (stages parsed from the worker's `@@stage` stdout lines),
 * read receipts (`seen_by_claude_at` on messages and comments),
-* for projects answered by the resident Claude, a job per request that stays "working" until its transcript
+* for host projects (auth.is_host) worked on by the Claude Code session on this server, a job per request that stays "working" until its transcript
   (server/resident.py) says the turn and the subagents are finished (contract 24),
 * GET /api/projects/{ref}/events (Server-Sent Events), GET/POST /api/projects/{ref}/activity,
   GET .../versions/{n}/diff (unified diff of part.py + changed named constants).
@@ -25,7 +25,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from . import resident
+from . import auth, resident
 
 WORK_TTL = float(os.environ.get("CLAD_WORK_TTL", "600"))          # working times out after this many s without a call
 ACK_GRACE = float(os.environ.get("CLAD_ACK_GRACE", "90"))         # after the first `clad say` (the acknowledgment)
@@ -52,7 +52,7 @@ _S = {}                          # project id -> state dict
 _subs = {}                       # project id -> {(loop, queue)}
 _waiting = {}                    # project id (or "*") -> number of `clad wait` calls in flight
 _meta = {}                       # project id -> slug
-_J = {}                          # project id -> job of the current request, resident only (contract 24)
+_J = {}                          # project id -> job of the current request, host session only (contract 24)
 _H = {}                          # project id -> batch hold {"ids": set, "batch_id", "started_at", "touched", "stuck", "step", "part"} (contract 14)
 
 SCHEMA = """
@@ -78,15 +78,30 @@ def migrate(db_path):
         con.close()
 
 
-# ------------------------------------------------------------------ jobs: the resident Claude's current request (contract 24)
-def _resident(pid):
-    """True when the project is answered by the resident Claude and its transcript can be read."""
+# ------------------------------------------------------------------ who works on a project
+def _owner(pid):
+    """(owner id or None, host project?). A missing project is not a host project."""
     try:
         with _app.db() as con:
-            r = con.execute("SELECT assistant FROM projects WHERE id=?", (pid,)).fetchone()
-        return bool(r) and r["assistant"] not in ("builtin", "own") and resident.available()
+            r = con.execute("SELECT owner_id FROM projects WHERE id=?", (pid,)).fetchone()
+            return (r["owner_id"], auth.is_host(con, r)) if r else (None, False)
     except Exception:
-        return False
+        return None, False
+
+
+def _is_host(pid):
+    return _owner(pid)[1]
+
+
+def _over_mcp():
+    """This code runs for an MCP tool call (the owner's Claude), not for the host session."""
+    return bool((auth.current() or {}).get("mcp"))
+
+
+# ------------------------------------------------------------------ jobs: the host session's current request (contract 24)
+def _resident(pid):
+    """True when the host session may handle the project and its transcript can be read."""
+    return _is_host(pid) and resident.available()
 
 
 def _mentions(prompt, pid):
@@ -116,6 +131,8 @@ def _new_job(since, started_at):
 
 def _ensure_job(pid, started_at=None):
     """The open job, or a new one (no title) when the resident is busy right now. None otherwise."""
+    if _over_mcp():                      # MCP work neither opens nor feeds the host session's job
+        return None
     if pid in _J:
         return _J[pid]
     if not _resident(pid):
@@ -136,7 +153,7 @@ def _one_line(text, n=120):
 
 def _pickup(pid, mids, cids):
     """Claude picked up messages/comments: they are the job's current request from now on."""
-    if not (mids or cids) or not _resident(pid):
+    if not (mids or cids) or _over_mcp() or not _resident(pid):
         return
     with _app.db() as con:
         if cids:
@@ -153,20 +170,12 @@ def _pickup(pid, mids, cids):
                  explicit=None, note=None, auto=None, quiet_since=None, last=None)
 
 
-def end_job(pid, text="Done"):
-    """The user or the server ends the work at once (assistant switched). No job: nothing changes."""
-    with _lock:
-        had = _J.pop(pid, None)
-    if had:
-        end_work(pid, text, force=True)
-
-
 def _check_job(pid):
     """Ends the job once a turn has ended after the request and nothing has been busy for SETTLE seconds."""
     job = _J.get(pid)
     if not job:
         return
-    if not _resident(pid):                       # transcript gone or other assistant: the old rules apply again
+    if not _resident(pid):                       # transcript gone or no longer a host project: the old rules apply again
         _J.pop(pid, None)
         return
     snap, now = resident.snapshot(), time.time()
@@ -229,22 +238,15 @@ def _part_info(pid, slug):
     return (r["slug"], r["name"]) if r else (None, None)
 
 
-def _own_owner(pid):
-    """The owner's user id when the project is answered by the user's own Claude (MCP), else None."""
-    try:
-        with _app.db() as con:
-            r = con.execute("SELECT owner_id FROM projects WHERE id=? AND assistant='own'", (pid,)).fetchone()
-        return r["owner_id"] if r else None
-    except Exception:
-        return None
+def _host_waiting(pid):
+    return _waiting.get(pid, 0) + _waiting.get("*", 0) > 0
 
 
 def listening(pid):
-    owner = _own_owner(pid)
-    if owner is not None:                         # only the owner's MCP connection counts, never `clad wait`
-        from . import mcp_server
-        return mcp_server.waiting(owner, pid)
-    return _waiting.get(pid, 0) + _waiting.get("*", 0) > 0
+    """A wait_for_work of the owner's MCP connection, or (host projects only) a `clad wait`."""
+    from . import mcp_server
+    owner, host = _owner(pid)
+    return (owner is not None and mcp_server.waiting(owner, pid)) or (host and _host_waiting(pid))
 
 
 def _expire_locked(pid, st, now):
@@ -350,12 +352,16 @@ def hold_stop(pid, text="Stopped waiting"):
     return bool(had)
 
 
-def _connected(pid):
-    owner = _own_owner(pid)
-    if owner is None:
-        return listening(pid)
+def _mcp_connected(pid):
     from . import mcp_server
-    return mcp_server.connected(owner)
+    owner = _owner(pid)[0]
+    return owner is not None and mcp_server.connected(owner)
+
+
+def _connected(pid):
+    """The owner's MCP connection, or (host projects only) the session on this server. Its presence is never shown
+    on another user's project."""
+    return _mcp_connected(pid) or (_is_host(pid) and (_host_waiting(pid) or _app.presence_json()["connected"]))
 
 
 def state_json(pid):
@@ -391,7 +397,7 @@ def state_json(pid):
             if s != "idle":
                 cids = sorted(set(cids) | set(pend))
             elif h["stuck"]:
-                step_txt = "Claude seems stuck. Stop waiting?"
+                step_txt = "The Designer seems stuck. Stop waiting?"
         mid, request = st["message_id"], None
         if job:
             if s != "building":
@@ -414,7 +420,7 @@ def state_json(pid):
                 "stages": STAGES,
                 "build": ({"num": b["num"], "part": b["part"], "started_at": b["t0"], "elapsed": round(now - b["t0"], 1)}
                           if b and st["state"] == "building" else None),
-                "result": st["result"], "connected": _connected(pid), "now": now, "import": _import_json(pid, now)}
+                "result": st["result"], "connected": _connected(pid), "mcp": _mcp_connected(pid), "now": now, "import": _import_json(pid, now)}
 
 
 def _row_json(r):
@@ -438,7 +444,7 @@ def _insert(pid, kind, text, part=None, ref=None, active=1):
 
 
 def _set_presence(pid, text):
-    if _own_owner(pid) is not None:           # the global presence card is the resident Claude's
+    if _over_mcp() or not _is_host(pid):      # the global presence card is the host session's
         return
     try:
         _app.PRESENCE.update(last_seen=time.time(), activity=text, activity_project=_slug(pid), activity_at=time.time())
@@ -693,7 +699,8 @@ class Build:
         with _app.db() as con:
             con.execute("UPDATE activity SET active=0 WHERE project_id=? AND active=1", (self.pid,))
         try:
-            _app.PRESENCE.update(activity=None, activity_project=None)
+            if _app.PRESENCE.get("activity_project") == _slug(self.pid):
+                _app.PRESENCE.update(activity=None, activity_project=None)
         except Exception:
             pass
         publish(self.pid, "activity", {"step": row, "state": state_json(self.pid)})
@@ -938,6 +945,8 @@ def get_activity(ref: str, since: int = 0):
 @router.post("/api/projects/{ref}/activity")
 def post_activity(ref: str, body: ActivityIn):
     pid = _pid(ref)
+    if (auth.current() or {}).get("service") and not _is_host(pid):      # never the host session's presence there
+        return {"state": state_json(pid)}
     if body.part and not _part_info(pid, body.part)[0]:
         raise HTTPException(404, f"part {body.part!r} not found")
     if body.done or not (body.text or "").strip():
@@ -1039,6 +1048,8 @@ def _after(method, path, query, agent, body, resp, pre):
     pid, part, vrow = pre
     seg = [s for s in path.split("/") if s]
     b = _json(body)
+    if agent and pid is not None and not _is_host(pid):
+        agent = False                    # the CLI on another user's project: no steps, receipts or keep-alive
     if agent and pid is not None:
         hold_touch(pid)                  # any clad call (also from subagents) keeps a batch hold alive
     if path == "/api/wait":
@@ -1064,6 +1075,8 @@ def _after(method, path, query, agent, body, resp, pre):
             for r in con.execute("SELECT id, project_id FROM comments WHERE id IN (%s)" % ",".join("?" * len(ids)), ids) if ids else []:
                 groups.setdefault(r["project_id"], []).append(r["id"])
         for ppid, cids in groups.items():
+            if not _is_host(ppid):
+                continue
             mids, new_c = mark_seen(ppid, comment_ids=cids)
             read_steps(ppid, mids, new_c)
         return

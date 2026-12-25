@@ -72,10 +72,10 @@ def send_batch(ref: str, body: SendIn):
         con.execute("UPDATE comments SET status='open', batch_id=?, updated=? WHERE id IN (%s)" % ",".join("?" * len(ids)),
                     (bid, now, *ids))
         text = f"Sent {len(ids)} edit{'s' if len(ids) != 1 else ''}" + (f"\n{note}" if note else "")
-        # resident Claude is woken by the batch event, not by this message; the built-in designer reads it as context
+        # the Designer gets the batch's comments (a `batch` event / get_work), not this message: it is stored as read
         con.execute("""INSERT INTO messages(project_id, author, text, selections, version_id, read_by_claude, created, batch_id)
                        VALUES(?,?,?,?,?,?,?,?)""",
-                    (p["id"], "user", text, "[]", None, 1 if p["assistant"] in ("resident", "own") else 0, now, bid))
+                    (p["id"], "user", text, "[]", None, 1, now, bid))
         mid = con.execute("SELECT last_insert_rowid()").fetchone()[0]
         msg = _app.message_json(con, con.execute("SELECT * FROM messages WHERE id=?", (mid,)).fetchone())
         res = batch_json(con, con.execute("SELECT * FROM batches WHERE id=?", (bid,)).fetchone())
@@ -129,11 +129,11 @@ def get_batch(ref: str, bid: int):
         return batch_json(con, b)
 
 
-def pending_events(con, pid, assistant_resident_sql):
+def pending_events(con, pid, where):
     """One 'batch' event per batch that still has comments Claude has not picked up."""
     q = ("SELECT b.id, b.note, b.project_id, p.slug, COUNT(c.id) AS n FROM batches b JOIN projects p ON p.id=b.project_id "
          "JOIN comments c ON c.batch_id=b.id AND c.status='open' AND c.seen_by_claude=0 "
-         "WHERE p.assistant='resident'" + (" AND b.project_id=?" if pid else "") + " GROUP BY b.id ORDER BY b.id")
+         f"WHERE {where}" + (" AND b.project_id=?" if pid else "") + " GROUP BY b.id ORDER BY b.id")
     ev = []
     for r in con.execute(q, (pid,) if pid else ()).fetchall():
         ids = [x[0] for x in con.execute("SELECT id FROM comments WHERE batch_id=? AND status='open' AND seen_by_claude=0 ORDER BY id",
