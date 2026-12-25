@@ -81,7 +81,10 @@ aside section{padding:14px;border-bottom:1px solid var(--line)}
 .kvform{display:grid;grid-template-columns:auto 1fr;gap:4px 8px;margin-top:8px;font-size:12px;align-items:center}
 .kvform input{width:100%;padding:2px 6px}.kvform button{grid-column:1/3}
 #center{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
-#toolbar{flex:none;max-height:30vh;overflow:auto;display:flex;flex-wrap:wrap;gap:10px;padding:8px 10px;background:var(--panel);border-bottom:1px solid var(--line)}
+/* one bar: tools left, assembly export top right; too narrow for both, the export takes its own row above (wrap-reverse, so flex-end is the top) */
+#bars{flex:none;display:flex;flex-wrap:wrap-reverse;align-items:flex-end;background:var(--panel);border-bottom:1px solid var(--line)}
+#bars:not(:has(>:not([hidden]))){display:none}
+#toolbar{flex:1 1 min-content;min-width:0;max-height:30vh;overflow:auto;display:flex;flex-wrap:wrap;gap:10px;padding:8px 10px}
 .seg{display:flex;gap:4px;align-items:center}
 .seg button{padding:3px 10px;font-size:13px;border-radius:0;margin-left:-1px;border-color:var(--line)}
 .seg button:first-child{border-radius:6px 0 0 6px;margin-left:0}.seg button:last-child{border-radius:0 6px 6px 0}.seg button:only-child{border-radius:6px}
@@ -181,9 +184,9 @@ body.lassoing{user-select:none}
 /* ---- plates, parts, import */
 [hidden]{display:none!important}
 #lp-asm,#lp-part{display:block}
-#asmbar{flex:none;display:flex;gap:10px;align-items:center;padding:6px 10px;background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:wrap;font-size:13px}
+#asmbar{flex:none;display:flex;gap:10px;align-items:center;min-height:43px;margin-left:auto;padding:8px 10px;font-size:13px}   /* 43px: padding + a toolbar button, so centres line up */
 #asmbar label{display:inline-flex;gap:6px;align-items:center}#asmbar input[type=range]{width:130px}
-#asmbar .dl{display:inline-flex;gap:8px}
+#asmbar .dl{display:inline-flex;gap:8px;margin-top:0}
 #icheck{list-style:none;margin:0;padding:0;font-size:13px}#icheck li{padding:4px 0;cursor:pointer}
 #icheck .lvl{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
 .lvl.error{background:var(--err)}.lvl.warn{background:var(--warn)}.lvl.ok{background:var(--ok)}
