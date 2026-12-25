@@ -450,7 +450,11 @@ with sync_playwright() as p:
 
     text = lambda want: pg.wait_for_function(f"document.querySelector('#presence').textContent === {json.dumps(want)}", timeout=20000)
     presence(True, activity="Old news")
-    text("Designer connected")
+    text("Designer connected")              # the real status can read the same: wait for the answered one
+    try:
+        pg.wait_for_function("document.querySelector('#presence').title === 'Listening for messages'", timeout=20000)
+    except Exception:
+        pass                                # the check below reports it
     check("connected: short, details in the tooltip", pg.locator("#presence a").count() == 0 and pg.locator("#presence").bounding_box()["height"] < 30
           and pg.get_attribute("#presence", "title") == "Listening for messages")
     presence(True, waiting=False, activity="Widening the base")
