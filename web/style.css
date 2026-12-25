@@ -287,5 +287,5 @@ html.app .brand{font-size:0;letter-spacing:0;gap:0;padding:5px;margin-left:-5px;
 html.app .brand:hover{color:var(--acc)}
 html.app .brand img{display:none}
 html.app .brand .ic{display:block;width:18px;height:18px}
-html.app body:has(#home:not([hidden])) #top{height:auto;padding:4px 16px 0;border-bottom:0;background:none}
+html.app body:has(#home:not([hidden])) #top{height:auto;padding:4px 16px 0;border-bottom:0;background:var(--panel)}
 html.app body:has(#home:not([hidden])) .brand{display:none}

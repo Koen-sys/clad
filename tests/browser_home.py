@@ -439,6 +439,8 @@ with sync_playwright() as p:
     pg.keyboard.press("Enter")
     pg.wait_for_function("!document.querySelector('.hdel')")
     left = [x["slug"] for x in api(f"/api/projects/{rig}")["parts"]]
+    try: pg.wait_for_selector(".selbar", state="detached", timeout=10000)      # the dialog closes before the list is loaded again
+    except Exception: pass
     check("both deleted, selection gone", "arm" not in left and "spare" not in left and pg.locator(".selbar").count() == 0, left)
 
     print("== status line")

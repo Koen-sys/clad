@@ -87,7 +87,7 @@ HEADER = '''() => {
   const seen = e => !!e && e.getBoundingClientRect().width > 0, a = document.querySelector('#top .brand'), top = document.querySelector('#top');
   return { logos: [...document.querySelectorAll('img[src="/logo.png"]')].filter(seen).length, brand: seen(a),
     name: seen(a) && parseFloat(getComputedStyle(a).fontSize) > 0, home: seen(a?.querySelector('svg')), title: a.getAttribute('title'),
-    label: a.getAttribute('aria-label'), line: getComputedStyle(top).borderBottomWidth, bg: getComputedStyle(top).backgroundColor, height: top.offsetHeight };
+    label: a.getAttribute('aria-label'), line: getComputedStyle(top).borderBottomWidth, bg: getComputedStyle(top).backgroundColor, bar: getComputedStyle(document.querySelector('.hbar') || top).backgroundColor, height: top.offsetHeight };
 }'''
 PAGES = {"project": "/#/{p}/assembly", "sim": "/sim.html#/{p}/{sim}", "gen": "/gen.html#/{p}/{gen}", "print": "/print.html#/{p}", "render": "/render.html#/{p}"}
 
@@ -440,7 +440,7 @@ def app_window(b, pg, home):
     pg.goto(home + "/#/"); pg.wait_for_selector("#projlist [data-key]")
     h = header(pg)
     check("app, project list: no logo, name or home icon", h["logos"] == 0 and not h["brand"], h)
-    check("app, project list: the bar blends into the page and is low", h["line"] == "0px" and h["bg"] == "rgba(0, 0, 0, 0)" and h["height"] <= 36, h)
+    check("app, project list: the bar is one surface with the page's own bar and is low", h["line"] == "0px" and h["bg"] == h["bar"] and h["height"] <= 36, h)
     pg.click("#usermenu .umbtn")
     check("app, project list: the account menu opens", pg.is_visible("#usermenu .umenu"))
     pg.screenshot(path=str(OUT / "desktop-app-list.png"))
@@ -492,7 +492,7 @@ def through_the_program(p, program):
             for pg in b.contexts[0].pages:
                 if pg.url.endswith(end):
                     return pg
-            b.contexts[0].pages[0].wait_for_timeout(200) if b.contexts[0].pages else time.sleep(0.2)
+            time.sleep(0.2); b.contexts[0].cookies()      # a call to the browser, so that Playwright notices new windows
         return None
 
     def quit_(b):
