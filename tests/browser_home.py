@@ -59,7 +59,8 @@ def part(slug, name):
 
 
 def watch(pg):
-    pg.on("pageerror", lambda e: errs.append(str(e)))
+    pg.on("response", lambda r: r.status >= 400 and r.status not in (401, 409) and print(f"     http {r.status} {r.url} (page at {pg.url})"))
+    pg.on("pageerror", lambda e: errs.append(f"{e}\n{e.stack}"))
     pg.on("console", lambda m: m.type == "error" and not re.search(r"status of (401|409)", m.text) and errs.append(m.text))
 
 
@@ -216,12 +217,13 @@ with sync_playwright() as p:
     pg.wait_for_selector(".tile")
     pg.hover(f'#projlist a[data-key="{rig}"]')
     pg.click(f'#projlist a[data-key="{rig}"] .pmore')
-    pg.wait_for_selector(".pmenu [data-render]")
-    check("project menu: Render and Delete", pg.locator(".pmenu button").all_inner_texts() == ["Render", "Delete project…"], pg.locator(".pmenu button").all_inner_texts())
+    pg.wait_for_selector(".pmenu button")
+    pg.wait_for_timeout(300)
+    check("project menu: Delete, no Render", pg.locator(".pmenu button").all_inner_texts() == ["Delete project…"], pg.locator(".pmenu button").all_inner_texts())
     pg.keyboard.press("Escape")
     check("Esc closes it", pg.locator(".pmenu").count() == 0)
     pg.click(f'#projlist a[data-key="{single}"]', button="right")
-    check("right-click opens the same menu", pg.locator(".pmenu").count() == 1 and pg.locator(".pmenu [data-render]").count() == 1)
+    check("right-click opens the same menu", pg.locator(".pmenu button").all_inner_texts() == ["Delete project…"])
     pg.keyboard.press("Escape")
 
     print("== renaming the project")
@@ -284,6 +286,7 @@ with sync_playwright() as p:
     pg.wait_for_function("window.CLAD && CLAD.S.selection.length === 2", timeout=60000)
     check("Show in assembly selects its instances", pg.evaluate("location.hash") == f"#/{rig}/assembly"
           and pg.evaluate("CLAD.S.selection.every(s => CLAD.S.project.assembly.instances.find(i => i.id === s.inst).part === 'pin')"))
+    check("its category is unfolded in the parts panel", pg.is_visible('#partslist .ggroup:has([data-grp="Drive"]) .gbody .point'))
     pg.goto(f"{BASE}/#/")
     pg.wait_for_selector(".tile")
 

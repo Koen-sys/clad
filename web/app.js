@@ -664,7 +664,10 @@ async function route() {
   if (!slug) return showHome();
   $('#home').hidden = true; $('#proj').hidden = false; resize();
   const sameProject = S.project?.slug === slug;
-  try { S.project = await api(`/api/projects/${slug}`); } catch { return showHome(); }
+  const left = () => location.hash.replace(/^#\/?/, '').split('/').filter(Boolean)[0] !== slug;      // went elsewhere meanwhile
+  let project; try { project = await api(`/api/projects/${slug}`); } catch { return left() ? undefined : showHome(); }
+  if (left()) return;
+  S.project = project;
   if (!sameProject) { S.part = null; S.selInst = null; S.asm = null; S.versionId = null; S.mesh = null; S.check = null; S.selection = []; gUser.clear(); }
   pollChat();
   const kind = seg[1];
@@ -695,7 +698,9 @@ async function showPart(ps, vparam, sameProject) {
   $('#tab-comments').hidden = C.tab !== 'comments'; $('[data-tab=comments]').hidden = false;
   $('#hint').textContent = HINT_PART;
   const samePart = S.part?.slug === ps.slug && sameProject;
-  S.part = await api(`/api/projects/${S.project.slug}/parts/${ps.slug}`);
+  const part = await api(`/api/projects/${S.project.slug}/parts/${ps.slug}`);
+  if (S.view !== 'part') return;                   // back on the start page meanwhile
+  S.part = part;
   setCrumb(S.part.name);
   const vs = S.part.versions;
   if (!vs.length) {
@@ -710,6 +715,7 @@ async function showPart(ps, vparam, sameProject) {
     const keepCam = samePart && S.mesh;
     S.versionId = ver.id;
     const [meta, mesh] = await Promise.all([api(`/api/versions/${ver.id}`), import('./meshload.js').then(m => m.loadMesh(`/api/versions/${ver.id}/mesh`, () => api(`/api/versions/${ver.id}/mesh`)))]);
+    if (S.view !== 'part') { S.versionId = null; return; }
     S.version = meta; S.mesh = mesh; S.selection = []; S.hover = null; S.highlightCheck = null; S.focusComment = null;
     buildScene(mesh, meta.report); renderChips();
     if (!keepCam) { setView('iso'); if (S.section.on) { section.forget(); section.setOn(true); } }
@@ -732,8 +738,8 @@ function selectPending() {
   if (!want || want.slug !== S.project.slug) return;
   const ids = S.project.assembly.instances.filter(i => i.part === want.part).map(i => i.id);
   if (!ids.length) return;
-  S.selection = ids.map(id => ({ kind: 'part', inst: id })); S.selInst = ids[0];
-  renderPartsList(); renderChips(); paint();
+  S.selection = ids.map(id => ({ kind: 'part', inst: id }));
+  followSel(ids[0]); renderChips(); paint();       // followSel: the category unfolds, the row is scrolled to, the triad is placed
 }
 
 // ---------------------------------------------------------------- presence

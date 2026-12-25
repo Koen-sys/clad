@@ -1,8 +1,7 @@
 // The start page: projects on the left, the selected project's parts on the right, one search over everything.
 // app.js calls CladHome.show() (route "#/"), .poll() (with its presence poll) and .presence(). The page is rendered to
 // HTML strings and morphed into the live DOM, so a poll only touches what changed: focus, scroll, typed text, open
-// menus and pictures stay. Project rows stay `a.card.proj` with a `.pmore` button: deleteproject.js and renderentry.js
-// hang their menu on those.
+// menus and pictures stay. Project rows stay `a.card.proj` with a `.pmore` button: deleteproject.js hangs its menu on those.
 import { icon } from './icons.js';
 
 const $ = (s, r = document) => r.querySelector(s);

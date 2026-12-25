@@ -69,7 +69,7 @@ function rowMenu(at, row) {
   const { slug, name } = rowInfo(row);
   openMenu(at, slug, name, { fromProject: false });
   const m = menu, from = row.querySelector('.pmore');
-  setTimeout(() => m.querySelector('button')?.focus());             // after renderentry.js has added its item
+  setTimeout(() => m.querySelector('button')?.focus());
   m.addEventListener('keydown', e => {
     const items = [...m.querySelectorAll('button')], i = items.indexOf(document.activeElement);
     const to = { ArrowDown: i + 1, ArrowUp: i - 1 }[e.key];

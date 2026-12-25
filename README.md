@@ -39,7 +39,7 @@ and builds a new version. Comments stay attached to the right geometry across ve
 - **Start page data:** project thumbnails, `last_activity` ordering. See `docs/CONTRACT-1b.md` for the API.
 
 ## Start page
-Projects on the left (most recently active first; "..." or right-click for Render and Delete), the selected project on the
+Projects on the left (most recently active first; "..." or right-click to delete), the selected project on the
 right: assembly picture, rename, and every part with its picture, size and use in the assembly, in the groups of the parts
 tree. Filter parts (not in assembly, open edits, failed build, library), search all projects and parts (`/`), and per part
 ("..." or right-click) open, show in assembly, rename, add to assembly, download STEP/STL, print or delete. Ctrl/Shift-click
