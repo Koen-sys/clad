@@ -22,7 +22,6 @@ pub const ASSET: &str = if cfg!(windows) {
 const MANIFEST: &str = "clad-desktop.manifest";
 const HEADER: &str = "clad-desktop manifest 1";
 const MAX_PROGRAM: u64 = 64 << 20;
-const DAY: u64 = 24 * 60 * 60;
 const OFF: &str = "Updating is off: this build has no update repository and key.";
 
 struct Source {
@@ -190,24 +189,16 @@ fn swap(new: &Path, current: &Path, old: &Path, runs: impl Fn(&Path) -> bool) ->
     Ok(())
 }
 
-fn update(source: &Source, base: &Path, exe: &Path) -> Result<String, String> {
-    let lock = File::options()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(base.join("update.lock"));
-    let lock = lock.map_err(|e| format!("could not lock: {e}"))?;
-    if lock.try_lock().is_err() {
-        return Ok("Another update check is running.".into());
-    }
-    let agent = agent();
+/// The newest release, from its manifest once the signature is checked, and the installed version if that one is older.
+/// Reads nothing else from the release and changes nothing.
+fn latest(source: &Source, agent: &ureq::Agent, exe: &Path) -> Result<(Release, Version, bool), String> {
     let manifest = get_small(
-        &agent,
+        agent,
         &format!("{}/latest/download/{MANIFEST}", source.releases),
         16 * 1024,
     )?;
     let signed = get_small(
-        &agent,
+        agent,
         &format!("{}/latest/download/{MANIFEST}.sig", source.releases),
         64,
     )?;
@@ -216,8 +207,30 @@ fn update(source: &Source, base: &Path, exe: &Path) -> Result<String, String> {
         .map_err(|_| "the release is not signed with the right key: refused")?;
     let release = parse(&manifest)?;
     let current = version::of(exe).ok_or("the installed program does not say its version")?;
-    if !release.version.pre.is_empty() || release.version <= current {
-        return Ok(format!("Clad desktop {current} is up to date."));
+    let newer = release.version.pre.is_empty() && release.version > current;
+    Ok((release, current, newer))
+}
+
+enum Done {
+    Updated(Version),
+    UpToDate(Version),
+    Busy,
+}
+
+fn update(source: &Source, base: &Path, exe: &Path) -> Result<Done, String> {
+    let lock = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(base.join("update.lock"));
+    let lock = lock.map_err(|e| format!("could not lock: {e}"))?;
+    if lock.try_lock().is_err() {
+        return Ok(Done::Busy);
+    }
+    let agent = agent();
+    let (release, current, newer) = latest(source, &agent, exe)?;
+    if !newer {
+        return Ok(Done::UpToDate(current));
     }
 
     let new: PathBuf = exe.with_extension("new");
@@ -234,7 +247,7 @@ fn update(source: &Source, base: &Path, exe: &Path) -> Result<String, String> {
         })
         .and_then(|()| swap(&new, exe, &exe.with_extension("old"), runs));
     let _ = fs::remove_file(&new);
-    result.map(|()| format!("Updated to Clad desktop {}: used from the next start.", release.version))
+    result.map(|()| Done::Updated(release.version))
 }
 
 pub fn check_now() -> Result<String, String> {
@@ -243,25 +256,36 @@ pub fn check_now() -> Result<String, String> {
     if !exe.exists() {
         return Err("Clad desktop is not installed: run it with --install first.".into());
     }
-    update(&source, &paths::base()?, &exe).map_err(|e| format!("Update check: {e}."))
+    match update(&source, &paths::base()?, &exe).map_err(|e| format!("Update check: {e}."))? {
+        Done::Updated(v) => Ok(format!("Updated to Clad desktop {v}: used from the next start.")),
+        Done::UpToDate(v) => Ok(format!("Clad desktop {v} is up to date.")),
+        Done::Busy => Ok("Another update check is running.".into()),
+    }
 }
 
-/// After the browser is started: at most once a day, and silent whatever happens.
-pub fn daily() {
-    let (Some(source), Ok(base), Ok(exe)) = (source(), paths::base(), paths::installed_exe()) else {
-        return;
-    };
-    let stamp = base.join("last-check");
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let last: u64 = fs::read_to_string(&stamp)
-        .ok()
-        .and_then(|s| s.trim().parse().ok())
-        .unwrap_or(0);
-    // (a stamp from the future means the clock was changed)
-    if (last..last.saturating_add(DAY)).contains(&now) || fs::write(&stamp, now.to_string()).is_err() {
-        return;
+/// A newer release to ask the user about.
+pub struct Offer {
+    pub new: Version,
+    pub old: Version,
+}
+
+/// Looks only: None if there is nothing newer, updating is off, or anything at all goes wrong.
+pub fn available() -> Option<Offer> {
+    let (source, exe) = (source()?, paths::installed_exe().ok()?);
+    let (release, old, newer) = latest(&source, &agent(), &exe).ok()?;
+    newer.then_some(Offer {
+        new: release.version,
+        old,
+    })
+}
+
+/// The user said Update.
+pub fn install() -> Result<(), String> {
+    let source = source().ok_or(OFF)?;
+    match update(&source, &paths::base()?, &paths::installed_exe()?)? {
+        Done::Updated(_) | Done::UpToDate(_) => Ok(()),
+        Done::Busy => Err("another update is running".into()),
     }
-    let _ = update(&source, &base, &exe);
 }
 
 #[cfg(test)]

@@ -354,6 +354,10 @@ async function save() {                    // resolves when the newest edit is s
   await S.saving; S.saving = null; renderRunButton();
   return ok;
 }
+window.cladLeave = async () => {          // the desktop app, before a header link leaves (appwindow.js): save, or stay
+  while (S.dirty || S.saving) if (!await save()) { toast(`Not saved, so this page stays open. ${$('#toast').textContent}`); return false; }
+  return true;
+};
 const typing = () => { const a = document.activeElement; return !!a && a.matches?.('#stree input') && a.type !== 'checkbox'; };
 let treeStale = false;
 async function absorb(st) {                // adopt the server's canonical study (statuses, problems) without disturbing a focused input

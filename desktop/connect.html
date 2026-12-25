@@ -154,7 +154,7 @@ function connect(text) {
     stop = null;
     if (!origin) { idle(true); show(`Can't reach Clad at ${last}. Check that Clad is running there, or change the address.`, true); field.focus(); return; }
     localStorage.setItem(KEY, origin);
-    location.replace(origin + '/');
+    location.replace(origin + '/?app=1');      // tells Clad that it is in the app (web/appmark.js)
   });
 }
 

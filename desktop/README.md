@@ -2,7 +2,7 @@
 
 A Clad window of its own that connects to the computer running Clad. Everything is computed there; this computer only
 shows it, with your graphics card. One small program that opens an installed Chromium-based browser in app mode with its
-own profile, then exits. Nothing stays running.
+own profile, then exits. Nothing stays running (only while it asks about an update).
 
 You need Chrome, Chromium, Brave, Edge or Vivaldi (Windows: Edge is already there) and a network path to the computer
 that runs Clad (same network, or your own VPN or port forward).
@@ -26,6 +26,9 @@ Start **Clad** and type the address of the computer that runs it, for example `1
 (`192.168.1.20:8801`), a host name or a full `http://` / `https://` address work too. Without a port it tries
 http 8801, https 443, https 8801 and http 80. Then log in as in the browser. Next time it goes straight there.
 
+Print, simulation, generative design and render open in the same window: the project name at the top leads back to where
+you were, the home icon to all projects.
+
 On Linux the window has your desktop's own title bar (the browser's "GTK" appearance). It is set once; if you pick
 another theme in the app's browser settings, yours stays.
 
@@ -36,9 +39,15 @@ own network or through a VPN, or put Clad behind https.
 
 ## Updates
 
-After the window is started the app asks GitHub, at most once a day, for a newer release. An update is only installed if
-its signed description, size and hash are right and the new program runs; it is used from the next start, and the
-previous program is kept next to it (`.old`). Check by hand with `clad-desktop --check-update`.
+When you start the app and there is a newer release, a small window says that a new version is available, with **Update** and
+**Later**. Nothing is downloaded or installed unless you press Update. It is used after you close Clad and open it again. After
+Later (or closing the window) it asks again at the first start at least a day later.
+
+The app looks for a release at most once an hour, after the Clad window is started, and says nothing when you are offline. An
+update is only installed if its signed description, size and hash are right and the new program runs; the previous program is
+kept next to it (`.old`). `clad-desktop --check-update` in a terminal checks and installs at once, without asking.
+
+The small window is a page that the program serves only to this computer (127.0.0.1, a random address) while it is open.
 
 ## "Can't reach Clad"
 

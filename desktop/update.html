@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0B0D10">
+<title>Clad update</title>
+<link rel="icon" type="image/png" href="icon.png">
+<style>
+:root{--bg:#0B0D10;--panel:#1A1D22;--raise:#2E3238;--fg:#E8E1D9;--mute:#9c968f;--line:#3a3f47;--acc:#F4A27C;--acc2:#FF6B3D;--on-acc:#0B0D10;--err:#ff6b6b;
+  --font:'Exo 2',system-ui,-apple-system,"Segoe UI",sans-serif;color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;min-height:100%;font:14px/1.45 var(--font);background:var(--bg);color:var(--fg)}
+main{max-width:380px;margin:0 auto;padding:20px 16px}
+h1{font-size:18px;font-weight:700;margin:0 0 4px;overflow-wrap:anywhere}
+p{margin:8px 0}
+.mute{color:var(--mute)}
+.buttons{display:flex;gap:8px;margin-top:16px}
+button{flex:1;padding:8px 12px;font:inherit;font-weight:600;border-radius:6px;cursor:pointer;color:var(--fg);background:transparent;border:1px solid color-mix(in srgb,var(--fg) 45%,transparent)}
+button:hover{border-color:var(--acc)}
+button.primary{background:var(--acc);border-color:var(--acc);color:var(--on-acc)}
+button.primary:hover{background:var(--acc2);border-color:var(--acc2)}
+button:focus-visible{outline:2px solid color-mix(in srgb,var(--acc) 70%,transparent);outline-offset:1px}
+#msg{margin-top:12px;font-size:13px;overflow-wrap:anywhere;padding:6px 8px;border-radius:6px;background:var(--panel)}
+#msg:empty{display:none}
+#msg.err{color:var(--err);background:color-mix(in srgb,var(--err) 10%,transparent)}
+#bar{height:4px;margin-top:14px;border-radius:2px;background:var(--raise);overflow:hidden}
+#bar i{display:block;width:35%;height:100%;background:var(--acc);animation:run 1.2s ease-in-out infinite}
+@keyframes run{from{transform:translateX(-100%)}to{transform:translateX(290%)}}
+@media (prefers-reduced-motion:reduce){#bar i{width:100%;animation:none}}
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">Clad update</h1>
+  <p id="have" class="mute"></p>
+  <div id="bar" role="progressbar" aria-label="Updating" hidden><i></i></div>
+  <div id="msg" role="status" aria-live="polite"></div>
+  <div class="buttons">
+    <button id="update" class="primary" type="button" hidden>Update</button>
+    <button id="later" type="button" hidden>Later</button>
+  </div>
+</main>
+<script>
+'use strict';
+// The launcher serves this page and ends when it stops asking for the state (see popup.rs).
+const $ = id => document.getElementById(id);
+let state = 'loading', rev = 0;
+
+// A second start is handed to the browser that is already running, which ignores --window-size: size the window from here.
+function fit() {
+  if (innerWidth > 440 || innerHeight > 320) resizeTo(420 + outerWidth - innerWidth, 300 + outerHeight - innerHeight);
+}
+addEventListener('load', fit);
+
+function show(s) {
+  state = s.state; rev = s.rev;
+  $('title').textContent = `Clad ${s.new} is available`;
+  $('have').textContent = `You have ${s.old}`;
+  const ask = state === 'ask', error = state === 'error', done = state === 'done';
+  $('bar').hidden = state !== 'working';
+  $('update').hidden = !(ask || error);
+  $('later').hidden = state === 'working';
+  $('update').textContent = error ? 'Retry' : 'Update';
+  $('later').textContent = done ? 'Close' : 'Later';
+  $('msg').className = error ? 'err' : '';
+  $('msg').textContent = state === 'working' ? 'Downloading and checking the update ...'
+    : done ? 'Updated. Close Clad and open it again to use it.' : error ? s.error : '';
+  if (ask || error) $('update').focus(); else if (done) $('later').focus();
+}
+
+// Asking again as soon as an answer is in (no timer): browsers slow timers down in covered windows.
+async function poll() {
+  while (state !== 'done') {
+    try {
+      const s = await (await fetch(`state?seen=${rev}`)).json();
+      if (s.rev !== rev) show(s);
+    } catch {
+      if (state === 'done') return;
+      $('msg').className = 'err'; $('msg').textContent = 'This window has expired. Close it.';
+      $('update').hidden = true; $('bar').hidden = true; $('later').hidden = false; $('later').textContent = 'Close';
+      state = 'done';
+    }
+  }
+}
+
+$('update').addEventListener('click', () => { $('update').hidden = true; fetch('update', { method: 'POST' }).catch(() => {}); });
+$('later').addEventListener('click', async () => {
+  if (state !== 'done') await fetch('later', { method: 'POST' }).catch(() => {});
+  window.close();
+});
+addEventListener('keydown', e => { if (e.key === 'Escape' && !$('later').hidden) $('later').click(); });
+poll();
+</script>
+</body>
+</html>

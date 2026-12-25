@@ -119,6 +119,9 @@ body.renderpage{display:flex;flex-direction:column}
 #playov .ph b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #playov .ph a{color:var(--fg);font-size:13px}
 #playov video,#playov img{display:block;max-width:calc(94vw - 26px);max-height:80vh;min-width:min(480px,80vw);object-fit:contain}
+#playov img.full{width:calc(94vw - 26px);height:80vh;cursor:zoom-in}
+#playov .pv.actual{max-width:calc(94vw - 26px);max-height:80vh;overflow:auto}
+#playov .pv.actual img{width:auto;height:auto;max-width:none;max-height:none;min-width:0;cursor:zoom-out}
 #login-ov{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#0008;z-index:90}
 #login-ov[hidden]{display:none}
 #login-ov>div{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px 26px;max-width:360px}

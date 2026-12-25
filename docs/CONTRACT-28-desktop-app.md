@@ -98,3 +98,26 @@ Found: in GNOME (Wayland) the browser draws a pale title bar with icon + "Clad",
 - Version 1.0.1 in Cargo.toml and Cargo.lock.
 - Tests: extend tests/cli.rs (new profile, existing one keeps its other settings, only once, in use = skipped and tried again, broken file) and
   tests/browser_desktop.py (app window vs normal tab: logo count, home icon goes home, project list, login, sim/gen/render/print headers). Max 20 runs per test.
+
+## 8. Same window, and a popup for updates (user, 2026-12-25: "When pressing buttons like print, it doesnt open in the window itself but opens in a webbrowser tab. Also make it so when an update is available, clad shows a popup asking for an update.")
+Replaces the popups of section 7 and the silent update of section 6. Base: branch desktop-app = origin/main 8e23277. The printer work (contract 29) is only on
+the local main and must not get into this branch.
+- **Same window (web):** in the app window, print, simulation, generative design and render open in the SAME window (`openWindow` in `web/appwindow.js` navigates instead of
+  opening anything). Nothing in the app may open a browser tab or a second window; the render window's "Open full size" picture links become a full-size view inside
+  the page that closes with Escape and a button. The project name in the header leads back to where the user came from (that part or the assembly), the home icon to all
+  projects. No work is lost: sim.js and gen.js save on `beforeunload` and then ask "leave?"; in the app a header link saves first and then goes, without that question, and
+  stays with a message if saving fails. Running renders, sims and slicing go on and are shown again on return. A normal browser tab behaves exactly as today.
+- **Knowing it is the app:** `display-mode: standalone` may not hold in every browser, so connect.html also marks it (goes to `<origin>/?app=1`; the page remembers it for this
+  profile, removes it from the address, and sets a class on `<html>`). The app look and the same-window rule follow either sign. Older servers ignore the mark. No flash of the double logo.
+- **Update popup (launcher):** at a start, after the browser is started, look for a newer release (at most once an hour; offline = silent). The check reads and verifies the signed
+  manifest only. If there is one, show a small Clad window: "Clad <new> is available", "You have <old>", buttons **Update** and **Later**. Nothing is downloaded or installed
+  without Update. Later or closing it: ask again at the next start that is at least a day later. Update: progress, then "Updated. Close Clad and open it again to use it.", or the error with Retry.
+  The verified install code of section 6 stays as it is. `--check-update` keeps installing at once, from a terminal.
+- How: the launcher serves the popup page itself on 127.0.0.1, a random port, and opens it as an app window of the same browser and profile (small `--window-size`). Every
+  request needs a random token in the path and the exact Host header; answers only what the page needs; changes only by POST with a matching Origin. It ends when the
+  popup is closed (the page polls; no poll for about 15 s = gone), after an answer, or after 30 minutes. No new dependency for the server if a small std one will do.
+  Two starts at once show one popup. Same dark style as connect.html; keyboard, focus and aria-live as there. Works with flatpak and snap browsers (they share the network).
+- Version 1.0.2. README: updates now ask.
+- Tests: cli.rs with the fake release server and a fake browser that records its arguments, then plays the page over HTTP: newer version = popup and nothing installed; Update; Later and
+  the day after; closed; wrong token, Host, Origin; bad signature = no popup; offline; two starts. browser_desktop.py: every tool opens in the same window, no second page
+  appears, ways back, unsaved changes, with and without display-mode, normal tab as before; the popup page in a real window, with pictures. Max 20 runs per test.
