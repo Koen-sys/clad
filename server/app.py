@@ -263,7 +263,6 @@ app.include_router(designer.router)
 app.include_router(usagelimits.router)               # GET /api/claude/limits (contract 25)
 app.router.on_startup.append(sweep_orphans)
 app.router.on_startup.append(lambda: retention.prune_all(db, vdir_row))      # contract 9: once at startup (idempotent)
-app.router.on_startup.append(designer.resume)
 
 
 def slugify(name):
@@ -431,7 +430,7 @@ def project_json(con, p):
     asm = assembly.assembly_json(con, p)
     pthumb = project_thumb_url(con, p, pj, asm) or (thumb["thumbnail"] if thumb else None)
     return {"id": p["id"], "name": p["name"], "slug": p["slug"], "description": p["description"],
-            "assistant": p["assistant"], "name_auto": bool(p["name_auto"]),
+            "host": auth.is_host(con, p), "name_auto": bool(p["name_auto"]),
             "printer": json.loads(p["printer"]), "created": p["created"], "comments": counts,
             "thumbnail": pthumb, "last_activity": last, "unread_for_user": 0,
             "versions": [version_json(v) for v in vers],      # versions of the default part (old API shape)
@@ -483,14 +482,12 @@ class ProjectIn(BaseModel):
     name: str
     description: str = ""
     printer: dict | None = None
-    assistant: str | None = None
 
 
 class ProjectPatch(BaseModel):
     name: str | None = None
     description: str | None = None
     printer: dict | None = None
-    assistant: str | None = None            # resident (admins only) | builtin
 
 
 @app.get("/api/projects")
@@ -510,20 +507,14 @@ def new_project(con, name, description="", printer=None):
     printer = {**DEFAULT_PRINTER, **(printer or {})}
     cur = con.execute("INSERT INTO projects(name, slug, description, printer, created) VALUES(?,?,?,?,?)",
                       (name, slug, description, json.dumps(printer), time.time()))
-    auth.on_project_created(con, cur.lastrowid)       # owner + assistant (builtin for logged-in users, resident for the service)
+    auth.on_project_created(con, cur.lastrowid)       # the owner
     return con.execute("SELECT * FROM projects WHERE id=?", (cur.lastrowid,)).fetchone()
 
 
 @app.post("/api/projects", status_code=201)
 def create_project(body: ProjectIn):
-    if body.assistant is not None:
-        auth.check_assistant(body.assistant, auth.current())
-    tok = auth.request_assistant(body.assistant)
-    try:
-        with db() as con:
-            return project_json(con, new_project(con, body.name, body.description, body.printer))
-    finally:
-        auth.reset_assistant(tok)
+    with db() as con:
+        return project_json(con, new_project(con, body.name, body.description, body.printer))
 
 
 @app.get("/api/projects/{ref}")
@@ -534,16 +525,6 @@ def get_project(ref: str):
 
 @app.patch("/api/projects/{ref}")
 def patch_project(ref: str, body: ProjectPatch):
-    if body.assistant is not None:
-        auth.check_assistant(body.assistant, auth.current())
-        if body.assistant == "own":                     # "your own Claude" is the owner's: there must be one
-            with db() as con:
-                row = project_row(con, ref)
-                if row["owner_id"] is None:
-                    if auth.current_user_id() is None:
-                        raise HTTPException(400, "this project has no owner: a user must switch it in the app")
-                    con.execute("UPDATE projects SET owner_id=? WHERE id=?", (auth.current_user_id(), row["id"]))
-        designer.switch_assistant(ref, body.assistant)
     with db() as con:
         p = project_row(con, ref)
         if body.name is not None:
@@ -717,10 +698,9 @@ def _build_and_commit(body, p, pt, pid, printer, num, out, bt):
         out.rename(fail)
         return JSONResponse({"ok": False, "error": res.get("error"), "log": res.get("log")}, status_code=422)
     bt.stage("anchoring")
-    tok = tokens.for_build(pid, p["assistant"], getattr(bt, "prior_start", None))
+    tok = tokens.for_build(pid, p, getattr(bt, "prior_start", None))
     with db() as con:
         vid, moved = commit_version(con, p, pt, num, body.message, res, body.addresses, body.author, tok=tok)
-    tokens.note_version(pid, vid)
     prune_part_safe(pt["id"])
     sync_work_source(p, pt, body.source)
     bt.done(num, vid, body.message)
@@ -1012,10 +992,10 @@ def clean_group(name):
 
 
 def require_agent(request: Request):
-    """Groups are assigned by the agent (resident Claude through the service token, or the built-in designer) only."""
+    """Groups are assigned by the agent (the host session through the service token, or MCP) only."""
     pr = request.scope.get("clad_principal")
     if pr is not None and not pr.get("service"):
-        raise HTTPException(403, "groups are set by the agent, ask Claude in the chat")
+        raise HTTPException(403, "groups are set by the agent, ask the Designer in the chat")
 
 
 def set_part_groups(con, p, groups):
@@ -1309,15 +1289,8 @@ def _split_flag(split):
 
 
 @app.post("/api/projects/import", status_code=201)
-def import_new_project(file: list[UploadFile] = File(...), name: str | None = Form(None), split: str = Form("true"),
-                       assistant: str | None = Form(None)):
-    if assistant:
-        auth.check_assistant(assistant, auth.current())
-    tok = auth.request_assistant(assistant or None)
-    try:
-        return import_into(None, file, name, _split_flag(split), None)
-    finally:
-        auth.reset_assistant(tok)
+def import_new_project(file: list[UploadFile] = File(...), name: str | None = Form(None), split: str = Form("true")):
+    return import_into(None, file, name, _split_flag(split), None)
 
 
 @app.post("/api/projects/{ref}/import", status_code=201)
@@ -1524,7 +1497,6 @@ def _patch_selections(con, c, body):
 
 @app.patch("/api/comments/{cid}")
 def patch_comment(cid: int, body: CommentPatch):
-    renotify = None
     with db() as con:
         c = con.execute("SELECT * FROM comments WHERE id=?", (cid,)).fetchone()
         if not c:
@@ -1537,7 +1509,6 @@ def patch_comment(cid: int, body: CommentPatch):
             if body.status == "open" and c["status"] in ("addressed", "resolved") and c["author"] == "user":
                 # reopened (contract 14): Claude has to read it again
                 con.execute("UPDATE comments SET seen_by_claude=0, seen_by_claude_at=NULL WHERE id=?", (cid,))
-                renotify = c["project_id"]
         if body.text is not None:
             if body.text != c["text"]:
                 changed = True
@@ -1554,16 +1525,10 @@ def patch_comment(cid: int, body: CommentPatch):
                 raise HTTPException(400, "selections can only be changed on comments written by the user")
             changed = _patch_selections(con, c, body) or changed
         if changed and c["author"] == "user" and c["status"] == "open" and not body.status:
-            # an already-sent comment was edited: Claude has to read it again (inbox / wait / built-in run)
+            # an already-sent comment was edited: Claude has to read it again (inbox / wait / get_work)
             if c["seen_by_claude"]:
                 con.execute("UPDATE comments SET edited=1, seen_by_claude=0, seen_by_claude_at=NULL WHERE id=?", (cid,))
-                renotify = c["project_id"]
         out = comment_json(con, con.execute("SELECT * FROM comments WHERE id=?", (cid,)).fetchone())
-    if renotify:
-        try:
-            designer.notify(renotify)
-        except Exception:
-            logging.getLogger("clad").exception("designer notify failed")
     return out
 
 
@@ -1732,21 +1697,28 @@ def get_message_snapshot(mid: int):
 
 
 def pending_events(project=None):
+    """What `/api/wait` hands the Claude Code session on this server: host projects only (auth.host_sql), never another
+    user's. Messages, comments and batches of a project are also held back while the owner's MCP connection is waiting
+    on it (it gets them then); the print review is not, MCP cannot do it."""
     with db() as con:
         pid = project_row(con, project)["id"] if project else None
+        host = auth.host_sql("p")
+        held = mcp_server.waited_projects(con)
+        free = host + (" AND p.id NOT IN (%s)" % ",".join(str(int(i)) for i in held) if held else "")
         ev = []
         q = ("SELECT m.id, m.text, m.images, m.project_id AS pid, p.slug FROM messages m JOIN projects p ON p.id=m.project_id "
-             "WHERE m.author='user' AND m.read_by_claude=0 AND p.assistant='resident'" + (" AND m.project_id=?" if pid else "") + " ORDER BY m.id")
+             f"WHERE m.author='user' AND m.read_by_claude=0 AND {free}" + (" AND m.project_id=?" if pid else "") + " ORDER BY m.id")
         for r in con.execute(q, (pid,) if pid else ()).fetchall():
             ev.append({"type": "message", "project": r["slug"], "id": r["id"], "text": r["text"],
                        "images": designer.message_image_paths(r["pid"], r["images"])})
         q = ("SELECT c.id, c.text, c.edited, c.images, c.project_id AS pid, p.slug FROM comments c JOIN projects p ON p.id=c.project_id "
-             "WHERE c.author='user' AND c.status='open' AND c.seen_by_claude=0 AND c.batch_id IS NULL AND p.assistant='resident'" + (" AND c.project_id=?" if pid else "") + " ORDER BY c.id")
+             f"WHERE c.author='user' AND c.status='open' AND c.seen_by_claude=0 AND c.batch_id IS NULL AND {free}"
+             + (" AND c.project_id=?" if pid else "") + " ORDER BY c.id")
         for r in con.execute(q, (pid,) if pid else ()).fetchall():
             ev.append({"type": "comment", "project": r["slug"], "id": r["id"], "text": ("(edited) " if r["edited"] else "") + r["text"],
                        "images": commentimages.paths(r["pid"], commentimages.names_of(r))})
-        ev += batches.pending_events(con, pid, None)     # a sent batch is ONE event
-        ev += printagent.pending_events(con, pid)        # a print job waiting for review (contract 23)
+        ev += batches.pending_events(con, pid, free)     # a sent batch is ONE event
+        ev += printagent.pending_events(con, pid, host)  # a print job waiting for review (contract 23)
         return ev
 
 

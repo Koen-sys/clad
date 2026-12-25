@@ -2,12 +2,14 @@
 
 Principals: a logged-in user (session cookie), or the *service* (Authorization: Bearer <data/service.token>, or a
 loopback client without a session cookie unless CLAD_TRUST_LOOPBACK=0). The service acts as admin.
+
+Every project is answered by one assistant, the Designer: the project owner's own Claude over MCP (server/mcp_server.py),
+and for *host projects* (no owner, or an admin's) also the Claude Code session on this server (`clad wait`, service access).
 """
 import asyncio
 import contextvars
 import hashlib
 import hmac
-import json
 import logging
 import os
 import re
@@ -22,14 +24,14 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
 from starlette.responses import JSONResponse
 
-from . import keys
-
 log = logging.getLogger("clad.auth")
+
+# Secrets from the environment must never reach a subprocess: drop what older installs may still set.
+for _name in ("CLAD_SECRET_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
+    os.environ.pop(_name, None)
 
 COOKIE = "clad_session"
 SESSION_DAYS = 30
-MODELS = {"claude-opus-5-5": "Opus 5.5", "claude-sonnet-5-5": "Sonnet 5.5", "claude-haiku-5-5": "Haiku 5.5"}
-DEFAULT_MODEL = "claude-opus-5-5"
 MIN_PASSWORD = 8
 FAIL_LIMIT, FAIL_WINDOW = 10, 15 * 60
 SCRYPT_N, SCRYPT_R, SCRYPT_P = 2 ** 14, 8, 1
@@ -43,17 +45,14 @@ router = APIRouter()
 TABLES = """
 CREATE TABLE IF NOT EXISTS users(
   id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT NOT NULL DEFAULT '',
-  pw_hash TEXT NOT NULL, is_admin INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL,
-  model TEXT NOT NULL DEFAULT 'claude-opus-5-5', api_key_enc TEXT, api_key_hint TEXT, default_assistant TEXT);
+  pw_hash TEXT NOT NULL, is_admin INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions(
   token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   created REAL NOT NULL, expires REAL NOT NULL, user_agent TEXT);
-CREATE TABLE IF NOT EXISTS designer_runs(
-  id INTEGER PRIMARY KEY, user_id INTEGER, project_id INTEGER, model TEXT, iterations INTEGER NOT NULL DEFAULT 0,
-  input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
-  cache_read_tokens INTEGER NOT NULL DEFAULT 0, cache_write_tokens INTEGER NOT NULL DEFAULT 0,
-  status TEXT NOT NULL DEFAULT 'ok', created REAL NOT NULL);
 """
+
+# columns of the removed assistant choice and API key (contract 26); dropping them also erases stored keys
+DROPPED = {"projects": ("assistant",), "users": ("default_assistant", "model", "api_key_enc", "api_key_hint")}
 
 
 # ------------------------------------------------------------------ setup and migration
@@ -79,35 +78,67 @@ def migrate(db_path, data, work, backup_dir):
         pc = _cols(con, "projects")
         if "owner_id" not in pc:
             con.execute("ALTER TABLE projects ADD COLUMN owner_id INTEGER REFERENCES users(id)")
-        if "assistant" not in pc:
-            con.execute("ALTER TABLE projects ADD COLUMN assistant TEXT NOT NULL DEFAULT 'builtin'")
-            con.execute("UPDATE projects SET assistant='resident'")      # everything that existed was made by the resident Claude
         if "name_auto" not in pc:
             con.execute("ALTER TABLE projects ADD COLUMN name_auto INTEGER NOT NULL DEFAULT 0")
-        if "default_assistant" not in _cols(con, "users"):      # contract 7: single nullable column, no backup needed
-            con.execute("ALTER TABLE users ADD COLUMN default_assistant TEXT")
         if "images" not in _cols(con, "messages"):
             con.execute("ALTER TABLE messages ADD COLUMN images TEXT")
         con.execute("CREATE INDEX IF NOT EXISTS ix_projects_owner ON projects(owner_id)")
         con.execute("DELETE FROM sessions WHERE expires < ?", (time.time(),))
         con.execute("COMMIT")
+        _drop_columns(con)
     finally:
         con.close()
+
+
+def _drop_columns(con):
+    """Idempotent. secure_delete and VACUUM so that no stored API key survives in free space of the database file."""
+    todo = [(t, c) for t, cols in DROPPED.items() for c in cols if c in _cols(con, t)]
+    if not todo:
+        return
+    con.execute("PRAGMA secure_delete=ON")
+    con.execute("BEGIN IMMEDIATE")
+    for table, col in todo:
+        con.execute(f"ALTER TABLE {table} DROP COLUMN {col}")
+    con.execute("COMMIT")
+    try:
+        con.execute("VACUUM")                 # also what earlier key changes left behind
+        con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    except sqlite3.OperationalError:
+        log.warning("could not compact the database after dropping the API key columns", exc_info=True)
 
 
 def init(db, db_path, data, work, backup_dir):
     global _db, _data, _service_token
     _db, _data = db, data
     migrate(db_path, data, work, backup_dir)
-    keys.init(data)
     f = data / "service.token"
     if not f.exists():
         try:
-            keys.write_secret_file(f, secrets.token_urlsafe(32))
+            write_secret_file(f, secrets.token_urlsafe(32))
         except FileExistsError:
             pass
     os.chmod(f, 0o600)
     _service_token = f.read_text().strip()
+
+
+def write_secret_file(path, data: str):
+    """Create a file readable only by the owner (0600) without a window where it is world-readable."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(data)
+
+
+# ------------------------------------------------------------------ host projects
+def host_sql(alias="p"):
+    """SQL condition on a projects row: the Claude Code session on this server may handle it (no owner, or an admin's).
+    It runs on the host owner's subscription, so everything it is given must pass this or is_host()."""
+    return f"({alias}.owner_id IS NULL OR {alias}.owner_id IN (SELECT id FROM users WHERE is_admin=1))"
+
+
+def is_host(con, project):
+    """The same condition for a projects row (anything with `owner_id`)."""
+    owner = project["owner_id"]
+    return owner is None or con.execute("SELECT 1 FROM users WHERE id=? AND is_admin=1", (owner,)).fetchone() is not None
 
 
 # ------------------------------------------------------------------ passwords
@@ -161,33 +192,8 @@ def set_cookie(resp, token):
                     secure=os.environ.get("CLAD_SECURE_COOKIES") == "1")
 
 
-ASSISTANTS = ("resident", "builtin", "own")
-
-
-def effective_assistant(is_admin, stored):
-    """Resident mode runs on the VM owner's subscription: admins only. `own` (the user's own Claude over MCP) is for
-    everyone. Otherwise builtin for users, resident for admins."""
-    if stored == "own":
-        return "own"
-    if not is_admin:
-        return "builtin"
-    return "builtin" if stored == "builtin" else "resident"
-
-
 def user_json(u):
-    return {"id": u["id"], "email": u["email"], "name": u["name"], "is_admin": bool(u["is_admin"]),
-            "model": u["model"], "has_api_key": bool(u["api_key_enc"]), "api_key_hint": u["api_key_hint"],
-            "default_assistant": effective_assistant(bool(u["is_admin"]), u["default_assistant"]),
-            "can_use_resident": bool(u["is_admin"])}
-
-
-def check_assistant(value, principal):
-    """Validate an `assistant` value from a request (400 unknown, 403 resident for a non-admin)."""
-    if value not in ASSISTANTS:
-        raise HTTPException(400, "assistant must be 'resident', 'builtin' or 'own'")
-    if value == "resident" and not principal["is_admin"]:
-        raise HTTPException(403, "The resident Claude is only available to admins")
-    return value
+    return {"id": u["id"], "email": u["email"], "name": u["name"], "is_admin": bool(u["is_admin"])}
 
 
 def _principal_from_cookie(token):
@@ -262,31 +268,9 @@ def visible_projects(rows):
     return [r for r in rows if _can(p, r["owner_id"])] if p else []
 
 
-_REQUESTED = contextvars.ContextVar("clad_requested_assistant", default=None)
-
-
-def request_assistant(value):
-    """Set (for the current request context) the assistant a project created next should get; returns a reset token."""
-    return _REQUESTED.set(value)
-
-
-def reset_assistant(token):
-    _REQUESTED.reset(token)
-
-
 def on_project_created(con, pid):
-    """Called by new_project right after the INSERT: owner and assistant by who is asking.
-    A logged-in user gets the requested assistant, else their effective default (admins: resident unless set to builtin)."""
-    uid = current_user_id()
-    if uid is None:
-        con.execute("UPDATE projects SET owner_id=NULL, assistant=? WHERE id=?", (_REQUESTED.get() or "resident", pid))
-    else:
-        u = con.execute("SELECT is_admin, default_assistant FROM users WHERE id=?", (uid,)).fetchone()
-        is_admin = bool(u and u["is_admin"])
-        want = _REQUESTED.get() or effective_assistant(is_admin, u["default_assistant"] if u else None)
-        if want == "resident" and not is_admin:
-            want = "builtin"
-        con.execute("UPDATE projects SET owner_id=?, assistant=? WHERE id=?", (uid, want, pid))
+    """Called by new_project right after the INSERT: the owner is who is asking (nobody for the service)."""
+    con.execute("UPDATE projects SET owner_id=? WHERE id=?", (current_user_id(), pid))
 
 
 def scrub_presence(pres):
@@ -360,8 +344,8 @@ def authorize(principal, method, path):
             if principal["service"] and method not in ("GET", "HEAD") and not path.endswith("/measure"):
                 return 403
             return None
-        if area == "wait" or (area == "presence" and method != "GET"):
-            return None if admin_only else 403
+        if area == "wait" or (area == "presence" and method != "GET"):    # both mark the host session as connected
+            return None if principal["service"] else 403
     return None
 
 
@@ -396,11 +380,8 @@ class AuthMiddleware:
                 return await _json(status, msg)(scope, receive, send)
         token = CURRENT.set(principal)
         scope["clad_principal"] = principal
-        started = {}
-
         async def send2(message):
             if message["type"] == "http.response.start":
-                started["status"] = message["status"]
                 if extended:
                     cookie = _cookie_of(headers)
                     c = (f"{COOKIE}={cookie}; Max-Age={SESSION_DAYS * 86400}; Path=/; HttpOnly; SameSite=lax"
@@ -412,14 +393,6 @@ class AuthMiddleware:
             await self.app(scope, receive, send2)
         finally:
             CURRENT.reset(token)
-        if started.get("status") == 201 and method == "POST":
-            m = re.match(r"^/api/projects/([^/]+)(?:/parts/[^/]+)?/(comments|messages|batches/send)$", path)
-            if m:
-                try:
-                    from . import designer
-                    designer.notify(m.group(1))
-                except Exception:
-                    log.exception("designer notify failed")
 
 
 # ------------------------------------------------------------------ rate limiting
@@ -498,8 +471,8 @@ def signup(body: SignupIn, request: Request, response: Response):
             raise HTTPException(403, "Sign-ups are closed on this server")
         first = con.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0
         try:
-            cur = con.execute("INSERT INTO users(email, name, pw_hash, is_admin, created, model) VALUES(?,?,?,?,?,?)",
-                              (email, name, pw, 1 if first else 0, time.time(), DEFAULT_MODEL))
+            cur = con.execute("INSERT INTO users(email, name, pw_hash, is_admin, created) VALUES(?,?,?,?,?)",
+                              (email, name, pw, 1 if first else 0, time.time()))
         except sqlite3.IntegrityError:
             raise HTTPException(409, "An account with this email already exists")
         uid = cur.lastrowid
@@ -552,11 +525,8 @@ def me(request: Request):
     return require_user(request)["user"]
 
 
-class SettingsIn(BaseModel):
-    api_key: str | None = None
-    model: str | None = None
+class SettingsIn(BaseModel):          # unknown fields from older clients are ignored
     name: str | None = None
-    default_assistant: str | None = None
 
 
 class PasswordIn(BaseModel):
@@ -571,42 +541,9 @@ def _fresh_user(con, uid):
 @router.put("/api/me/settings")
 def put_settings(body: SettingsIn, request: Request):
     p = require_user(request)
-    if body.model is not None and body.model not in MODELS:
-        raise HTTPException(400, "Unknown model")
-    if body.default_assistant is not None:
-        check_assistant(body.default_assistant, p)
-    enc = hint = None
-    if body.api_key is not None:
-        key = body.api_key.strip()
-        try:
-            keys.validate(key)
-        except keys.KeyRejected as ex:
-            raise HTTPException(400, str(ex))
-        enc, hint = keys.encrypt(key), keys.hint(key)
     with _db() as con:
         if body.name is not None:
             con.execute("UPDATE users SET name=? WHERE id=?", ((body.name.strip()[:80] or "User"), p["id"]))
-        if body.model is not None:
-            con.execute("UPDATE users SET model=? WHERE id=?", (body.model, p["id"]))
-        if body.default_assistant is not None:
-            con.execute("UPDATE users SET default_assistant=? WHERE id=?", (body.default_assistant, p["id"]))
-        if enc:
-            con.execute("UPDATE users SET api_key_enc=?, api_key_hint=? WHERE id=?", (enc, hint, p["id"]))
-        out = _fresh_user(con, p["id"])
-    if enc:
-        try:
-            from . import designer
-            designer.resume(p["id"])           # messages that were waiting for a key
-        except Exception:
-            log.exception("designer resume failed")
-    return out
-
-
-@router.delete("/api/me/api_key")
-def delete_key(request: Request):
-    p = require_user(request)
-    with _db() as con:
-        con.execute("UPDATE users SET api_key_enc=NULL, api_key_hint=NULL WHERE id=?", (p["id"],))
         return _fresh_user(con, p["id"])
 
 
@@ -629,15 +566,3 @@ def change_password(body: PasswordIn, request: Request):
         from . import oauth
         oauth.revoke_user(con, p["id"])          # connected apps must sign in again
     return {"ok": True}
-
-
-@router.get("/api/me/usage")
-def usage(request: Request):
-    p = require_user(request)
-    with _db() as con:
-        r = con.execute("""SELECT COUNT(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0),
-                           COALESCE(SUM(cache_read_tokens),0), COALESCE(SUM(cache_write_tokens),0)
-                           FROM designer_runs WHERE user_id=? AND created>?""",
-                        (p["id"], time.time() - 30 * 86400)).fetchone()
-    return {"days": 30, "runs": r[0], "input_tokens": r[1], "output_tokens": r[2],
-            "cache_read_tokens": r[3], "cache_write_tokens": r[4]}

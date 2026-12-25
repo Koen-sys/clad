@@ -1,7 +1,4 @@
-"""Fixes in the built-in designer: numeric project names (a slug that reads as another project's id) and system notices
-pushing the user's messages out of the chat history."""
-import time
-
+"""Numeric project names (a slug that reads as another project's id) with the design tools."""
 import pytest
 
 from conftest import BOX
@@ -64,13 +61,6 @@ def snapshot(appmod, pid):
     return p, rows, files
 
 
-def context(appmod, pid):
-    from server import designer
-    with appmod.db() as con:
-        p = con.execute("SELECT * FROM projects WHERE id=?", (pid,)).fetchone()
-        return designer.build_first_message(con, p, [], [])[-1]["text"]
-
-
 # ---------------------------------------------------------------- numeric project names
 def test_project_row_int_is_an_id_and_str_is_unchanged(appmod, service):
     a, b = pair(appmod, service, "lower")
@@ -121,45 +111,6 @@ def test_designer_tools_stay_in_their_project(appmod, service, order, target):
     text, err = designer.run_tool(mine, "rename_project", {"name": f"Renamed {mine}"})
     assert not err, text
 
-    ctx = context(appmod, mine)
-    assert f"PROJECT 'Renamed {mine}'" in ctx and "PART lid" in ctx and "size = 20" in ctx and "size = 10" not in ctx
-    assert snapshot(appmod, other) == before
-
-
-# ---------------------------------------------------------------- chat history
-def say(appmod, pid, author, texts):
     with appmod.db() as con:
-        for t in texts:
-            con.execute("INSERT INTO messages(project_id, author, text, selections, read_by_claude, created) VALUES(?,?,?,?,?,?)",
-                        (pid, author, t, "[]", 1, time.time()))
-
-
-def chat_lines(appmod, pid):
-    lines = context(appmod, pid).split("\nCHAT ")[1].split("\n")[1:]
-    return [ln for ln in lines if ln.startswith("[")]
-
-
-def test_system_notices_do_not_push_the_chat_out(appmod, service):
-    pid = mk(service, "Notices")[0]
-    say(appmod, pid, "user", ["please make a shelf"])
-    say(appmod, pid, "system", [f"notice {i}" for i in range(30)])
-    assert chat_lines(appmod, pid) == ["[user] please make a shelf"] + [f"[system] notice {i}" for i in range(20, 30)]
-
-
-def test_chat_and_notices_merge_in_order(appmod, service):
-    pid = mk(service, "Merged")[0]
-    want = []
-    for i in range(25):
-        say(appmod, pid, "user" if i % 2 else "claude", [f"m{i}"])
-        say(appmod, pid, "system", [f"n{i}"])
-        if i >= 5:
-            want.append(f"[{'user' if i % 2 else 'claude'}] m{i}")
-        if i >= 15:
-            want.append(f"[system] n{i}")
-    assert chat_lines(appmod, pid) == want
-
-
-def test_chat_without_notices_is_the_last_20(appmod, service):
-    pid = mk(service, "Quiet")[0]
-    say(appmod, pid, "user", [f"m{i}" for i in range(25)])
-    assert chat_lines(appmod, pid) == [f"[user] m{i}" for i in range(5, 25)]
+        assert con.execute("SELECT name FROM projects WHERE id=?", (mine,)).fetchone()[0] == f"Renamed {mine}"
+    assert snapshot(appmod, other) == before

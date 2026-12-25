@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from conftest import BOX, FakeClient, PNG_URL, new_user, text_msg, tool_msg
+from conftest import BOX, PNG_URL, new_user
 
 
 def box(n):
@@ -213,32 +213,3 @@ def test_pruned_tokens_still_counted_in_total(service, appmod, transcripts):
         build(service, slug, n)
     assert nums(service, slug) == [1, 4, 5, 6]
     assert service.get(f"/api/projects/{slug}/parts").json()[0]["tokens_total"]["total"] == 6 * 11
-
-
-# ------------------------------------------------------------------ designer attribution (fake client)
-def test_designer_attribution_split_per_build(appmod, admin, monkeypatch):
-    from server import designer, keys
-    holder = {"client": FakeClient([])}
-    monkeypatch.setattr(keys, "make_client", lambda key: holder["client"])
-    from server import auth
-    saved = dict(auth._FAILS)
-    auth._FAILS.clear()                      # the suite signs up many users from one address
-    u = new_user(appmod, f"tok{int(time.time() * 1000) % 10**9}@example.com")
-    auth._FAILS.update(saved)
-    assert u.put("/api/me/settings", json={"api_key": "sk-ant-api03-" + "z" * 40, "model": "claude-opus-5-5"}).status_code == 200
-    holder["client"] = FakeClient([tool_msg("build_part", {"part": "cube", "code": box(1), "message": "a"}),
-                                   tool_msg("build_part", {"part": "cube", "code": box(2), "message": "b"}, tid="toolu_2"),
-                                   text_msg("Done.")])
-    r = u.post("/api/projects/generate", data={"prompt": "two builds"})
-    assert r.status_code == 201, r.text
-    slug, pid = r.json()["slug"], r.json()["id"]
-    assert designer.wait_idle(pid, 120)
-    vs = u.get(f"/api/projects/{slug}/parts/cube/versions").json()
-    assert [v["num"] for v in vs] == [1, 2]
-    assert all(v["tokens"] and v["tokens"]["total"] > 0 for v in vs)
-    con = sqlite3.connect(appmod.DB_PATH)
-    run = con.execute("SELECT input_tokens, output_tokens, cache_read_tokens, cache_write_tokens FROM designer_runs "
-                      "WHERE project_id=? ORDER BY id DESC LIMIT 1", (pid,)).fetchone()
-    assert sum(run) == sum(v["tokens"]["total"] for v in vs)         # the whole run is attributed, nothing lost
-    part = u.get(f"/api/projects/{slug}/parts/cube").json()
-    assert part["tokens_total"]["total"] == sum(run)

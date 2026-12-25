@@ -1,6 +1,6 @@
 import { icon } from './icons.js';
 // Accounts: session state, login/signup pages, header user menu, route guard.
-// Loaded before app.js; app.js calls CladAccount.handleRoute() / onUnauth() / builtin() (small hooks).
+// Loaded before app.js; app.js calls CladAccount.handleRoute() / onUnauth() (small hooks).
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -31,7 +31,7 @@ A.load = async () => {
     if (A.user) { sessionStorage.removeItem('clad_next'); location.replace(back); return; }
     sessionStorage.setItem('clad_next', back);
   }
-  const home = $('#presence'); if (home) home.hidden = !!A.user && !A.user.is_admin;   // the resident-Claude card is for admins
+  const home = $('#presence'); if (home) home.hidden = !!A.user && !A.user.is_admin;   // the card about the session on this server is for admins
   A.afterLoad?.();
 };
 
@@ -45,8 +45,6 @@ A.renderMenu = () => {
   menu.onclick = e => { if (e.target.dataset.logout !== undefined) A.logout(); else if (e.target.tagName === 'A') menu.hidden = true; };
 };
 addEventListener('click', () => { const m = $('#usermenu .umenu'); if (m) m.hidden = true; });
-
-A.own = () => window.CLAD?.S?.project?.assistant === 'own' && !$('#proj').hidden;   // the user's own Claude (MCP)
 
 A.logout = async () => {
   try { await jfetch('/api/auth/logout', { method: 'POST' }); } catch { /* ignore */ }
@@ -108,12 +106,23 @@ function authPage(kind) {
   };
 }
 
-// One-time banner on the home page after signup when no API key is connected yet.
-A.homeBanner = () => {
-  const wrap = $('#home .home-wrap'); if (!wrap || $('#keybanner')) return;
-  if (!A.user || A.user.has_api_key || !sessionStorage.getItem('clad_banner')) return;
-  const b = document.createElement('div'); b.id = 'keybanner'; b.className = 'acct-banner';
-  b.innerHTML = '<div><b>Connect Claude to get to work.</b> Connect your own Claude subscription (or add an API key) in <a href="#/settings">Settings</a>, then describe a part or import one.</div><button class="linkbtn" title="Dismiss">' + icon('x') + '</button>';
+// Is anything connected that would answer? A Claude app signed in over MCP, or (admins) the session on this server.
+async function connected() {
+  try {
+    if ((await jfetch('/api/me/mcp')).apps.length) return true;
+    return A.user.is_admin && (await jfetch('/api/presence')).connected;
+  } catch { return true; }    // unknown: no banner
+}
+
+// One-time banner on the home page after signup, only while nothing is connected.
+A.homeBanner = async () => {
+  if (!A.user || !sessionStorage.getItem('clad_banner')) return;
+  const done = await connected(), wrap = $('#home .home-wrap'), old = $('#designerbanner');
+  if (done) return old?.remove();
+  if (!wrap || old) return;
+  const b = document.createElement('div'); b.id = 'designerbanner'; b.className = 'acct-banner';
+  b.innerHTML = `<div><b>Connect the Designer to get to work.</b> Connect your own Claude in <a href="#/settings">Settings</a>, then describe a part or import one.${
+    A.user.is_admin ? ' On this server you can also open Claude Code and ask it to watch Clad (<code>clad wait</code>).' : ''}</div><button class="linkbtn" title="Dismiss" aria-label="Dismiss">${icon('x')}</button>`;
   b.querySelector('button').onclick = () => { sessionStorage.removeItem('clad_banner'); b.remove(); };
   wrap.prepend(b);
 };

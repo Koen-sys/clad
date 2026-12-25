@@ -177,7 +177,8 @@ def test_designer_tools(lib, admin, appmod):
     names = {t["name"] for t in designer.TOOLS}
     assert {"library_search", "library_get", "library_measure", "library_add"} <= names
     assert not [n for n in names if n.startswith("library") and n not in ("library_search", "library_get", "library_measure", "library_add")]
-    assert "library(" in designer.SYSTEM_PROMPT
+    from server import mcp_server
+    assert "search the library" in mcp_server.INSTRUCTIONS
     slug = admin.post("/api/projects", json={"name": "Lib Tools"}).json()["slug"]
     pid = admin.get(f"/api/projects/{slug}").json()["id"]
     out, err = designer.run_tool(pid, "library_search", {"query": "nema"})

@@ -321,18 +321,6 @@ def test_ticker_publishes_changes(service, proj, tr, monkeypatch):
     assert sent[-1]["state"] != "working"
 
 
-def test_switching_the_assistant_ends_the_job(service, proj, tr):
-    slug, pid, _ = proj
-    tr.user()
-    ask(service, slug, "go")
-    r = service.patch(f"/api/projects/{slug}", json={"assistant": "builtin"})
-    assert r.status_code == 200, r.text
-    s = state(pid)
-    assert s["request"] is None and s["state"] != "working"
-    activity.step(pid, "later")                                # no job for a project the resident does not answer
-    assert state(pid)["request"] is None
-
-
 def test_without_a_transcript_the_old_rules_apply(service, proj, fast, monkeypatch, tmp_path):
     slug, pid, _ = proj
     monkeypatch.setenv("CLAD_CLAUDE_TRANSCRIPTS", str(tmp_path / "nowhere"))

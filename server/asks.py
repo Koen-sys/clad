@@ -1,4 +1,4 @@
-"""Questions from Claude to the user, asked inside the project's chat (all Clad agents: resident via `clad ask`, built-in via ask_user).
+"""Questions from Claude to the user, asked inside the project's chat (all Clad agents: host session via `clad ask`, MCP via ask_user).
 
 A question is a chat message with author 'claude' and kind 'question' (columns: kind, options JSON, comment_id, ask_part).
 The user's answer is a normal user message with `reply_to` = the question id (an option click, or a typed message while a

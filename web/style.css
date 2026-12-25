@@ -234,7 +234,7 @@ body.lassoing{user-select:none}
 *::-webkit-scrollbar-thumb:active{background:var(--acc);background-clip:content-box}
 *:hover{scrollbar-color:color-mix(in srgb,var(--mute) 65%,transparent) transparent}
 *::-webkit-scrollbar-button{display:none;width:0;height:0}
-#pill{display:none!important}   /* Claude status lives above the chat composer (#cstatus) */
+#pill{display:none!important}   /* the Designer's status lives above the chat composer (#cstatus) */
 #cstatus::before{content:'';display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;vertical-align:middle;background:var(--mute)}
 #cstatus[data-st=on]::before{background:var(--ok)}#cstatus[data-st=idle]::before{background:var(--warn)}#cstatus[data-st=work]::before,#cstatus[data-st=build]::before{background:var(--wk,var(--acc))}
 .brand{display:inline-flex;align-items:center;gap:7px}.brand img{width:26px;height:26px;display:block}
@@ -272,7 +272,7 @@ aside section>h3,.libside section>h3,#s-body h3{display:flex;align-items:center}
 #viewport .navhelp-btn{background:var(--panel)}
 a:not([class]){color:var(--acc)}a:not([class]):hover{color:var(--acc2)}
 
-/* Questions from Claude in the chat (asks.py) */
+/* Questions from the Designer in the chat (asks.py) */
 .msg.qcard{max-width:94%;border-color:var(--acc);white-space:normal}
 .qcard .qhd{display:flex;align-items:center;gap:6px;font-size:11px;font-weight:600;color:var(--acc);text-transform:uppercase;letter-spacing:.04em;margin-bottom:4px}
 .qcard .mt{white-space:pre-wrap}

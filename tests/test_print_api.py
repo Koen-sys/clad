@@ -281,7 +281,6 @@ def test_slicer_missing(admin, box, monkeypatch, tmp_path):
 
 def test_review(appmod, admin, service, box, monkeypatch):
     slug = make_project(admin, (("pin", PIN),))
-    assert admin.patch(f"/api/projects/{slug}", json={"assistant": "resident"}).status_code == 200
     materials(admin, slug, pin=PLA)
     service.post("/api/presence", json={"agent": "claude"})
     j = run(admin, slug)

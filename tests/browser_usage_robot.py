@@ -320,18 +320,8 @@ try:
               and geom(pg)["robo"] is None, "")
         pg.context.close()
 
-        # ---- not the resident assistant, and a user who may not use it: hidden, no polling
+        # ---- not a host project, and a user who is no admin: hidden, no polling
         write(10, 19)
-        pg = page()
-        api("/api/projects", {"name": "Plain"})
-        req = urllib.request.Request(BASE + "/api/projects/plain", json.dumps({"assistant": "builtin"}).encode(), {"Content-Type": "application/json"}, method="PATCH")
-        urllib.request.urlopen(req, timeout=30).read()
-        calls.clear()
-        pg.goto(f"{BASE}/#/plain")
-        pg.wait_for_function("window.CLAD?.S?.project", timeout=30000)
-        time.sleep(2.5)
-        check("built-in Claude project: hidden, not polled", not pg.is_visible("#robo-btn") and not calls, calls)
-        pg.context.close()
         api("/api/auth/signup", {"email": "admin@example.com", "name": "Ada", "password": "correct horse"})
         pg = page()
         pg.goto(BASE)
@@ -344,6 +334,21 @@ try:
         pg.wait_for_function("window.CLAD?.S?.project && window.CladAccount.user", timeout=30000)
         time.sleep(2.5)
         check("non-admin: hidden, not polled", not pg.is_visible("#robo-btn") and not calls, calls)
+        pg.context.close()
+
+        pg = page()
+        pg.goto(BASE)
+        pg.evaluate("""() => fetch('/api/auth/login', {method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({email: 'admin@example.com', password: 'correct horse'})})""")
+        calls.clear()
+        pg.goto(f"{BASE}/#/bobs")
+        pg.reload()
+        pg.wait_for_function("window.CLAD?.S?.project && window.CladAccount.user", timeout=30000)
+        time.sleep(2.5)
+        check("admin on another user's project: hidden, not polled", not pg.is_visible("#robo-btn") and not calls, calls)
+        pg.goto(f"{BASE}/#/robot-demo")
+        pg.wait_for_selector("#robo-btn", state="visible", timeout=10000)
+        check("admin on a host project: shown", pg.evaluate("window.CLAD.S.project.host") is True, "")
         pg.context.close()
 
         check("no console errors", not errors, errors[:6])

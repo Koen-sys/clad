@@ -166,13 +166,10 @@ def test_long_answers_are_shortened_not_cut():
 
 def test_tool_schemas():
     from server import designer, mcp_server
-    from test_designer_assembly import strict_usage
     tools = {t["name"]: t for t in designer.TOOLS}
     for name in ("sim_setup", "sim_run", "sim_results", "sim_improve"):
-        assert not tools[name].get("strict") and tools[name]["input_schema"]["additionalProperties"] is False, name
+        assert tools[name]["input_schema"]["additionalProperties"] is False, name
         assert name in mcp_server.TOOLS and "project" in mcp_server.TOOLS[name]["schema"]["required"]
-    n, optional, unions, bad = strict_usage(designer.TOOLS)
-    assert n <= 20 and optional <= 24 and unions <= 16 and not bad
     assert tools["sim_setup"]["input_schema"]["properties"]["vibration"]["type"] == "object"
     assert set(tools["sim_improve"]["input_schema"]["properties"]) == {"study", "note", "revert", "wait_s"}
     assert "Only when the user asks" in tools["sim_improve"]["description"]

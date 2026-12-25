@@ -6,9 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from conftest import BOX, FakeClient, PNG_URL, text_msg, tool_msg
+from conftest import BOX, PNG_URL
 from test_batches import draft, events, mkproject
-from test_designer import chat, setup  # noqa: F401  (fixture)
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -130,33 +129,14 @@ def test_cli_ask_inbox_and_wait(appmod, service, capsys, monkeypatch):
     assert ex.value.code == 2
 
 
-def test_designer_ask_user_posts_and_ends_the_run(appmod, setup):  # noqa: F811
-    u, run, holder = setup
-    p = run([tool_msg("ask_user", {"question": "Which hole size?", "options": ["M3", "M4"]}, text="One thing first."),
-             text_msg("this must never be requested")])
-    client = holder["client"]
-    assert len(client.calls) == 1                                        # the run ended after the tool call
-    msgs = chat(u, p["slug"])
-    q = [m for m in msgs if m["kind"] == "question"]
-    assert len(q) == 1 and q[0]["text"] == "Which hole size?" and q[0]["options"] == ["M3", "M4"]
-    assert [m["text"] for m in msgs if m["author"] == "claude" and m["kind"] != "question"] == ["One thing first."]
-    # the answer starts the next run and the model sees it as the answer to the question
-    holder["client"] = FakeClient([text_msg("M3 it is.")])
-    r = u.post(f"/api/projects/{p['slug']}/messages", json={"text": "M3", "reply_to": q[0]["id"]})
-    assert r.status_code == 201
+def test_ask_user_tool_posts_a_question(service):
     from server import designer
-    assert designer.wait_idle(p["id"], 60)
-    last = holder["client"].calls[0]["messages"][0]["content"][-1]["text"]
-    assert f"answer to your question #{q[0]['id']}" in last and "Which hole size?" in last
-    names = [t["name"] for t in holder["client"].calls[0]["tools"]]
-    assert "ask_user" in names
-    from server import designer as d
-    assert "ask with `ask_user` in the chat" in d.SYSTEM_PROMPT and "answer or ask something on one comment" not in d.SYSTEM_PROMPT
-
-
-def test_designer_ask_user_rejects_bad_input(appmod, setup):  # noqa: F811
-    u, run, holder = setup
-    p = run([tool_msg("ask_user", {"question": "q", "options": ["one"]}), text_msg("ok, no options then")])
-    assert not [m for m in chat(u, p["slug"]) if m["kind"] == "question"]
-    res = holder["client"].calls[1]["messages"][-1]["content"][0]
-    assert res.get("is_error") and "options" in res["content"]
+    slug, _vid = mkproject(service, "Ask tool")
+    pid = service.get(f"/api/projects/{slug}").json()["id"]
+    out, err = designer.run_tool(pid, "ask_user", {"question": "Which hole size?", "options": ["M3", "M4"]})
+    assert not err and "Question posted" in out, out
+    q = [m for m in service.get(f"/api/projects/{slug}/messages").json() if m["kind"] == "question"]
+    assert len(q) == 1 and q[0]["text"] == "Which hole size?" and q[0]["options"] == ["M3", "M4"]
+    out, err = designer.run_tool(pid, "ask_user", {"question": "q", "options": ["one"]})
+    assert err and "options" in out, out
+    assert len([m for m in service.get(f"/api/projects/{slug}/messages").json() if m["kind"] == "question"]) == 1

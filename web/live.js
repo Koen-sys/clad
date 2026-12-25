@@ -30,7 +30,6 @@ diffEl.id = 'diffpanel'; diffEl.hidden = true; document.body.appendChild(diffEl)
 
 // ---------------------------------------------------------------- helpers
 const isWork = s => s && (s.state === 'working' || s.state === 'building');
-const builtin = () => !!window.CladAccount?.builtin?.();
 const fmtEl = s => { s = Math.max(0, Math.floor(s)); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const elapsed = () => { const s = L.state; return s && s.elapsed != null ? s.elapsed + (Date.now() - L.got) / 1000 : 0; };
 const clock = t => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -91,7 +90,7 @@ async function fetchSeen() {
 // watch navigation: follow the open project
 setInterval(() => {
   const slug = A()?.S.project?.slug || null;
-  if (slug !== L.slug && !builtin()) connect(slug);
+  if (slug !== L.slug) connect(slug);
   else if (!slug && L.es) connect(null);
 }, 400);
 
@@ -107,10 +106,10 @@ function resultVisible() {
   if (r.ok) return Date.now() - L.showAt < 4000 ? r : null;
   return r;
 }
-// A STEP import is started by the user: it has its own banner style and never counts as "Claude is working".
+// A STEP import is started by the user: it has its own banner style and never counts as the Designer working.
 function importVisible() {
   const im = L.state?.import;
-  if (!im || builtin()) return null;
+  if (!im) return null;
   if (im.active) return im;
   if (L.impDismissed === im.ts) return null;
   if (im.ok) return (L.state.now - im.ts) * 1000 + (Date.now() - L.got) < 4000 ? im : null;
@@ -118,7 +117,7 @@ function importVisible() {
 }
 function paintBanner() {
   const s = L.state, r0 = resultVisible();
-  const showWork = isWork(s) && !builtin();
+  const showWork = isWork(s);
   const imp = showWork ? null : importVisible();
   const showImp = !!imp && (imp.active || !r0);
   const r = showImp ? null : r0;
@@ -198,63 +197,54 @@ wb.querySelector('.wb-main').onclick = async e => {
   paintBanner();
 };
 
-// ---------------------------------------------------------------- presence pill
+// ---------------------------------------------------------------- presence pill and chat status line
+// The project's live state says what the owner's Claude (MCP) does; the global presence (app.js, S.pres) is the session on
+// this server and only counts on host projects, never on another user's.
+const hostPres = () => (A()?.S.project?.host ? A().S.pres : null);
+const connected = () => !!(L.state?.mcp || hostPres()?.connected);
 function paintPill() {
-  if (builtin()) return;
-  if (window.CladAccount?.own?.()) return paintOwn();
-  const pill = $('#pill'), p = A()?.S.pres, s = L.state;
-  const working = isWork(s) && A().S.project;
-  let cls, label, title;
-  if (working && s.state === 'building') {
-    cls = 'build'; label = `Claude: building${s.stage_idx >= 0 ? ` ${Math.min(s.stage_idx + 1, 5)}/5` : ''}`; title = s.step || 'Building';
-  } else if (working) {
-    cls = 'work'; label = 'Claude: working'; title = s.step || 'Working';
-  } else if (p?.connected) {
-    cls = 'on'; label = p.waiting ? 'Listening' : 'Claude connected'; title = p.waiting ? 'Claude is waiting for your messages' : 'Claude is connected';
-  } else { cls = 'off'; label = 'Not connected'; title = 'Not connected: open Claude Code on the VM and ask it to watch Clad'; }
-  pill.className = `pill ${cls}`; pill.title = title;
-  const cs = $('#cstatus');
-  if (cs) {
-    const was = cs.dataset.st; cs.dataset.st = cls;
-    if (cls === 'work' || cls === 'build') cs.textContent = `${label}${title ? ': ' + title : ''}`;
-    else if (was === 'work' || was === 'build') cs.textContent = title;          // don't leave "working" until app.js repaints
-  }
-  const lbl = pill.lastElementChild; if (lbl.textContent !== label) lbl.textContent = label;
-}
-
-// the user's own Claude (MCP): this project's live state only, never the resident Claude's presence
-function paintOwn() {
-  const pill = $('#pill'), s = L.state;
-  const [cls, label, status] = isWork(s) && s.state === 'building' ? ['build', 'Your Claude: building', `Your Claude is building: ${s.step || '…'}`]
-    : isWork(s) ? ['work', 'Your Claude: working', `Your Claude is working: ${s.step || '…'}`]
-    : s?.state === 'listening' ? ['on', 'Your Claude: listening', 'Your Claude is listening']
-    : s?.connected ? ['idle', 'Your Claude: connected', 'Your Claude is connected. Ask it to watch Clad to get answers right away']
-    : ['off', 'Your Claude: not connected', 'Your Claude is not connected: messages wait. Connect it in Settings'];
+  const S = A()?.S, pill = $('#pill'), cs = $('#cstatus'); if (!S?.project || !pill) return;
+  const s = L.state, p = hostPres(), on = connected();
+  let cls, label, status;
+  if (isWork(s) && s.state === 'building') {
+    cls = 'build'; label = `Designer: building${s.stage_idx >= 0 ? ` ${Math.min(s.stage_idx + 1, 5)}/5` : ''}`; status = `${label}: ${s.step || '…'}`;
+  } else if (isWork(s)) {
+    cls = 'work'; label = 'Designer: working'; status = `The Designer is working: ${s.step || '…'}`;
+  } else if (s?.state === 'listening' || p?.waiting) {
+    cls = 'on'; label = 'Designer: listening'; status = 'The Designer is listening';
+  } else if (on) {
+    cls = 'on'; label = 'Designer connected';
+    status = p?.activity && p.activity_project === S.project.slug ? `The Designer is working: ${p.activity}` : 'The Designer is connected';
+  } else { cls = 'off'; label = 'Designer: not connected'; status = 'The Designer is not connected: messages will wait'; }
+  if (!isWork(s) && document.querySelector('#msgs .qcard.open')) status = 'The Designer asked a question';
   pill.className = `pill ${cls}`; pill.title = status;
   if (pill.lastElementChild.textContent !== label) pill.lastElementChild.textContent = label;
-  const cs = $('#cstatus'); if (!cs) return;
-  cs.dataset.st = cls;
-  const txt = !isWork(s) && document.querySelector('#msgs .qcard.open') ? 'Claude asked a question' : status;
-  if (cs.textContent !== txt) cs.textContent = txt;
+  if (cs && !cs.dataset.down) { cs.dataset.st = cls; if (cs.textContent !== status) cs.textContent = status; }
+  const warn = $('#cwarn');
+  if (warn) {
+    const admin = window.CladAccount?.user?.is_admin && S.project.host;
+    const html = `The Designer isn't connected. Your message will wait until it is. <a href="#/settings">Connect it in Settings</a>${admin ? ', or open Claude Code on this server (<code>clad wait</code>)' : ''}.`;
+    if (warn.dataset.h !== html) { warn.dataset.h = html; warn.innerHTML = html; }
+    warn.hidden = on || isWork(s);
+  }
 }
-live.connected = () => !!L.state?.connected;
+live.connected = connected;
 
 // ---------------------------------------------------------------- chat: receipts, typing indicator
 function decorateChat() {
-  if (builtin()) return;
   $$('#msgs .msg.user[data-id]').forEach(m => {
     const id = +m.dataset.id, seen = L.seen.get(id);
     let r = m.querySelector('.rcpt');
     if (!r) { r = document.createElement('span'); r.className = 'rcpt'; m.appendChild(r); }
-    const t = seen ? 'Seen by Claude ✓' : 'Sent';
-    if (r.textContent !== t) { r.textContent = t; r.classList.toggle('seen', !!seen); r.title = seen ? `Seen ${clock(seen)}` : 'Not read by Claude yet'; }
+    const t = seen ? 'Seen by the Designer ✓' : 'Sent';
+    if (r.textContent !== t) { r.textContent = t; r.classList.toggle('seen', !!seen); r.title = seen ? `Seen ${clock(seen)}` : 'Not read by the Designer yet'; }
   });
 }
 function updateChat() {
   const box = $('#msgs'); if (!box) return;
-  const s = L.state, on = isWork(s) && !builtin() && !!A()?.S.project;
+  const s = L.state, on = isWork(s) && !!A()?.S.project;
   if (on) {
-    typing.querySelector('.tt').textContent = `Claude is ${s.state === 'building' ? 'building' : 'working'}…` + (s.step ? ` · ${s.step}` : '');
+    typing.querySelector('.tt').textContent = `The Designer is ${s.state === 'building' ? 'building' : 'working'}…` + (s.step ? ` · ${s.step}` : '');
     const near = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
     if (typing.parentNode !== box || box.lastElementChild !== typing) box.appendChild(typing);
     const was = typing.hidden; typing.hidden = false;
@@ -267,7 +257,7 @@ new MutationObserver(() => { const box = $('#msgs'); decorateChat(); if (!typing
 
 // ---------------------------------------------------------------- comments, parts list, instance tree
 function workingParts() {
-  const s = L.state; if (!isWork(s) || builtin()) return new Set();
+  const s = L.state; if (!isWork(s)) return new Set();
   return new Set(s.part ? [s.part] : []);
 }
 function decorateAll() {
@@ -277,7 +267,7 @@ function decorateLists() {
   const wp = workingParts(), S = A().S;
   $$('#partslist .prow[data-slug]').forEach(el => {
     const has = el.querySelector('.pwork'), want = wp.has(el.dataset.slug);
-    if (want && !has) { const i = document.createElement('i'); i.className = 'mini pwork'; i.title = 'Claude is working on this part'; el.querySelector('.pn')?.prepend(i); }
+    if (want && !has) { const i = document.createElement('i'); i.className = 'mini pwork'; i.title = 'The Designer is working on this part'; el.querySelector('.pn')?.prepend(i); }
     else if (!want && has) has.remove();
   });
 }

@@ -1,5 +1,5 @@
 // The usage robot (contract 25): it peeks over the chat composer and, on hover, focus or tap, jumps up and shows how much of
-// the Claude plan's limits is used. Only for resident-Claude projects whose user may use it. Data: GET /api/claude/limits.
+// the Claude plan's limits is used. Admins only, on host projects (the host session works on those). Data: GET /api/claude/limits.
 const $ = s => document.querySelector(s);
 const A = () => window.CladAccount;
 const POLL = 60000, FRESH = 15000, STALE = 600, GRACE = 280, SEGS = 18;
@@ -64,8 +64,8 @@ const set = (el, text) => { if (el.textContent !== text) el.textContent = text; 
 
 function eligible() {
   const a = A(), S = window.CLAD?.S;
-  if (!a || S?.project?.assistant !== 'resident' || $('#proj').hidden) return false;
-  return a.user ? !!a.user.can_use_resident : a.loaded;            // no user once loaded: loopback without accounts
+  if (!a || !S?.project?.host || $('#proj').hidden) return false;
+  return a.user ? !!a.user.is_admin : a.loaded;            // no user once loaded: loopback without accounts
 }
 
 async function load() {

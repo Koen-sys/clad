@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-from .. import heavy, springs
+from .. import auth, heavy, springs
 from . import orient, profiles, recipe, slicer, store
 from .store import PrintError
 
@@ -186,9 +186,9 @@ class Runner:
                 return con.execute("UPDATE print_jobs SET config=?, pending=NULL, result=?, progress=NULL, error=NULL, "
                                    "printer=?, finished=?, review_at=? WHERE id=? AND pending IS NOT NULL",
                                    (json.dumps(cfg), json.dumps(result), cfg["printer"], now, now, jid)).rowcount
-            p = con.execute("SELECT p.assistant FROM projects p JOIN print_jobs j ON j.project_id=p.id WHERE j.id=?",
+            p = con.execute("SELECT p.owner_id FROM projects p JOIN print_jobs j ON j.project_id=p.id WHERE j.id=?",
                             (jid,)).fetchone()
-            review = bool(cfg.get("review", True) and p and p["assistant"] == "resident"
+            review = bool(cfg.get("review", True) and p and auth.is_host(con, p)        # only the host session reviews
                           and self.m.presence_json()["connected"])
             return con.execute("UPDATE print_jobs SET status='ready', result=?, progress=NULL, error=NULL, finished=?, "
                                "review=?, review_at=? WHERE id=? AND status='slicing'",

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from conftest import BOX, FakeClient, PNG_URL, new_user, text_msg, tool_msg
+from conftest import BOX, PNG_URL, new_user
 
 
 def count(appmod, table, **where):
@@ -39,10 +39,12 @@ def test_owner_deletes_everything(appmod, admin):
     # second project of the same user must survive
     other = make_project(u, "Keep Me")
     con = sqlite3.connect(appmod.DB_PATH)
-    con.execute("INSERT INTO designer_runs(user_id, project_id, model, status, created, input_tokens) VALUES(?,?,?,?,?,?)",
-                (u.user["id"], pid, "m", "ok", time.time(), 123))
+    # the table of a database from before contract 26 (new ones don't have it)
+    con.execute("CREATE TABLE IF NOT EXISTS designer_runs(id INTEGER PRIMARY KEY, user_id INTEGER, project_id INTEGER, "
+                "status TEXT, created REAL)")
+    con.execute("INSERT INTO designer_runs(user_id, project_id, status, created) VALUES(?,?,?,?)",
+                (u.user["id"], pid, "ok", time.time()))
     con.commit()
-    usage_before = u.get("/api/me/usage").json()
     r = u.delete(f"/api/projects/{slug}")
     assert r.status_code == 204, r.text
     assert u.get(f"/api/projects/{slug}").status_code == 404
@@ -54,7 +56,6 @@ def test_owner_deletes_everything(appmod, admin):
     assert not sqlite3.connect(appmod.DB_PATH).execute(
         "SELECT 1 FROM comment_anchors WHERE comment_id NOT IN (SELECT id FROM comments)").fetchall()
     assert count(appmod, "designer_runs", project_id=pid) == 0
-    assert u.get("/api/me/usage").json()["input_tokens"] == usage_before["input_tokens"]
     assert u.get(f"/api/projects/{other['slug']}").status_code == 200
     assert u.get(f"/api/projects/{other['slug']}/parts").status_code == 200
     # a project created afterwards with the same name gets a clean slate
@@ -75,8 +76,8 @@ def test_other_user_gets_404_and_nothing_is_deleted(appmod, admin, second):
     assert second.delete("/api/projects/does-not-exist").status_code == 404
 
 
-def test_resident_project_is_admin_only(appmod, service, admin, second):
-    p = make_project(service, "Resident Thing")
+def test_unowned_project_is_admin_only(appmod, service, admin, second):
+    p = make_project(service, "Unowned Thing")
     assert second.delete(f"/api/projects/{p['slug']}").status_code == 404
     assert (appmod.WORK / p["slug"]).exists()
     r = admin.delete(f"/api/projects/{p['slug']}")
@@ -88,61 +89,6 @@ def test_service_access_can_delete(appmod, service):
     p = make_project(service, "Service Del")
     assert service.delete(f"/api/projects/{p['id']}").status_code == 204
     assert service.get(f"/api/projects/{p['slug']}").status_code == 404
-
-
-def test_running_designer_is_stopped_and_recreates_nothing(appmod, admin, monkeypatch):
-    from server import designer, keys
-    gate_in, gate_out = threading.Event(), threading.Event()
-    calls = []
-
-    class SlowClient(FakeClient):
-        def __init__(self):
-            super().__init__([])
-            outer = self
-
-            class _S:
-                def __init__(s, kw):
-                    calls.append(kw)
-
-                def __enter__(s):
-                    return s
-
-                def __exit__(s, *a):
-                    return False
-
-                def get_final_message(s):
-                    gate_in.set()
-                    assert gate_out.wait(30)
-                    return tool_msg("build_part", {"part": "cube", "code": BOX, "message": "late build"}, text="late text")
-
-            self.beta = SimpleNamespace(messages=SimpleNamespace(stream=lambda **kw: _S(kw)))
-
-    monkeypatch.setattr(keys, "make_client", lambda key: SlowClient())
-    u = new_user(appmod, "designer-del@example.com")
-    assert u.put("/api/me/settings", json={"api_key": "sk-ant-api03-" + "y" * 40, "model": "claude-opus-5-5"}).status_code == 200
-    r = u.post("/api/projects/generate", data={"prompt": "make a cube"})
-    assert r.status_code == 201, r.text
-    p = r.json()
-    assert gate_in.wait(30)                      # the run is inside the model call
-    result = {}
-
-    def do_delete():
-        result["r"] = u.delete(f"/api/projects/{p['slug']}")
-    t = threading.Thread(target=do_delete)
-    t.start()
-    time.sleep(0.3)
-    assert t.is_alive()                          # delete waits for the run
-    gate_out.set()
-    t.join(60)
-    assert result["r"].status_code == 204
-    assert designer.wait_idle(p["id"], 30)
-    time.sleep(0.3)
-    assert not (appmod.DATA / "projects" / str(p["id"])).exists()
-    assert not (appmod.WORK / p["slug"]).exists()
-    assert count(appmod, "versions", project_id=p["id"]) == 0 and count(appmod, "messages", project_id=p["id"]) == 0
-    assert count(appmod, "projects", id=p["id"]) == 0
-    assert len(calls) == 1                        # no second model call after the cancel
-    assert count(appmod, "designer_runs", project_id=p["id"]) == 0
 
 
 def test_hostile_slug_cannot_escape(appmod, service):

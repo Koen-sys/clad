@@ -286,7 +286,7 @@ function setJob(job) {
     S.jobSig = sig;
     if (!S.reviewed && (before?.review === 'waiting' || before?.revising)) S.reviewed = settingsSig(before);
     if (S.reviewed && job.status === 'ready' && job.review !== 'waiting' && !job.revising) {       // the review is over: say so if it changed something
-      if (job.review === 'done' && settingsSig(job) !== S.reviewed) toast('Claude changed the settings: the times are updated.', false);
+      if (job.review === 'done' && settingsSig(job) !== S.reviewed) toast('The Designer changed the settings: the times are updated.', false);
       S.reviewed = null;
     }
     S.plate = Math.max(0, Math.min(S.plate, (job.plates?.length || 1) - 1));
@@ -345,9 +345,9 @@ function resultHtml(j) {
     <button type="button" class="opt" role="radio" aria-checked="${o.key === j.chosen}" data-option="${esc(o.key)}"${busy || j.revising || j.parts_changed ? ' disabled' : ''}>
       <span class="dot"></span><span class="nm">${esc(o.key === 'standard' ? o.label.replace(/\s*\(reference\)$/, '') : o.label)}${o.recommended ? `<small>Recommended${partial ? ' so far' : ''}</small>` : ''}${o.key === 'standard' ? '<em>Unchanged Bambu preset, for comparison</em>' : ''}</span><span class="t">${esc(duration(o.time_s))}</span></button>`).join('')}</div>
     <div class="mute" style="font-size:12px">${partial ? 'More choices are on the way. ' : ''}Thinner layers look smoother and take longer.</div></section>`;
-  if (j.revising) h += `<section><div class="review"><div class="spin"></div><p>Claude is trying a change.<br><span class="mute">This is the result before it.</span></p></div></section>`;
-  else if (j.review === 'waiting') h += `<section><div class="review"><div class="spin"></div><p>Claude is checking the settings.<br><span class="mute">You can download already.</span></p></div></section>`;
-  else if (j.review === 'done') h += `<section><div class="review">${icon('check')}<p><b>Claude checked the settings.</b> ${esc(j.review_note || '')}</p></div></section>`;
+  if (j.revising) h += `<section><div class="review"><div class="spin"></div><p>The Designer is trying a change.<br><span class="mute">This is the result before it.</span></p></div></section>`;
+  else if (j.review === 'waiting') h += `<section><div class="review"><div class="spin"></div><p>The Designer is checking the settings.<br><span class="mute">You can download already.</span></p></div></section>`;
+  else if (j.review === 'done') h += `<section><div class="review">${icon('check')}<p><b>The Designer checked the settings.</b> ${esc(j.review_note || '')}</p></div></section>`;
   if (plate?.settings?.length) h += `<section><h3>What was chosen and why</h3><dl class="why">${plate.settings.map(s => `
     <div><dt><span>${esc(s.label)}</span><b>${esc(s.value)}</b></dt><dd>${esc(s.why)}</dd></div>`).join('')}</dl></section>`;
   if (plate?.objects?.length) h += `<section class="lies"><h3>How the parts lie${plates.length > 1 ? ` on plate ${esc(plate.n)}` : ''}</h3>${uniqueOn(plate).map(o => `

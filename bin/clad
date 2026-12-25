@@ -406,12 +406,19 @@ def show_msg(m):
         print(f"    image: {path}")
 
 
+def not_host(project):
+    """True (and says so) for another user's project: only its owner's own Claude handles it."""
+    if die_on_error(call("GET", f"/api/projects/{project}")).get("host", True):
+        return False
+    print(f"{project} belongs to another user: its owner's Claude handles it (over MCP). Nothing to do here")
+    return True
+
+
 def cmd_inbox(a):
-    if a.project and die_on_error(call("GET", f"/api/projects/{a.project}")).get("assistant") == "own":
-        print(f"{a.project} is answered by the owner's own Claude (MCP): nothing to do here")
+    if a.project and not_host(a.project):
         return
     projects = [a.project] if a.project else [p["slug"] for p in die_on_error(call("GET", "/api/projects"))
-                                              if p.get("assistant", "resident") == "resident"]
+                                              if p.get("host", True)]
     n = 0
     for slug in projects:
         msgs = [m for m in die_on_error(call("GET", f"/api/projects/{slug}/messages"))
@@ -503,6 +510,8 @@ def cmd_ask(a):
 
 
 def cmd_wait(a):
+    if a.project and not_host(a.project):
+        sys.exit(1)                  # not 2 (= timeout, wait again): there will never be events
     q = f"?timeout={a.timeout}" + (f"&project={a.project}" if a.project else "")
     end = time.time() + a.timeout
     while True:                      # a restarting server is waited out (not an instant error loop)

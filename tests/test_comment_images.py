@@ -178,31 +178,14 @@ def test_cli_prints_image_lines(appmod, service, live):
     assert f"    image: {d['image_paths'][0]}" in r.stdout, r.stdout
 
 
-def test_designer_content_blocks(appmod, service):
-    from server import designer
-    slug, vid = mkproject(service, "Cimg designer")
-    old = mk(service, slug, vid, [url(JPG)], snapshot=PNG_URL).json()
-    new = mk(service, slug, vid, [url(), url(GIF)]).json()
+def test_mcp_shows_the_comment_images(appmod, service):
+    from server import commentimages, mcp_server
+    slug, vid = mkproject(service, "Cimg mcp")
+    new = mk(service, slug, vid, [url(), url(GIF)], snapshot=PNG_URL).json()
     with appmod.db() as con:
         p = appmod.project_row(con, slug)
-        cms = [con.execute("SELECT * FROM comments WHERE id=?", (new["id"],)).fetchone()]
-        content = designer.build_first_message(con, p, [], cms)
-    imgs = [b for b in content if b["type"] == "image"]
-    assert len(imgs) == 4                      # old snapshot, old image, 2 new images
-    assert [b["source"]["media_type"] for b in imgs] == ["image/png", "image/jpeg", "image/png", "image/gif"]
-    text = content[-1]["text"]
-    assert f"attached by the user to comment #{new['id']}" in text and f"attached by the user to comment #{old['id']}" in text
-    assert "image 1: snapshot of comment" in text
-    assert "images the user attached" in designer.SYSTEM_PROMPT
-
-
-def test_designer_budget_counts_comment_images(appmod, service):
-    from server import designer
-    slug, vid = mkproject(service, "Cimg budget")
-    olds = [mk(service, slug, vid, [url()]).json() for _ in range(6)]
-    new = mk(service, slug, vid, [url()]).json()
-    with appmod.db() as con:
-        p = appmod.project_row(con, slug)
-        cms = [con.execute("SELECT * FROM comments WHERE id=?", (new["id"],)).fetchone()]
-        content = designer.build_first_message(con, p, [], cms)
-    assert len([b for b in content if b["type"] == "image"]) == 5          # 4 old (budget) + 1 new
+        cm = con.execute("SELECT * FROM comments WHERE id=?", (new["id"],)).fetchone()
+        _text, imgs = mcp_server._comment_item(con, p, cm)
+    assert [label for label, _ in imgs] == [f"snapshot of comment #{new['id']}", f"picture 1 attached to comment #{new['id']}",
+                                            f"picture 2 attached to comment #{new['id']}"]
+    assert [str(f) for _, f in imgs[1:]] == [str(f) for f in commentimages.paths(p["id"], commentimages.names_of(cm))]

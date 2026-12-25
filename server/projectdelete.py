@@ -1,12 +1,12 @@
-"""Deleting a project: rows, files, designer run, caches. Called by DELETE /api/projects/{ref} in server/app.py.
-Authorization (owner or admin; resident projects admin-only; everybody else gets 404) is done by server/auth.py."""
+"""Deleting a project: rows, files, caches. Called by DELETE /api/projects/{ref} in server/app.py.
+Authorization (owner or admin; everybody else gets 404) is done by server/auth.py."""
 import logging
 import shutil
 from pathlib import Path
 
 from fastapi import HTTPException
 
-from . import assembly, designer, projthumb, springs
+from . import assembly, projthumb, springs
 
 log = logging.getLogger("clad.delete")
 
@@ -25,9 +25,6 @@ def delete_project(m, ref):
     with m.db() as con:
         p = m.project_row(con, ref)
         pid, slug = p["id"], p["slug"]
-    # 1. no designer run may keep writing into the project: stop it (and wait for it) before touching anything
-    if not designer.cancel(pid):
-        log.warning("designer run of project %s did not stop within the timeout; it is cancelled and will exit", pid)
     from .gen import routes as genroutes          # contract 19: stop generative runs before their rows and files go
     genroutes.forget_project(m, pid)
     from .render import routes as renderroutes    # contract 21: stop renders (rows cascade, files with the project dir)
@@ -56,8 +53,9 @@ def delete_project(m, ref):
             con.execute("DELETE FROM versions WHERE project_id=?", (pid,))
             con.execute("DELETE FROM parts WHERE project_id=?", (pid,))
             con.execute("DELETE FROM messages WHERE project_id=?", (pid,))
-            # usage totals stay correct: the run rows are kept, only detached from the project
-            con.execute("UPDATE designer_runs SET project_id=NULL WHERE project_id=?", (pid,))
+            # older databases keep their run history (nothing writes it any more); detach it from the project
+            if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='designer_runs'").fetchone():
+                con.execute("UPDATE designer_runs SET project_id=NULL WHERE project_id=?", (pid,))
             con.execute("DELETE FROM projects WHERE id=?", (pid,))
         springs.forget_cache(data_dir)          # drop running and queued length builds before their files go
         projthumb.forget(data_dir)              # the same for a thumbnail render
@@ -75,5 +73,3 @@ def delete_project(m, ref):
     pres = m.PRESENCE
     if pres.get("activity_project") in (slug, str(pid), pid):
         pres["activity"] = pres["activity_project"] = None
-    with designer._LOCK:
-        designer._STATE.pop(pid, None)

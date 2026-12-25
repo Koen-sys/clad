@@ -46,7 +46,7 @@ function drawHead() {
   q('.et-sel').querySelectorAll('b[data-i]').forEach(b => b.onclick = () => { T.sels.splice(+b.dataset.i, 1); drawHead(); a.repaint?.(); });
   q('.et-addmode').checked = T.adding;
   q('.et-pickhint').textContent = T.adding ? `Click the model to add (${{ face: 'Face', edge: 'Edge', vertex: 'Vertex', point: 'Point', part: 'Part' }[a.S.mode] || a.S.mode} mode)` : 'Picking is off: clicks select as usual';
-  q('.et-note').textContent = c.status === 'draft' ? '' : 'Already sent: saving marks it (edited) and Claude reads it again.';
+  q('.et-note').textContent = c.status === 'draft' ? '' : 'Already sent: saving marks it (edited) and the Designer reads it again.';
   q('.et-note').hidden = c.status === 'draft';
   q('.et-del').hidden = c.status !== 'draft';
 }
@@ -87,7 +87,7 @@ async function save() {
     const sent = T.c.status === 'open';
     await a.api(`/api/comments/${T.id}`, { method: 'PATCH', body });
     close(); await a.loadComments(true); window.CladEdits?.refresh?.();
-    a.toast(sent ? 'Saved. Claude will read the edited comment again' : 'Saved', false);
+    a.toast(sent ? 'Saved. The Designer will read the edited comment again' : 'Saved', false);
   } catch (e) { a.toast('Could not save: ' + e.message, true); }
   T.busy = false; q('.et-save').disabled = false;
 }
@@ -99,7 +99,7 @@ async function addFiles(files) {
   }
   drawImgs();
 }
-function sync() {          // after every comment refresh: the edited comment may be gone, sent, or changed by Claude
+function sync() {          // after every comment refresh: the edited comment may be gone, sent, or changed by the Designer
   if (T.id == null) return;
   const c = cur();
   if (!c || !['open', 'draft'].includes(c.status)) {

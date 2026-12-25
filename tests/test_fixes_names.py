@@ -60,7 +60,7 @@ def snapshot(appmod, pid):
 # ---------------------------------------------------------------- MCP
 def furnish(appmod, client, name, code):
     """A project with a built part 'body', two instances, a comment and a chat message."""
-    pr = mk(client, name, assistant="own")
+    pr = mk(client, name)
     s = pr["slug"]
     add_part(client, s, "body", code)
     out = {"slug": s, "id": pr["id"]}
@@ -151,7 +151,7 @@ def test_new_project_slugs_are_never_all_digits(appmod, service):
 
 
 def test_generate_import_and_mcp_slugs(web, appmod, service, admin):
-    r = admin.post("/api/projects/generate", data={"prompt": "a box", "name": "31", "assistant": "resident"})
+    r = admin.post("/api/projects/generate", data={"prompt": "a box", "name": "31"})
     assert r.status_code == 201, r.text
     assert_slug(r.json(), "project-31", "31")
     p = mk(service, "Step source")

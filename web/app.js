@@ -591,7 +591,7 @@ async function postComment(now) {        // default: a draft in the Edits tray; 
   $('#cpost').disabled = false;
 }
 $('#cpost').onclick = () => postComment();
-$('#cnow').onclick = () => { if (window.CladEdits?.blocked()) return toast('Claude is still working on the previous batch. Add it to the edits and send when it is done', true); postComment(true); };
+$('#cnow').onclick = () => { if (window.CladEdits?.blocked()) return toast('The Designer is still working on the previous batch. Add it to the edits and send when it is done', true); postComment(true); };
 $('#ctext').onkeydown = e => {            // Enter adds the edit, Shift+Enter is a newline
   if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
   e.preventDefault();
@@ -692,7 +692,7 @@ async function showPart(ps, vparam, sameProject) {
   const vs = S.part.versions;
   if (!vs.length) {
     S.versionId = null; S.mesh = null; clearWorld(); renderVersions(); $('#buildinfo').textContent = '';
-    $('#stats').innerHTML = `<span class="mute">Nothing built yet: Claude builds with <code>clad build ${esc(S.project.slug)} part.py --part ${esc(S.part.slug)}</code>.</span>`;
+    $('#stats').innerHTML = `<span class="mute">Nothing built yet: the Designer builds with <code>clad build ${esc(S.project.slug)} part.py --part ${esc(S.part.slug)}</code>.</span>`;
     $('#downloads').innerHTML = ''; $('#tokrow').hidden = true; S.comments = []; renderComments(); return;
   }
   const want = vparam ? vs.find(x => x.num === +vparam.slice(1)) : vs.at(-1);
@@ -727,7 +727,7 @@ async function loadHome() {
       <div class="bd"><b>${esc(p.name)}</b>${p.description ? `<div class="ds">${esc(p.description)}</div>` : ''}
       <span class="mute">${np} part${np === 1 ? '' : 's'}</span><br>
       <span class="mute">${last ? 'updated ' + ago(last) : 'empty'}</span></div></a>`;
-  }).join('') : '<p class="mute">No projects yet. Create one below, or Claude runs <code>clad new "Name"</code>.</p>';
+  }).join('') : '<p class="mute">No projects yet. Create one below, or the Designer runs <code>clad new "Name"</code>.</p>';
 }
 $('#newproj').onsubmit = async e => {
   e.preventDefault(); const p = await api('/api/projects', { method: 'POST', body: { name: $('#newname').value, description: $('#newdesc').value } });
@@ -740,19 +740,15 @@ async function pollPresence() {
   updateStatus(); renderPresence();
   if (!$('#home').hidden) loadHome();
 }
-function renderPresence() {
-  if (window.CladAccount?.builtin()) return window.CladAccount.paint();   // built-in Claude: own status (newproject.js)
-  if (window.CladAccount?.own()) return window.CladLive?.paintPill();     // the user's own Claude: live.js only
+function renderPresence() {             // the home page card: the Claude Code session on this server (admins)
   const p = S.pres, seen = p?.last_seen != null ? ago(Date.now() / 1000 - (p.seconds_ago ?? 0)) : null;
   const st = p?.connected ? 'on' : p?.last_seen ? 'idle' : 'off';
-  const title = { on: 'Claude connected', idle: 'Claude idle', off: 'Not connected' }[st];
-  const sub = st === 'on' ? [p.activity, p.waiting ? 'listening for messages' : ''].filter(Boolean).join(' · ')
-    : st === 'idle' ? `last seen ${seen}` : 'Open Claude Code on the VM and ask it to watch Clad (it runs <code>clad wait</code>)';
-  const pill = $('#pill'); pill.className = `pill ${st}`;
-  pill.lastElementChild.textContent = st === 'on' ? (p.activity ? `Claude: ${p.activity.slice(0, 40)}` : 'Claude connected') : st === 'idle' ? `Claude idle · ${seen}` : 'Not connected';
+  const title = st === 'on' ? 'Designer connected on this server' : st === 'idle' ? `Designer on this server idle: last seen ${esc(seen)}` : 'Designer on this server: not connected';
+  const sub = st === 'on' ? esc([p.activity, p.waiting ? 'listening for messages' : ''].filter(Boolean).join(' · '))
+    : st === 'idle' ? '' : 'Open Claude Code on this server and ask it to watch Clad (it runs <code>clad wait</code>), or connect your Claude in <a href="#/settings">Settings</a>';
   const c = $('#presence'); c.className = `pcard ${st}`;
-  c.lastElementChild.innerHTML = `<b>${st === 'idle' ? `Claude idle: last seen ${esc(seen)}` : title}</b><div class="mute">${st === 'on' ? esc(sub) : st === 'idle' ? '' : sub}</div>`;
-  window.CladLive?.paintPill();          // live.js: 4-state pill (not connected / listening / working / building)
+  c.lastElementChild.innerHTML = `<b>${title}</b><div class="mute">${sub}</div>`;
+  window.CladLive?.paintPill();          // live.js: the project's pill and chat status line
 }
 setInterval(pollPresence, 5000); pollPresence();
 
@@ -766,31 +762,27 @@ function setTab(t) {
 $$('#tabs button').forEach(b => b.onclick = () => setTab(b.dataset.tab));
 function renderUnread() { const u = $('#unread'); u.hidden = !C.unread; u.textContent = C.unread; }
 function updateStatus() {
-  if (window.CladAccount?.builtin()) return window.CladAccount.paint();
-  if (window.CladAccount?.own()) { $('#cwarn').hidden = true; if (window.CladLive?.connected()) clearQueued(); return window.CladLive?.paintPill(); }
-  const p = S.pres, el = $('#cstatus');
-  if (C.ok && p?.connected && ['work', 'build'].includes(el.dataset.st)) { $('#cwarn').hidden = true; clearQueued(); return; }   // live.js shows the build stage
-  el.textContent = !C.ok ? 'Chat is unavailable right now' : openQuestion() ? 'Claude asked a question' : !p?.connected ? 'Claude is not connected: messages will wait until it checks in'
-    : p.activity ? `Claude is working: ${p.activity}` : p.waiting ? 'Claude is listening' : 'Claude is connected';
-  $('#cwarn').hidden = !!p?.connected || !C.ok;
-  if (p?.connected) clearQueued();
+  $('#cstatus').dataset.down = C.ok ? '' : '1';
+  if (!C.ok) { $('#cstatus').textContent = 'Chat is unavailable right now'; $('#cwarn').hidden = true; return; }
+  window.CladLive?.paintPill();          // live.js writes the status line and the not-connected warning
+  if (window.CladLive?.connected()) clearQueued();
 }
 function clearQueued() { C.queued.clear(); $$('#msgs .q').forEach(q => q.remove()); }
 function updateAttach() {
   const n = S.selection.filter(s => s.kind !== 'section').length; $('#attachrow').hidden = !n; $('#attachlbl').textContent = `Attach selection (${n})`;
 }
 const clock = t => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-// ---- questions from Claude (asks.py): a card with option buttons; answered cards show the chosen answer
+// ---- questions from the Designer (asks.py): a card with option buttons; answered cards show the chosen answer
 const openQuestion = () => { let q = null; for (const m of C.questions.values()) if (!C.answers.has(m.id) && (!q || m.id > q.id)) q = m; return q; };
 function questionHtml(m) {
   const ans = C.answers.get(m.id) || (m.answer_id ? { id: m.answer_id, text: m.answer } : null);
   const opts = (m.options || []).map(o => `<button type="button" class="qopt" data-q="${m.id}" data-o="${esc(o)}"${ans ? ' disabled' : ''}>${esc(o)}</button>`).join('');
-  return `<div class="msg claude qcard${ans ? ' answered' : ' open'}" data-id="${m.id}" data-qid="${m.id}"><div class="qhd">${icon('help')}<span>Claude asks</span></div>
+  return `<div class="msg claude qcard${ans ? ' answered' : ' open'}" data-id="${m.id}" data-qid="${m.id}"><div class="qhd">${icon('help')}<span>Designer asks</span></div>
     <div class="mt">${esc(m.text)}</div>
     ${m.comment_id ? `<button type="button" class="qabout" data-c="${m.comment_id}">about edit #${m.comment_id}</button>` : ''}${m.ask_part ? `<span class="chip qpart">${esc(m.ask_part)}</span>` : ''}
     ${opts ? `<div class="qopts">${opts}</div>` : ''}
     <div class="qstate">${ans ? `${icon('check')}<span>Answered: ${esc(ans.text)}</span>` : '<span>waiting for your answer</span>'}</div>
-    <span class="tm">claude · ${clock(m.created)}</span></div>`;
+    <span class="tm">Designer · ${clock(m.created)}</span></div>`;
 }
 function bindQuestion(el) {
   el.dataset.b = 1;
@@ -810,7 +802,7 @@ async function answerQuestion(qid, text) {
   btns().forEach(b => b.disabled = true);
   try {
     const m = await api(`/api/projects/${S.project.slug}/messages`, { method: 'POST', body: { text, author: 'user', reply_to: qid, selections: [] } });
-    if (window.CladAccount?.own() ? !window.CladLive?.connected() : !S.pres?.connected && !window.CladAccount?.builtin()) C.queued.add(m.id);
+    if (!window.CladLive?.connected()) C.queued.add(m.id);
     addMsgs([m], false); C.ok = true; updateStatus();
   } catch (e) { btns().forEach(b => b.disabled = false); alert('Could not send answer: ' + e.message); }
 }
@@ -819,7 +811,7 @@ function msgHtml(m) {
   if (m.batch_id && window.CladEdits) return window.CladEdits.cardHtml(m, clock(m.created));   // edits.js: batch card
   const chips = (m.description || []).map(d => `<span class="chip">${esc(d)}</span>`).join('');
   return `<div class="msg ${esc(m.author)}" data-id="${m.id}"><div class="mt">${esc(m.text)}</div>${chips ? `<div class="chips">${chips}</div>` : ''}
-    ${m.snapshot ? `<img src="${esc(m.snapshot)}" alt="snapshot" loading="lazy">` : ''}${(m.images || []).map(u => `<img src="${esc(u)}" alt="attachment" loading="lazy">`).join('')}<span class="tm">${m.author === 'system' ? '' : esc(m.author) + ' · '}${clock(m.created)}${m.version_num ? ' · v' + m.version_num : ''}${C.queued.has(m.id) ? '<span class="q" title="Waiting for Claude to check in">queued</span>' : ''}</span></div>`;
+    ${m.snapshot ? `<img src="${esc(m.snapshot)}" alt="snapshot" loading="lazy">` : ''}${(m.images || []).map(u => `<img src="${esc(u)}" alt="attachment" loading="lazy">`).join('')}<span class="tm">${m.author === 'system' ? '' : (m.author === 'claude' ? 'Designer' : esc(m.author)) + ' · '}${clock(m.created)}${m.version_num ? ' · v' + m.version_num : ''}${C.queued.has(m.id) ? '<span class="q" title="Waiting for the Designer to check in">queued</span>' : ''}</span></div>`;
 }
 function addMsgs(list, first) {
   const fresh = list.filter(m => m.id > C.last); if (!fresh.length) return;
@@ -863,7 +855,7 @@ async function sendMsg() {
     const m = imgs.length ? await CladAccount.postMultipart(`/api/projects/${S.project.slug}/messages`, body, imgs)
       : await api(`/api/projects/${S.project.slug}/messages`, { method: 'POST', body });
     $('#mtext').value = ''; if (att) { S.selection = []; renderChips(); paint(); }
-    if (window.CladAccount?.own() ? !window.CladLive?.connected() : !S.pres?.connected && !window.CladAccount?.builtin()) C.queued.add(m.id);
+    if (!window.CladLive?.connected()) C.queued.add(m.id);
     addMsgs([m], false); C.ok = true; updateStatus();
   } catch (e) { alert('Could not send message: ' + e.message); }
   $('#msend').disabled = false;
@@ -1380,7 +1372,7 @@ function renderPartsList() {
       ${open ? `<div class="gbody">${parts.map(x => row(x, insts.filter(i => i.part_id === x.id))).join('')}</div>` : ''}</div>`;
   };
   $('#partslist').innerHTML = p.parts.length ? names.map(grow).join('')
-    : '<p class="mute">No parts yet. Drop a STEP file here, or let Claude build one.</p>';
+    : '<p class="mute">No parts yet. Drop a STEP file here, or let the Designer build one.</p>';
   $$('#partslist .grow').forEach(el => {
     const g = el.dataset.grp;
     el.onclick = e => {

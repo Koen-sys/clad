@@ -1,7 +1,7 @@
 """GET /api/claude/limits: the host owner's Claude plan limits, for the robot over the chat (contract 25).
 
 The Claude Code status line on the host writes a small JSON file (atomic replace); CLAD_USAGE_FILE names it. No default:
-unset means the feature is off. Admin only, like resident mode. Anything wrong with the file means "not available".
+unset means the feature is off. Admin only, like the Designer session on this server. Anything wrong with the file means "not available".
 """
 import json
 import math
