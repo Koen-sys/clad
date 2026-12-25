@@ -59,3 +59,14 @@ no emoji, no uppercase labels except where the app already uses them. Pictures u
 - Stop only processes you started, by process id. No questions in Clad chats or with AskUserQuestion: put them in the report. No commit, no push.
 - README and the CLAUDE.md lines that mention the home page: update briefly.
 - Report: files, decisions, real test output, screenshot paths, the command that starts the demo, what you did not verify.
+
+## Follow-up: full screen, calmer
+The live page felt "too small and cramped". Where this differs from the text above, this wins.
+- **Full window:** no 1500 px limit, no framed cards. Project list flush left (`clamp(280px, 17vw, 380px)`), one hairline, the parts fill the rest.
+- **Scale:** 15px on this page (16px from 1800px wide), nothing below 13px; tiles `clamp(200px, 10.5vw, 300px)` minimum, 22px apart (5 columns at 1440, 6 at 1920, 7 at 2560).
+- **Tiles:** no border or box, only the picture on a dark well with name and size below; "×N" only above 1, "not placed" only when not filtering for it; the library mark is an icon.
+  The full wording stays in the link's title and label.
+- **Header and bars:** facts in one muted line without "changed"; "Add a description" and the pencils on hover or focus (always on touch); borderless filters;
+  "Open assembly" is the only filled button (New project outlined, Import STEP and Component library as text).
+- **Designer:** dot and short words, details in the tooltip; activity text only while it works (the Designer is not waiting for messages).
+- **Pictures:** CSS makes old blue-grey and new beige pictures alike (`grayscale` + `sepia`, `mix-blend-mode: lighten` over the well). Files are not touched.
