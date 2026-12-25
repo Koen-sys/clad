@@ -226,6 +226,7 @@ encryption key out of the volume; back it up, because without it stored API keys
 | `CLAD_URL` | `http://127.0.0.1:8801` | Server the CLI talks to |
 | `CLAD_PUBLIC_URL` | unset | Public base URL of this server (e.g. `https://clad.example.com`). The server reports it in `/healthz`; the CLI uses it for printed links (its own `CLAD_PUBLIC_URL` wins, else the server's, else `CLAD_URL`). Also the https origin users need to connect their own Claude from other computers |
 | `CLAD_CLAUDE_TRANSCRIPTS` | unset | Directory of Claude Code session transcripts. Together with `CLAD_RESIDENT_SESSION` (session id) or `CLAD_RESIDENT_SESSION_FILE` (file holding the id) it turns on token accounting for the resident Claude; otherwise tokens are null |
+| `CLAD_USAGE_FILE` | unset | JSON file with the host owner's Claude plan usage (5-hour and weekly window), written by the host's Claude Code status line. Turns on the usage robot over the chat (resident projects, admins only). In Docker, mount the file's directory read-only: the file is replaced atomically |
 | `CLAD_CCX` | `ccx` on PATH | CalculiX solver binary for simulations (Docker image: `/usr/bin/ccx`; Debian/Ubuntu: `apt-get install calculix-ccx`) |
 | `CLAD_SIM_WAIT` | `240` | Seconds the designer's `sim_run` tool waits for a run (queue included) before answering "still running" |
 | `CLAD_SIM_IMPROVE` | `1` | `0` switches the improvement loop off (no `sim_improve` tool, no rounds in the window); vibration studies keep working. Read at start |

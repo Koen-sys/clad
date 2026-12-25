@@ -29,8 +29,10 @@ services:
       CLAD_PUBLIC_URL: "${CLAD_PUBLIC_URL:-}"        # https://clad.example.com: needed so users can connect their own Claude
       CLAD_MCP_ORIGINS: "${CLAD_MCP_ORIGINS:-}"      # further allowed https origins, comma separated
       CLAD_SIM_IMPROVE: "${CLAD_SIM_IMPROVE:-1}"     # 0 switches the design improvement loop off
+      # CLAD_USAGE_FILE: /usage/usage.json          # optional: usage robot; mount the directory below (the file is replaced atomically)
     volumes:
       - clad-data:/data
+      # - /path/to/usage-dir:/usage:ro              # optional, with CLAD_USAGE_FILE
     pids_limit: 1024                                   # no systemd scope in a container: this bounds fork bombs
     # No `privileged`, no extra capabilities: the build sandbox (Landlock + seccomp) needs none. Docker's default
     # seccomp profile must allow the landlock_* syscalls (444-446); on an engine whose profile lacks them the builds

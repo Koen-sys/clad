@@ -24,7 +24,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import activity, anchors, asks, assembly, auth, batches, commentimages, designer, library, mates, mcp_server, projthumb, retention, sandbox, springs, tokens, viewmesh
+from . import activity, anchors, asks, assembly, auth, batches, commentimages, designer, library, mates, mcp_server, projthumb, retention, sandbox, springs, tokens, usagelimits, viewmesh
 from .gen import routes as genroutes
 from .print import agent as printagent, routes as printroutes
 from .render import routes as renderroutes
@@ -260,6 +260,7 @@ auth.init(db, DB_PATH, DATA, WORK, BACKUP_DIR)      # accounts: tables/columns, 
 app.add_middleware(auth.AuthMiddleware)              # login + project ownership for every /api route
 app.include_router(auth.router)                      # registered first: designer.router's POST .../messages (images) wins
 app.include_router(designer.router)
+app.include_router(usagelimits.router)               # GET /api/claude/limits (contract 25)
 app.router.on_startup.append(sweep_orphans)
 app.router.on_startup.append(lambda: retention.prune_all(db, vdir_row))      # contract 9: once at startup (idempotent)
 app.router.on_startup.append(designer.resume)

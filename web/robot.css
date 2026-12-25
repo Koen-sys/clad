@@ -1,0 +1,130 @@
+/* The usage robot over the chat composer (robot.js). Only transform and opacity move. */
+#robo{flex:none;position:relative;height:0;z-index:6;--mood:var(--ok);--hide:44px;--shade:color-mix(in srgb,var(--sand) 62%,var(--slate))}
+#robo[data-mood=focused],.rb-win[data-mood=focused]{--mood:var(--info)}
+#robo[data-mood=worried],.rb-win[data-mood=worried]{--mood:var(--warn)}
+#robo[data-mood=exhausted],.rb-win[data-mood=exhausted]{--mood:var(--err)}
+.rb-win{--mood:var(--ok)}
+#robo:has(+#cwarn:not([hidden])){top:6px}
+#tab-chat.hasrobot #cstatus{min-height:34px;line-height:20px;padding:7px 86px 6px 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* the stage is cut off at the ledge: whatever is below it is behind the composer */
+.rb-stage{position:absolute;right:2px;bottom:0;width:92px;height:112px;overflow:hidden;pointer-events:none}
+.rb-bot{position:absolute;left:14px;bottom:0;width:64px;height:76px;transform:translateY(var(--hide));transform-origin:50% 100%}
+.rb-bot svg{display:block;overflow:visible}
+.up .rb-bot{transform:none;animation:rb-jump .66s cubic-bezier(.3,.7,.4,1) both}
+.down .rb-bot{animation:rb-drop .34s ease-in both}
+@keyframes rb-jump{
+  0%{transform:translateY(var(--hide))}
+  12%{transform:translateY(49px) scale(1.14,.84)}
+  40%{transform:translateY(-22px) scale(.88,1.14)}
+  58%{transform:translateY(-14px) scale(1.02,.98)}
+  74%{transform:translateY(0) scale(1.16,.82)}
+  87%{transform:translateY(-5px) scale(.95,1.06)}
+  100%{transform:none}}
+@keyframes rb-drop{0%{transform:none}25%{transform:translateY(-5px) scale(.95,1.06)}100%{transform:translateY(var(--hide))}}
+.rb-dust{position:absolute;bottom:1px;width:12px;height:2px;border-radius:2px;background:var(--mood);opacity:0}
+.rb-dust.l{left:9px;--dx:-9px}.rb-dust.r{right:9px;--dx:9px}
+.up .rb-dust{animation:rb-dust .42s .47s ease-out}
+@keyframes rb-dust{0%{opacity:.9;transform:none}100%{opacity:0;transform:translate(var(--dx),-5px) scaleX(.3)}}
+
+.rb-hands{position:absolute;right:16px;bottom:-6px;width:64px;height:13px;pointer-events:none;transition:opacity .15s .22s,transform .2s .22s}
+.rb-hands svg{display:block}
+.up .rb-hands{opacity:0;transform:translateY(-7px);transition:opacity .08s .06s,transform .12s .06s}
+
+/* drawing */
+#robo .s0{stop-color:#fffaf4}#robo .s1{stop-color:var(--sand)}#robo .s2{stop-color:var(--shade)}
+#robo .glass{fill:var(--graphite);stroke:color-mix(in srgb,var(--mood) 45%,var(--slate));stroke-width:1}
+#robo .ear{fill:var(--peach)}
+#robo .neck{fill:var(--slate);stroke:var(--mute);stroke-width:1}
+#robo .limb,#robo .stem{fill:none;stroke:var(--mute);stroke-width:3.4;stroke-linecap:round}
+#robo .stem{stroke-width:2.2}
+#robo .mitt{fill:var(--peach);stroke:var(--graphite);stroke-width:1}
+#robo .groove{stroke:#0b0d1077;stroke-width:1;stroke-linecap:round}
+#robo .shoe{fill:var(--peach)}
+#robo .shine,#robo .glare{fill:none;stroke:#fff;stroke-width:1.6;stroke-linecap:round}
+#robo .glare{opacity:.22;stroke-width:1.3}
+#robo .bulb,#robo .lit,#robo .zzz{fill:var(--mood)}
+#robo .halo,#robo .glow{fill:var(--mood);opacity:.2}
+#robo .lit{stroke:var(--mood);stroke-width:.8;stroke-linejoin:round}
+#robo .arc{fill:none;stroke:var(--mood);stroke-width:3;stroke-linecap:round}
+#robo .brow{fill:none;stroke:var(--mood);stroke-width:1.7;stroke-linecap:round}
+#robo .mouth path,#robo .mouth ellipse{fill:none;stroke:var(--graphite);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+#robo .mouth .fill{fill:var(--graphite)}
+#robo .cheeks{fill:var(--accent);opacity:0}
+#robo[data-mood=cheerful] .cheeks{opacity:.45}
+#robo .cell{fill:var(--slate)}
+#robo .charge{fill:var(--mood);transform-box:fill-box;transform-origin:left}
+#robo .drop{fill:var(--info);stroke:var(--graphite);stroke-width:1;opacity:0}
+#robo .zzz{fill:none;stroke:var(--mood);stroke-width:1.3;stroke-linecap:round;stroke-linejoin:round;opacity:0}
+
+/* one face per mood */
+#robo [class^=e-],#robo [class^=m-]{display:none}
+#robo[data-mood=cheerful] :is(.e-cheerful,.m-cheerful),#robo[data-mood=focused] :is(.e-focused,.m-focused),
+#robo[data-mood=worried] :is(.e-worried,.m-worried),#robo[data-mood=exhausted] :is(.e-exhausted,.m-exhausted){display:inline}
+#robo:not(.up) .open-show,#robo[data-mood].up .open-hide{display:none}
+
+/* life: blink, glance, a curious little bob */
+#robo .blink{transform-origin:32px 24px;animation:rb-blink 5.2s infinite}
+@keyframes rb-blink{0%,93%,97%,100%{transform:none}95%{transform:scaleY(.08)}}
+#robo .glance{animation:rb-glance 11s ease-in-out infinite}
+@keyframes rb-glance{0%,38%,56%,72%,86%,100%{transform:none}42%,52%{transform:translateX(-3px)}76%,82%{transform:translateX(3px)}}
+#robo:not(.up):not(.down) .rb-bot{animation:rb-peek 11s ease-in-out infinite}
+@keyframes rb-peek{0%,60%,70%,100%{transform:translateY(var(--hide))}63%,67%{transform:translateY(calc(var(--hide) - 2px))}}
+#robo .halo{transform-origin:32px 5px;animation:rb-pulse 2.6s ease-in-out infinite}
+@keyframes rb-pulse{50%{transform:scale(1.35);opacity:.08}}
+
+#robo .arm{transition:transform .2s ease}
+#robo .arm.l{transform-origin:21px 49px}#robo .arm.r{transform-origin:43px 49px}
+.up .arm.l{transform:rotate(95deg)}.up .arm.r{transform:rotate(-95deg)}
+#robo.up .arm{transition:transform .3s .18s cubic-bezier(.3,1.8,.5,1)}
+#robo[data-mood=cheerful].up .arm.r{animation:rb-wave .9s .65s ease-in-out 2}
+@keyframes rb-wave{0%,100%{transform:rotate(-95deg)}25%{transform:rotate(-120deg)}75%{transform:rotate(-70deg)}}
+#robo[data-mood=focused].up .arm.l{transform:rotate(18deg)}                        /* one hand up, at the ready */
+#robo[data-mood=worried].up .arm.l{transform:rotate(104deg)}#robo[data-mood=worried].up .arm.r{transform:rotate(-104deg)}   /* hands to the cheeks */
+#robo[data-mood=exhausted].up .arm.l{transform:rotate(-14deg)}#robo[data-mood=exhausted].up .arm.r{transform:rotate(14deg)}  /* arms hang */
+
+#robo[data-mood=worried] .drop{opacity:1;animation:rb-drip 2.4s ease-in infinite}
+@keyframes rb-drip{0%{transform:translateY(-2px);opacity:0}15%,65%{opacity:1}100%{transform:translateY(11px);opacity:0}}
+#robo .bent,#robo[data-mood=exhausted] .straight{display:none}
+#robo[data-mood=exhausted] .bent{display:inline}
+#robo[data-mood=exhausted] .tip{transform:translate(-8.5px,1px)}                       /* a drooping antenna */
+#robo[data-mood=exhausted] .halo{animation:none}
+#robo[data-mood=exhausted] .bulb{animation:rb-flicker 2.3s steps(1) infinite}
+@keyframes rb-flicker{0%,100%{opacity:1}42%{opacity:.15}48%{opacity:.9}55%{opacity:.1}63%{opacity:1}80%{opacity:.4}84%{opacity:1}}
+#robo[data-mood=exhausted] .zzz{opacity:1;animation:rb-zzz 3.2s ease-in-out infinite}
+@keyframes rb-zzz{0%{transform:translate(-2px,3px);opacity:0}30%,70%{opacity:1}100%{transform:translate(3px,-1px);opacity:0}}
+
+/* the fixed hit area, and the bridge that keeps the pointer "on the robot" while it is up */
+#robo-btn,#robo-btn:hover,#robo-btn:active{position:absolute;right:14px;bottom:0;width:68px;height:34px;padding:0;margin:0;border:0;border-radius:10px;background:transparent}
+#robo-btn:focus-visible{outline:2px solid color-mix(in srgb,var(--mood) 80%,transparent);outline-offset:-2px}
+.rb-bridge{position:absolute;right:6px;bottom:30px;width:84px;height:62px;display:none}
+.up .rb-bridge{display:block}
+
+/* speech bubble, HUD style */
+#robo-bubble{position:absolute;right:8px;bottom:88px;width:min(262px,calc(100% - 16px));padding:11px 13px 12px;font-size:12px;line-height:1.4;text-align:left;
+  background:linear-gradient(160deg,color-mix(in srgb,var(--mood) 13%,var(--panel)),var(--panel) 55%);border:1px solid color-mix(in srgb,var(--mood) 55%,var(--line));
+  border-radius:4px 14px;box-shadow:0 10px 30px #000c,0 0 18px color-mix(in srgb,var(--mood) 22%,transparent);
+  visibility:hidden;opacity:0;transform:translateY(10px) scale(.6);transform-origin:calc(100% - 40px) 100%;transition:opacity .12s,transform .16s,visibility 0s .16s}
+.up #robo-bubble{visibility:visible;opacity:1;transform:none;transition:opacity .16s .26s,transform .3s .26s cubic-bezier(.3,1.6,.5,1),visibility 0s .26s}
+#robo-bubble::before,#robo-bubble::after{content:'';position:absolute;width:11px;height:11px;border:0 solid var(--mood)}
+#robo-bubble::before{left:-1px;top:-1px;border-width:2px 0 0 2px;border-top-left-radius:4px}
+#robo-bubble::after{right:34px;bottom:-6.5px;background:var(--panel);border-width:0 1px 1px 0;border-color:color-mix(in srgb,var(--mood) 55%,var(--line));transform:rotate(45deg)}
+.rb-scroll{max-height:var(--room,none);overflow-y:auto;overflow-x:hidden}
+.rb-head{display:flex;align-items:center;gap:6px;font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:.18em;color:var(--sand)}
+.rb-head i{width:6px;height:6px;background:var(--mood);transform:rotate(45deg)}
+.rb-head span{margin-left:auto;font-weight:400;letter-spacing:.1em;color:var(--mute)}
+.rb-line{margin:6px 0 2px;font-size:13px;color:var(--fg)}
+.rb-win{margin-top:9px}
+.rb-row{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.rb-row b{font-size:14px;font-weight:600;color:var(--mood);font-variant-numeric:tabular-nums}
+.rb-bar{display:flex;gap:2px;height:9px;margin:4px 0 3px;transform:skewX(-20deg);padding:0 2px}
+.rb-bar i{flex:1;background:var(--raise);border-radius:1px}
+.rb-bar i.on{background:var(--mood)}
+.up .rb-bar i.on{animation:rb-charge .2s calc(.34s + var(--i) * .025s) both}
+@keyframes rb-charge{from{opacity:0;transform:scaleY(.3)}}
+.rb-reset{font-size:11px;color:var(--mute);font-variant-numeric:tabular-nums}
+.rb-stale{margin-top:9px;padding-top:6px;border-top:1px dashed var(--line);font-size:11px;color:var(--warn)}
+
+@media (prefers-reduced-motion:reduce){
+  #robo *,#robo *::before,#robo *::after{animation:none!important;transition:none!important}
+}
