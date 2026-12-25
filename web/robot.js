@@ -1,3 +1,4 @@
+import { setupWork } from './robotwork.js';
 // The usage robot (contract 25): it peeks over the chat composer and, on hover, focus or tap, jumps up and shows how much of
 // the Claude plan's limits is used. Admins only, on host projects (the host session works on those). Data: GET /api/claude/limits.
 const $ = s => document.querySelector(s);
@@ -12,31 +13,42 @@ const MOODS = {                                              // by the highest `
 const moodOf = u => u >= 95 ? 'exhausted' : u >= 80 ? 'worried' : u >= 50 ? 'focused' : 'cheerful';
 
 const eye = (x, inner) => `<circle class="glow" cx="${x}" cy="23.5" r="7"/>${inner}`;
-const BOT = `<svg width="64" height="76" viewBox="0 0 64 76" aria-hidden="true">
-<defs><linearGradient id="rb-shell" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="s0"/><stop offset=".55" class="s1"/><stop offset="1" class="s2"/></linearGradient></defs>
-<g class="legs"><path class="limb" d="M26 62v9M38 62v9"/><rect class="shoe" x="18.5" y="69" width="12" height="6.5" rx="3.2"/><rect class="shoe" x="33.5" y="69" width="12" height="6.5" rx="3.2"/></g>
-<rect class="neck" x="26" y="37" width="12" height="9" rx="2"/>
+// the drawing in pieces: robotwork.js puts the same robot on its job site
+const LEGS = `<g class="legs"><path class="limb" d="M26 62v9M38 62v9"/><rect class="shoe" x="18.5" y="69" width="12" height="6.5" rx="3.2"/><rect class="shoe" x="33.5" y="69" width="12" height="6.5" rx="3.2"/></g>`;
+const TORSO = `<rect class="neck" x="26" y="37" width="12" height="9" rx="2"/>
 <rect fill="url(#rb-shell)" x="19.5" y="43" width="25" height="22" rx="9"/>
-<rect class="glass" x="24" y="48.5" width="16" height="9" rx="3"/><rect class="cell" x="26" y="51" width="12" height="4" rx="1.5"/><rect class="charge" x="26" y="51" width="12" height="4" rx="1.5"/>
-<path class="stem straight" d="M32 12V6"/><path class="stem bent" d="M32 11q0-9.5-8-6"/><g class="tip"><circle class="halo" cx="32" cy="5" r="5"/><circle class="bulb" cx="32" cy="5" r="3.2"/></g>
-<rect class="ear" x="7.5" y="18" width="8" height="13" rx="3.5"/><rect class="ear" x="48.5" y="18" width="8" height="13" rx="3.5"/>
+<rect class="glass" x="24" y="48.5" width="16" height="9" rx="3"/><rect class="cell" x="26" y="51" width="12" height="4" rx="1.5"/><rect class="charge" x="26" y="51" width="12" height="4" rx="1.5"/>`;
+const ANTENNA = `<path class="stem straight" d="M32 12V6"/><path class="stem bent" d="M32 11q0-9.5-8-6"/><g class="tip"><circle class="halo" cx="32" cy="5" r="5"/><circle class="bulb" cx="32" cy="5" r="3.2"/></g>`;
+const SKULL = `<rect class="ear" x="7.5" y="18" width="8" height="13" rx="3.5"/><rect class="ear" x="48.5" y="18" width="8" height="13" rx="3.5"/>
 <rect fill="url(#rb-shell)" x="11" y="10" width="42" height="31" rx="14"/>
-<path class="shine" d="M19 14.2q5-2.6 10-2.4"/>
-<rect class="glass visor" x="15.5" y="15" width="33" height="17.5" rx="8"/>
-<path class="glare" d="M19.5 20q1.5-2.6 5-2.8"/>
-<g class="glance"><g class="blink">
+<path class="shine" d="M19 14.2q5-2.6 10-2.4"/>`;
+const VISOR = `<rect class="glass visor" x="15.5" y="15" width="33" height="17.5" rx="8"/>
+<path class="glare" d="M19.5 20q1.5-2.6 5-2.8"/>`;
+const EYES = `<g class="glance"><g class="blink">
   <g class="e-cheerful">${eye(25, '<rect class="lit open-hide" x="22.2" y="19" width="5.6" height="9.5" rx="2.8"/><path class="arc open-show" d="M21.3 26q3.7-7.4 7.4 0"/>')}${eye(39, '<rect class="lit open-hide" x="36.2" y="19" width="5.6" height="9.5" rx="2.8"/><path class="arc open-show" d="M35.3 26q3.7-7.4 7.4 0"/>')}</g>
   <g class="e-focused">${eye(25, '<path class="lit" d="M21 20.5l8.5 3v3.5H21z"/>')}${eye(39, '<path class="lit" d="M43 20.5l-8.5 3v3.5H43z"/>')}</g>
   <g class="e-worried">${eye(25, '<circle class="lit" cx="25" cy="25" r="3.7"/><path class="brow" d="M21 20.5l7.5-2.8"/>')}${eye(39, '<circle class="lit" cx="39" cy="25" r="3.7"/><path class="brow" d="M43 20.5l-7.5-2.8"/>')}</g>
   <g class="e-exhausted">${eye(25, '<path class="lit" d="M21 24.8l8.5-1.8q.2 5-4 5.2t-4.5-3.4z"/><path class="brow" d="M20.3 23.2l9.5-2"/>')}${eye(39, '<path class="lit" d="M43 24.8l-8.5-1.8q-.2 5 4 5.2t4.500-3.4z"/><path class="brow" d="M43.700 23.2l-9.500-2"/>')}</g>
-</g></g>
-<g class="mouth">
+</g></g>`;
+const MOUTH = `<g class="mouth">
   <path class="m-cheerful open-hide" d="M28.5 35.5q3.500 3 7 0"/><path class="m-cheerful open-show fill" d="M27.500 34.500h9q-.500 4.800-4.500 4.800t-4.500-4.800z"/>
   <path class="m-focused" d="M29 36.500h6"/><path class="m-worried" d="M27 37.500q1.700-2.500 3.300-.500t3.400 0 3.300.500"/><ellipse class="m-exhausted fill" cx="32" cy="36.800" rx="2.400" ry="2.700"/>
-</g>
-<g class="cheeks"><circle cx="17.500" cy="35" r="2.300"/><circle cx="46.500" cy="35" r="2.300"/></g>
-<path class="drop" d="M52.500 9.500q4.200 5.600 3.500 8a3.600 3.600 0 0 1-7 0q-.700-2.400 3.500-8z"/>
-<path class="zzz" d="M45 2.500h5l-5 5.500h5M53 .800h3.500l-3.500 3.800h3.500"/>
+</g>`;
+const CHEEKS = `<g class="cheeks"><circle cx="17.500" cy="35" r="2.300"/><circle cx="46.500" cy="35" r="2.300"/></g>`;
+const EXTRA = `<path class="drop" d="M52.500 9.500q4.200 5.600 3.500 8a3.600 3.600 0 0 1-7 0q-.700-2.400 3.500-8z"/>
+<path class="zzz" d="M45 2.500h5l-5 5.500h5M53 .800h3.500l-3.500 3.800h3.500"/>`;
+const FACE = `${EYES}
+${MOUTH}
+${CHEEKS}
+${EXTRA}`;
+const BOT = `<svg width="64" height="76" viewBox="0 0 64 76" aria-hidden="true">
+<defs><linearGradient id="rb-shell" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="s0"/><stop offset=".55" class="s1"/><stop offset="1" class="s2"/></linearGradient></defs>
+${LEGS}
+${TORSO}
+${ANTENNA}
+${SKULL}
+${VISOR}
+${FACE}
 <g class="arm l"><path class="limb" d="M21 49q-8 3-11 11"/><circle class="mitt" cx="10" cy="61" r="4.600"/></g>
 <g class="arm r"><path class="limb" d="M43 49q8 3 11 11"/><circle class="mitt" cx="54" cy="61" r="4.600"/></g>
 </svg>`;
@@ -51,7 +63,7 @@ root.innerHTML = `<div class="rb-stage"><div class="rb-bot">${BOT}</div><i class
 <div class="rb-bridge"></div>
 <div id="robo-bubble" role="tooltip"><div class="rb-scroll">
   <div class="rb-head"><i></i>Plan limits<span>used so far</span></div>
-  <p class="rb-line"></p><div class="rb-wins"></div><div class="rb-stale" hidden></div>
+  <p class="rb-line"></p><div class="rb-wins"></div><div class="rb-stale" hidden></div><div class="rb-job" hidden></div>
 </div></div>`;
 const tab = $('#tab-chat');
 tab.insertBefore(root, $('#cwarn'));
@@ -59,6 +71,7 @@ const q = s => root.querySelector(s);
 const btn = q('#robo-btn'), bubble = q('#robo-bubble'), wins = q('.rb-wins');
 
 let data = null, skew = 0, asked = 0, busy = false, open = false, line = '', lineMood = '', leaveT = 0, hovering = false, touch = false;
+const work = setupWork(root, tab, { LEGS, TORSO, ANTENNA, SKULL, VISOR, EYES, MOUTH, CHEEKS, EXTRA }, () => open);
 const serverNow = () => Date.now() / 1000 + skew;
 const set = (el, text) => { if (el.textContent !== text) el.textContent = text; };
 
@@ -94,11 +107,12 @@ function values() {                                          // a window past it
 function paint() {
   const show = eligible() && !!data?.available;
   if (root.hidden === show) { root.hidden = !show; tab.classList.toggle('hasrobot', show); }
-  if (!show) { setOpen(false, true); return; }
+  if (!show) { setOpen(false, true); work.sync(); return; }
   const list = values(), top = Math.max(...list.map(w => w.used)), mood = moodOf(top);
   root.dataset.mood = mood;
   q('.charge').style.transform = `scaleX(${top / 100})`;
-  const label = `Usage limit robot. ${list.map(w => `${w.label}: ${w.used}% used`).join(', ')}.`;
+  work.sync();
+  const label = `Usage limit robot. ${list.map(w => `${w.label}: ${w.used}% used`).join(', ')}.${work.says()}`;
   if (btn.getAttribute('aria-label') !== label) btn.setAttribute('aria-label', label);
   if (mood !== lineMood) { lineMood = mood; const all = MOODS[mood]; line = all[Math.floor(Math.random() * all.length)]; }
   set(q('.rb-line'), top >= 100 ? 'Limit reached. Wake me after the reset.' : line);
@@ -139,6 +153,7 @@ function setOpen(on, quiet) {
   }
   root.classList.toggle('up', on);
   root.classList.toggle('down', !on && !quiet);
+  work.opened(on);
 }
 
 const enter = e => { if (e.pointerType === 'touch') return; hovering = true; setOpen(true); };
@@ -166,5 +181,6 @@ function tick() {
   if (tab.hidden) setOpen(false, true);
   paint();
 }
+addEventListener('clad-work', () => paint());
 setInterval(tick, 1000);
 document.addEventListener('visibilitychange', tick);

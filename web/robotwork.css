@@ -1,0 +1,104 @@
+/* The robot at work (robotwork.js). Only transform and opacity move; the chat status row grows once to make room. */
+#tab-chat.hasrobot #cstatus{height:34px;transition:height .25s ease,padding .25s ease}
+/* at work: two lines at the left, low in the row; clip-path keeps a third line from showing under them */
+#tab-chat.hasrobot.atwork #cstatus{height:84px;line-height:19px;padding:39px 152px 0 12px;white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;clip-path:inset(0 0 6px 0)}
+#tab-chat.hasrobot.atwork.rw-small #cstatus{height:68px;padding:23px 128px 0 12px}
+
+.rw{position:absolute;right:14px;bottom:0;width:136px;height:92px;overflow:hidden;pointer-events:none;display:flex;align-items:flex-end;--slow:1}
+.rw:empty{display:none}
+.rw-svg{flex:none;display:block;overflow:visible}
+.rw-small .rw{transform:scale(.8);transform-origin:100% 100%}
+#robo[data-mood=exhausted] .rw{--slow:1.6}
+.atwork .rb-stage,.atwork .rb-hands{visibility:hidden}
+.atwork #robo-btn,.atwork #robo-btn:hover,.atwork #robo-btn:active{height:74px}
+.atwork.rw-small #robo-btn{height:60px}
+.atwork .rb-bridge{bottom:72px;height:20px}                       /* the bridge stays above the hit area, so a tap still reaches it */
+.atwork.rw-small .rb-bridge{bottom:58px;height:34px}
+.rb-job{margin-top:9px;padding-top:6px;border-top:1px dashed var(--line);font-size:11px;font-style:italic;color:var(--sand)}
+
+/* every moving group: its keyframes come from the scene, all of one scene share one clock */
+.rw .rw-t{animation-duration:calc(var(--dur) * var(--slow));animation-timing-function:linear;animation-iteration-count:infinite}
+.rw.once .rw-t{animation-iteration-count:1;animation-fill-mode:forwards}
+
+/* climbing up, the hat going on; later the hat going off and sinking back to the peeking height */
+.rw.climb .rw-bot{animation:rw-climb .55s cubic-bezier(.3,.7,.4,1) both}
+@keyframes rw-climb{0%{transform:translateY(44px)}55%{transform:translateY(-4px) scale(1,1.03)}78%{transform:translateY(2px)}100%{transform:none}}
+.rw.climb .rw-hat{animation:rw-hat .35s .3s ease-in both}
+@keyframes rw-hat{0%{transform:translateY(-14px);opacity:0}70%{transform:translateY(1px);opacity:1}100%{transform:none}}
+.rw.climb .rw-site{animation:rw-site .3s .2s ease-out both}
+@keyframes rw-site{from{transform:translateY(12px);opacity:0}}
+.rw-mask{transform-origin:28px 14px;animation:rw-mask .5s .1s cubic-bezier(.5,0,.5,1.5) both}
+@keyframes rw-mask{from{transform:translateY(-9px) scaleY(.25)}}
+#robo[data-work=leave] .rw-hat{animation:rw-hatoff .3s ease-in forwards}
+@keyframes rw-hatoff{to{transform:translate(9px,-13px) rotate(24deg);opacity:0}}
+#robo[data-work=leave] .rw-bot{animation:rw-sink .4s .3s ease-in forwards}
+@keyframes rw-sink{to{transform:translateY(44px)}}
+#robo[data-work=leave] :is(.rw-site,.rw-fx){opacity:0;transition:opacity .3s}
+
+/* paused: the bubble is open (it looks at you and holds its tool), or nobody can see it */
+.up .rw .rw-t{animation-play-state:paused}
+#robo.up .rw .rw-look{animation:none!important;transform:none!important}
+.up .rw .rw-fx{visibility:hidden}
+.rw-paused .rw *{animation-play-state:paused!important}
+
+/* drawing: the robot's own classes come from robot.css */
+#robo .rw .sleeve{fill:var(--mute)}
+#robo .rw .halo{animation:none}                    /* a pulsing halo would reach over the messages */
+#robo .rw .cap{fill:var(--mute);stroke:var(--graphite);stroke-width:.8}
+#robo .rw .hat{fill:color-mix(in srgb,var(--warn) 78%,var(--accent));stroke:var(--graphite);stroke-width:1}
+#robo .rw .hat-rib{fill:var(--warn)}
+#robo .rw .shine{fill:none;stroke:#fff;stroke-width:1.4;stroke-linecap:round}
+.rw :is(.wood,.wood-d){fill:color-mix(in srgb,var(--peach) 66%,var(--slate));stroke:var(--graphite);stroke-width:1}
+.rw .grain{fill:none;stroke:#0b0d1055;stroke-width:1.2;stroke-linecap:round}
+.rw .kerf{fill:none;stroke:var(--graphite);stroke-width:2.4}
+.rw .trestle{fill:none;stroke:color-mix(in srgb,var(--peach) 42%,var(--slate));stroke-width:3.4;stroke-linecap:round}
+.rw :is(.metal,.blade){fill:#c3c8ce;stroke:var(--graphite);stroke-width:1;stroke-linejoin:round}
+.rw .steel{fill:#5d6570;stroke:#9aa1aa;stroke-width:1}
+.rw .edge{fill:none;stroke:var(--graphite);stroke-width:1}
+.rw .nail{fill:#dde1e6;stroke:var(--graphite);stroke-width:.8}
+.rw .stone{fill:var(--mute)}
+.rw .dirt{fill:color-mix(in srgb,var(--peach) 46%,var(--slate));stroke:color-mix(in srgb,var(--peach) 70%,var(--slate));stroke-width:1}
+.rw .blade.saw{fill:#eef2f6;stroke-width:1.3}
+.rw .part.held{fill:var(--warn)}
+.rw .ghost{fill:none;stroke:var(--mute);stroke-width:1;stroke-dasharray:2.5 2.5}
+#robo .rw .mouth .sad{stroke-width:1.9}
+.rw :is(.shaft,.handle){fill:none;stroke:color-mix(in srgb,var(--peach) 80%,var(--sand));stroke-width:3.4;stroke-linecap:round}
+.rw .handle-d{fill:var(--accent);stroke:var(--graphite);stroke-width:1;stroke-linejoin:round}
+.rw .wrench-o{fill:none;stroke:var(--graphite);stroke-width:6;stroke-linecap:round}
+.rw .wrench-h{fill:none;stroke:#c3c8ce;stroke-width:4;stroke-linecap:round}
+.rw .torch{fill:none;stroke:var(--accent);stroke-width:5;stroke-linecap:round}
+.rw .torch-n{fill:none;stroke:#c3c8ce;stroke-width:3.6}
+.rw .wire{fill:none;stroke:var(--sand);stroke-width:1.2}
+.rw .cable{fill:none;stroke:#6a727d;stroke-width:1.8;stroke-linecap:round}
+.rw .bead{fill:none;stroke:var(--accent);stroke-width:2.2;stroke-linecap:round}
+.rw .spark{fill:none;stroke:var(--warn);stroke-width:1.8;stroke-linecap:round}
+.rw .spark-tip{fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round}
+.rw .hit{fill:none;stroke:var(--sand);stroke-width:1.8;stroke-linecap:round}
+.rw .dust{fill:color-mix(in srgb,var(--peach) 55%,var(--sand))}
+.rw .smoke{fill:#8d949d;stroke:#b9bfc6;stroke-width:1}
+.rw .paper{fill:#2f6397;stroke:var(--info);stroke-width:1}
+.rw .paper-roll{fill:#6c9fd0;stroke:var(--graphite);stroke-width:1}
+.rw .ink{fill:none;stroke:#eef5fc;stroke-width:1.2;stroke-linejoin:round;stroke-linecap:round}
+.rw .qmark{fill:none;stroke:var(--warn);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+.rw .cone{fill:var(--accent);stroke:var(--graphite);stroke-width:1;stroke-linejoin:round}
+.rw .cone-w{fill:var(--sand)}
+.rw .tick-dot{fill:var(--sand)}
+.rw .part{fill:var(--peach);stroke:var(--sand);stroke-width:1;stroke-linejoin:round}
+.rw .hole{fill:var(--graphite)}
+.rw .lens{fill:#7db7e844;stroke:var(--sand);stroke-width:3}
+.rw .tick-bg{fill:var(--ok)}
+.rw .tick{fill:none;stroke:var(--graphite);stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+#robo .rw .mask{fill:#4a525d;stroke:#aab1ba;stroke-width:1.4}
+#robo .rw .mask-glass{fill:var(--graphite);stroke:var(--info);stroke-width:1}
+#robo .rw .mask-eye{fill:var(--mood)}
+#robo .rw .mask-slit{fill:none;stroke:#aab1ba;stroke-width:1.2;stroke-linecap:round}
+.rw .l0{stop-color:var(--info);stop-opacity:1}.rw .l1{stop-color:var(--info);stop-opacity:.45}.rw .l2{stop-color:var(--info);stop-opacity:0}
+.rw .arc-star{fill:var(--info);stroke:#fff;stroke-width:.8;stroke-linejoin:round}
+.rw .arc-core{fill:#fff}
+.rw .conf.ok{fill:var(--ok)}.rw .conf.warn,.rw .conf.spark{fill:var(--warn)}.rw .conf.info{fill:var(--info)}
+
+@media (prefers-reduced-motion:reduce){
+  #tab-chat.hasrobot #cstatus{transition:none}
+  .rw *,.rw.climb *{animation:none!important;transition:none!important}
+  .rw .rw-fx:not(.rw-arc){opacity:0!important}
+}

@@ -7,10 +7,11 @@ const $$ = s => [...document.querySelectorAll(s)];
 const A = () => window.CladApp;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-const L = { slug: null, es: null, lastEvt: 0, state: null, got: 0, steps: [], seen: new Map(), shownResult: 0, doneT: 0, dismissed: 0, open: false, err: '', since: null };
+const L = { slug: null, es: null, lastEvt: 0, state: null, got: 0, steps: [], seen: new Map(), shownResult: 0, doneT: 0, dismissed: 0, open: false, err: '', since: null, work: null };
 const live = window.CladLive = {
   get ok() { return !!L.es && L.es.readyState === 1 && Date.now() - L.lastEvt < 45000; },
   get state() { return L.state; }, paintPill, connect: slug => connect(slug),
+  get work() { return $('#cstatus')?.dataset.down ? null : L.work; },      // what the status line says is going on (robotwork.js)
 };
 
 // ---------------------------------------------------------------- DOM
@@ -220,6 +221,9 @@ function paintPill() {
   pill.className = `pill ${cls}`; pill.title = status;
   if (pill.lastElementChild.textContent !== label) pill.lastElementChild.textContent = label;
   if (cs && !cs.dataset.down) { cs.dataset.st = cls; if (cs.textContent !== status) cs.textContent = status; }
+  const work = cls === 'build' ? { slug: S.project.slug, building: true, stage: s.stage }
+    : status.startsWith('The Designer is working') ? { slug: S.project.slug } : null;
+  if (JSON.stringify(work) !== JSON.stringify(L.work)) { L.work = work; dispatchEvent(new Event('clad-work')); }
   const warn = $('#cwarn');
   if (warn) {
     const admin = window.CladAccount?.user?.is_admin && S.project.host;
