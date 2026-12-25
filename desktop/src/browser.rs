@@ -71,6 +71,8 @@ impl Browser {
         if change_address {
             url.push_str("#change");
         }
+        #[cfg(unix)]
+        crate::look::gtk(&dir.join("profile"));
         let mut command = match self.kind {
             Kind::Flatpak => {
                 let mut c = Command::new("flatpak");

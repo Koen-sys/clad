@@ -1,8 +1,10 @@
 // Entry point to the generative design window (contract 19): a "Generative design" section in Part view, under Simulations.
 // Self-contained: it reads the route from location.hash and talks to /api/projects/{ref}/gens. Not shown for library parts.
+import { openWindow } from './appwindow.js';
+
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const route = () => { const s = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean); return { proj: s[0], part: s[1] === 'part' ? s[2] : null }; };
-const open = (proj, id) => window.open(`/gen.html#/${encodeURIComponent(proj)}/${id}`, `clad-gen-${proj}-${id}`);
+const open = (proj, id) => openWindow(`/gen.html#/${encodeURIComponent(proj)}/${id}`, `clad-gen-${proj}-${id}`);
 let seq = 0;
 
 async function api(path, opt = {}) {

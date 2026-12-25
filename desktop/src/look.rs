@@ -1,0 +1,71 @@
+//! Linux: the profile gets Chromium's GTK look, so that the window has the desktop's own title bar (GNOME).
+use std::fs::{self, OpenOptions};
+use std::io::{ErrorKind, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
+
+use serde_json::{Map, Value};
+
+use crate::paths;
+
+/// Next to browser.txt: the profile that has been given the look. It is done once, so that a theme picked later stays.
+const DONE: &str = "gtk-look";
+
+/// Call before the browser starts. A failure is never a reason not to start: it is simply tried again the next time.
+pub fn gtk(profile: &Path) {
+    let Ok(base) = paths::base() else { return };
+    let marker = base.join(DONE);
+    let preferences = profile.join("Default/Preferences");
+    let done = fs::read(&marker).is_ok_and(|p| p == profile.as_os_str().as_encoded_bytes());
+    // (a profile that was deleted is new again)
+    if done && preferences.exists() {
+        return;
+    }
+    // a running browser would write its own settings over ours when it ends
+    if fs::symlink_metadata(profile.join("SingletonLock")).is_ok() {
+        return;
+    }
+    if set(&preferences).is_some() {
+        let _ = fs::write(marker, profile.as_os_str().as_encoded_bytes());
+    }
+}
+
+/// Changes the two settings and keeps everything else. None: the file is left as it was.
+fn set(file: &Path) -> Option<()> {
+    let mut all: Value = match fs::read(file) {
+        Ok(text) => serde_json::from_slice(&text).ok()?,
+        Err(e) if e.kind() == ErrorKind::NotFound => Value::Object(Map::new()),
+        Err(_) => return None,
+    };
+    object(object(&mut all, "extensions")?, "theme")?
+        .as_object_mut()?
+        .insert("system_theme".into(), 1.into()); // 1 = GTK
+    object(&mut all, "browser")?
+        .as_object_mut()?
+        .insert("custom_chrome_frame".into(), true.into());
+    fs::create_dir_all(file.parent()?).ok()?;
+    let temp = file.with_extension(format!("clad-{}", std::process::id()));
+    let written = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&temp)
+        .and_then(|mut f| {
+            f.write_all(&serde_json::to_vec(&all)?)?;
+            f.sync_all()
+        })
+        .and_then(|()| fs::rename(&temp, file));
+    if written.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    written.ok()
+}
+
+/// The object `parent[name]`, made if it is missing. None if something else is there.
+fn object<'a>(parent: &'a mut Value, name: &str) -> Option<&'a mut Value> {
+    let child = parent
+        .as_object_mut()?
+        .entry(name)
+        .or_insert_with(|| Value::Object(Map::new()));
+    child.is_object().then_some(child)
+}

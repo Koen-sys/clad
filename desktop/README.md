@@ -26,6 +26,9 @@ Start **Clad** and type the address of the computer that runs it, for example `1
 (`192.168.1.20:8801`), a host name or a full `http://` / `https://` address work too. Without a port it tries
 http 8801, https 443, https 8801 and http 80. Then log in as in the browser. Next time it goes straight there.
 
+On Linux the window has your desktop's own title bar (the browser's "GTK" appearance). It is set once; if you pick
+another theme in the app's browser settings, yours stays.
+
 **Change the address**: Linux: right-click the Clad icon > Change address. Windows: Start menu > "Clad - change address".
 
 Only connect to addresses you trust. Over plain `http` your password and your models are not encrypted: use it on your

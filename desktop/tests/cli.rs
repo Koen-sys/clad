@@ -414,6 +414,70 @@ fn snap_and_flatpak_browsers_get_a_folder_they_can_read() {
     assert!(!data.exists() && !user.base().exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn the_profile_gets_the_gtk_look_once_and_only_when_unused() {
+    let user = User::new("look");
+    user.add_browser("chromium");
+    let profile = user.base().join("profile");
+    let file = profile.join("Default/Preferences");
+    let marker = user.base().join("gtk-look");
+    let read = || std::fs::read_to_string(&file).unwrap();
+    let start = |program: &std::path::Path| {
+        let out = run(&mut user.command(program));
+        assert!(out.status.success() && text(&out).is_empty(), "{}", text(&out));
+    };
+    let gtk = r#"{"browser":{"custom_chrome_frame":true},"extensions":{"theme":{"system_theme":1}}}"#;
+
+    // a new profile has it before the first start
+    start(std::path::Path::new(BIN));
+    assert_eq!(read(), gtk);
+    // once: a theme the user picks later stays
+    let picked = r#"{"extensions":{"theme":{"system_theme":0}}}"#;
+    std::fs::write(&file, picked).unwrap();
+    start(&user.installed());
+    assert_eq!(read(), picked);
+
+    // an existing profile keeps its other settings (and numbers as they were)
+    std::fs::remove_file(&marker).unwrap();
+    std::fs::write(
+        &file,
+        r#"{"browser":{"custom_chrome_frame":false,"other":[1,"a"]},"extensions":{"theme":{"id":"x"}},"n":1.3442700665858088e16}"#,
+    )
+    .unwrap();
+    // in use: left alone, and tried again at the next start
+    let lock = profile.join("SingletonLock");
+    std::os::unix::fs::symlink("somewhere-1", &lock).unwrap();
+    let before = read();
+    start(&user.installed());
+    assert_eq!(read(), before);
+    assert!(!marker.exists());
+    std::fs::remove_file(&lock).unwrap();
+    start(&user.installed());
+    assert_eq!(
+        read(),
+        r#"{"browser":{"custom_chrome_frame":true,"other":[1,"a"]},"extensions":{"theme":{"id":"x","system_theme":1}},"n":1.3442700665858088e+16}"#
+    );
+    assert_eq!(
+        std::fs::read_dir(profile.join("Default")).unwrap().count(),
+        1,
+        "no temporary file is left"
+    );
+
+    // a file that cannot be understood is left alone, and the start goes on
+    std::fs::remove_file(&marker).unwrap();
+    for broken in ["{\"extensions\":", "[1]", r#"{"extensions":5}"#] {
+        std::fs::write(&file, broken).unwrap();
+        start(&user.installed());
+        assert_eq!(read(), broken);
+        assert!(!marker.exists());
+    }
+    assert!(wait_for(|| user.starts().lines().count() == 7), "{}", user.starts());
+
+    assert!(run(user.command(&user.installed()).arg("--uninstall")).status.success());
+    assert!(!user.base().exists());
+}
+
 #[cfg(windows)]
 #[test]
 fn a_download_installs_itself_and_is_removed_again() {

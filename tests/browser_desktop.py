@@ -81,6 +81,28 @@ V6 = serve((ROOT / "web" / "favicon.png").read_bytes(), "::1", socket.AF_INET6)
 HUNG_SOCK, HUNG = silent()
 DEAD = closed_port()
 
+# ---- one logo (contract 28, section 7): what the header shows, in a normal tab and in the app window
+HEADER = '''() => {
+  const seen = e => !!e && e.getBoundingClientRect().width > 0, a = document.querySelector('#top .brand'), top = document.querySelector('#top');
+  return { logos: [...document.querySelectorAll('img[src="/logo.png"]')].filter(seen).length, brand: seen(a),
+    name: seen(a) && parseFloat(getComputedStyle(a).fontSize) > 0, home: seen(a?.querySelector('svg')), title: a.getAttribute('title'),
+    label: a.getAttribute('aria-label'), line: getComputedStyle(top).borderBottomWidth, bg: getComputedStyle(top).backgroundColor, height: top.offsetHeight };
+}'''
+PAGES = {"project": "/#/{p}/assembly", "sim": "/sim.html#/{p}/{sim}", "gen": "/gen.html#/{p}/{gen}", "print": "/print.html#/{p}", "render": "/render.html#/{p}"}
+
+
+def header(pg, url=None):
+    if url:
+        pg.goto("about:blank"); pg.goto(url)
+    pg.wait_for_function("document.querySelector('#top .brand svg')", timeout=30000); time.sleep(0.5)
+    return pg.evaluate(HEADER)
+
+
+def studies(pg):
+    return {kind: pg.evaluate(f"""fetch('/api/projects/{NAME}/{kind}s', {{method: 'POST', headers: {{'Content-Type': 'application/json'}},
+        body: JSON.stringify({body})}}).then(r => r.json()).then(s => s.id)""") for kind, body in (("sim", "{}"), ("gen", "{part: 'post'}"))}
+
+
 make_project()
 profile = tempfile.mkdtemp(prefix="desk-profile-")
 
@@ -199,12 +221,24 @@ with sync_playwright() as p:
     pg.goto("about:blank"); pg.goto(PAGE)
     check("the saved address is used by itself", lands(home), pg.url)
     pg.goto(home + "/#/signup"); pg.wait_for_selector("#authform")
+    h = header(pg)
+    check("tab, login: header and card both have their logo", h["logos"] == 2 and h["name"] and not h["home"], h)
     pg.fill("#authform [name=name]", "Desk"); pg.fill("#authform [name=email]", EMAIL); pg.fill("#authform [name=password]", PASSWORD)
     pg.click("#authbtn")
     pg.wait_for_selector("#usermenu .umbtn", timeout=15000)
     check("login works", pg.is_visible("#usermenu .umbtn"))
     if not pg.evaluate("fetch('/api/auth/me').then(r => r.json()).then(u => u.is_admin)"):
         sys.exit("this test needs a CLAD_DATA without users: only the first account is an admin and sees the test project")
+
+    # ---- a normal tab keeps its header
+    pg.goto(home + "/#/"); pg.wait_for_selector("#projlist [data-key]")
+    h = header(pg)
+    check("tab, project list: logo, name and the bar as before", h["logos"] == 1 and h["name"] and not h["home"] and h["line"] == "1px" and h["height"] == 44, h)
+    ids = studies(pg)
+    for what, path in PAGES.items():
+        h = header(pg, home + path.format(p=NAME, **ids))
+        check(f"tab, {what}: logo and name, no home icon, no new tooltip",
+              h["logos"] == 1 and h["name"] and not h["home"] and h["label"] is None and h["title"] in (None, "Back to Clad"), h)
 
     # ---- restart with the same profile
     ctx.close(); ctx, pg = launch()
@@ -251,6 +285,39 @@ with sync_playwright() as p:
 
 shutil.rmtree(profile, ignore_errors=True)
 HUNG_SOCK.close()
+
+
+def app_window(b, pg, home):
+    """The window the program opens: Clad's name is in its title bar, so the page shows no second logo or name."""
+    check("app window: display-mode is standalone", pg.evaluate("matchMedia('(display-mode: standalone)').matches"))
+    pg.goto(home + "/#/login"); pg.wait_for_selector("#authform")
+    h = header(pg)
+    check("app, login: only the card has the logo", h["logos"] == 1 and not h["name"], h)
+    pg.fill("#authform [name=email]", EMAIL); pg.fill("#authform [name=password]", PASSWORD); pg.click("#authbtn")
+    pg.wait_for_selector("#usermenu .umbtn", timeout=15000)
+    pg.goto(home + "/#/"); pg.wait_for_selector("#projlist [data-key]")
+    h = header(pg)
+    check("app, project list: no logo, name or home icon", h["logos"] == 0 and not h["brand"], h)
+    check("app, project list: the bar blends into the page and is low", h["line"] == "0px" and h["bg"] == "rgba(0, 0, 0, 0)" and h["height"] <= 36, h)
+    pg.click("#usermenu .umbtn")
+    check("app, project list: the account menu opens", pg.is_visible("#usermenu .umenu"))
+    pg.screenshot(path=str(OUT / "desktop-app-list.png"))
+    ids = studies(pg)
+    for what, path in PAGES.items():
+        h = header(pg, home + path.format(p=NAME, **ids))
+        check(f"app, {what}: no logo or name, a home icon called All projects",
+              h["logos"] == 0 and not h["name"] and h["home"] and h["title"] == h["label"] == "All projects", h)
+        pg.screenshot(path=str(OUT / f"desktop-app-{what}.png"))
+        pg.get_by_role("link", name="All projects").click(); pg.wait_for_selector("#projlist [data-key]", timeout=15000)
+        check(f"app, {what}: the home icon goes to the project list", pg.url.split("#")[0] == home + "/" and pg.url.split("#")[-1] in (home + "/", "/"), pg.url)
+    # a window Clad opens itself is an app window too, not a tabbed browser window
+    pg.goto(f"{home}/#/{NAME}/assembly")
+    pg.wait_for_function("window.CLAD && CLAD.shownMeshes().length > 0", timeout=40000)
+    with b.contexts[0].expect_page(timeout=15000) as info:
+        pg.click(".dl a[data-print]")
+    w = info.value; w.wait_for_load_state()
+    check("app: a window Clad opens is an app window", w.evaluate("matchMedia('(display-mode: standalone)').matches"), w.url)
+    w.close()
 
 
 def through_the_program(p, program):
@@ -302,6 +369,8 @@ def through_the_program(p, program):
         pg.fill("#addr", f"{LAN}:{PORT}"); pg.press("#addr", "Enter")
         pg.wait_for_url(f"http://{LAN}:{PORT}/**", timeout=12000)
         check("it connects", True)
+        app_window(b, pg, f"http://{LAN}:{PORT}")
+        pg.goto(f"http://{LAN}:{PORT}/")
         quit_(b)
         # (headless Chromium does not hand a second start over to the running one, so it is closed first)
         out = run("--change-address")
