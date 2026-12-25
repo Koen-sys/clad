@@ -283,11 +283,9 @@ a:not([class]){color:var(--acc)}a:not([class]):hover{color:var(--acc2)}
 /* ---- the app window (desktop app): its title bar says Clad, so no second logo or name. The home link becomes an icon
    (appwindow.js), and on the project list the bar only holds the account menu and blends into the page. */
 .brand .ic{display:none}
-@media (display-mode:standalone){
-  .brand{font-size:0;letter-spacing:0;gap:0;padding:5px;margin-left:-5px;border-radius:6px;color:var(--mute)}
-  .brand:hover{color:var(--acc)}
-  .brand img{display:none}
-  .brand .ic{display:block;width:18px;height:18px}
-  body:has(#home:not([hidden])) #top{height:auto;padding:4px 16px 0;border-bottom:0;background:none}
-  body:has(#home:not([hidden])) .brand{display:none}
-}
+html.app .brand{font-size:0;letter-spacing:0;gap:0;padding:5px;margin-left:-5px;border-radius:6px;color:var(--mute)}
+html.app .brand:hover{color:var(--acc)}
+html.app .brand img{display:none}
+html.app .brand .ic{display:block;width:18px;height:18px}
+html.app body:has(#home:not([hidden])) #top{height:auto;padding:4px 16px 0;border-bottom:0;background:none}
+html.app body:has(#home:not([hidden])) .brand{display:none}

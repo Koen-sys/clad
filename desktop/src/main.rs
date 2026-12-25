@@ -1,5 +1,6 @@
 //! Clad desktop: opens a Clad server in an installed Chromium-based browser in app mode, with its own profile.
-//! It starts the browser, looks for an update (at most once a day) and exits: nothing stays running.
+//! It starts the browser, looks for an update (at most once an hour) and exits: nothing stays running unless there is one to
+//! ask about, and then only while that small window is open.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(all(feature = "test-server", not(debug_assertions)))]
@@ -10,6 +11,7 @@ mod install;
 #[cfg(unix)]
 mod look;
 mod paths;
+mod popup;
 mod ui;
 mod update;
 mod version;
@@ -50,7 +52,7 @@ fn open(change_address: bool) -> Result<(), String> {
     };
     browser.open(change_address)?;
     if installed {
-        update::daily();
+        popup::at_start(&browser);
     }
     Ok(())
 }

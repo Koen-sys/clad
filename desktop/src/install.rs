@@ -174,7 +174,16 @@ pub fn uninstall() -> Result<String, String> {
     }
     let exe = paths::installed_exe()?;
     remove_shortcuts(&exe)?;
-    for name in [ICON.0, STATE, "gtk-look", "connect.html", "update.lock", "last-check"] {
+    for name in [
+        ICON.0,
+        STATE,
+        "gtk-look",
+        "connect.html",
+        "update.lock",
+        "last-check",
+        "popup.lock",
+        "later",
+    ] {
         let _ = fs::remove_file(base.join(name));
     }
     for entry in fs::read_dir(&base).into_iter().flatten().flatten() {

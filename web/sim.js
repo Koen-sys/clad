@@ -471,9 +471,16 @@ async function save() {
     const st = await api(`/api/sims/${S.sid}`, { method: 'PATCH', body: payload() });
     if (S.dirty) { S.study.updated = st.updated; saveT = setTimeout(save, 200); }
     else { await absorb(st); setSave('Saved'); }
-  } catch (e) { S.dirty = true; setSave('Not saved'); toast(e.message); }
+  } catch (e) { S.dirty = true; setSave('Not saved'); toast(e.message); return false; }
   finally { S.saving = false; }
 }
+window.cladLeave = async () => {          // the desktop app, before a header link leaves (appwindow.js): save, or stay
+  while (S.dirty || S.saving) {
+    if (S.saving) await new Promise(r => setTimeout(r, 50));
+    else if (await save() === false) { toast(`Not saved, so this page stays open. ${$('#toast').textContent}`); return false; }
+  }
+  return true;
+};
 async function absorb(st) {      // adopt the server's canonical study (statuses, areas, contacts) without disturbing a focused input
   const keepActive = S.active;
   S.study = st; S.cfg = cfgFromStudy(st); S.active = S.cfg.bcs.some(b => b.id === keepActive) || VB.faceSet(keepActive) ? keepActive : null;

@@ -3,6 +3,8 @@ mod common;
 use std::time::Duration;
 
 use common::*;
+#[cfg(unix)]
+use ring::signature::Ed25519KeyPair;
 
 /// Installs 1.0.0, publishes `version`, runs --check-update and returns what it said.
 fn check(name: &str, version: &str, change: impl FnOnce(&Server, &mut Vec<u8>)) -> (User, String, bool) {
@@ -161,37 +163,310 @@ fn without_a_repository_updating_is_off() {
     );
 }
 
-#[test]
-fn a_start_checks_at_most_once_a_day() {
-    let (user, server, key) = (User::new("daily"), Server::start(), key());
+// ---------------------------------------------------------------- the update window (unix: the fake browser)
+
+/// A started program that is showing (or not) the update window, and the window's address as the browser was given it.
+#[cfg(unix)]
+struct Started {
+    child: std::process::Child,
+    host: String,
+    path: String,
+}
+
+#[cfg(unix)]
+impl Drop for Started {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+#[cfg(unix)]
+fn popups(user: &User) -> Vec<String> {
+    let starts = user.starts();
+    let lines = starts.lines().filter(|l| l.starts_with("--app=http://127.0.0.1:"));
+    lines.map(String::from).collect()
+}
+
+#[cfg(unix)]
+fn spawn(server: &Server, user: &User, key: &Ed25519KeyPair) -> std::process::Child {
+    let mut c = server.command(user, key);
+    c.env("CLAD_DESKTOP_TEST_GONE_MS", "1500")
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    c.spawn().unwrap()
+}
+
+/// Starts the installed program and waits for the update window.
+#[cfg(unix)]
+fn start_asking(server: &Server, user: &User, key: &Ed25519KeyPair) -> Started {
+    let before = popups(user).len();
+    let child = spawn(server, user, key);
+    assert!(
+        wait_for(|| popups(user).len() > before),
+        "no update window: {}",
+        user.starts()
+    );
+    let line = popups(user).pop().unwrap();
+    for arg in ["--user-data-dir=", "--window-size=420,300", "--class=clad-desktop"] {
+        assert!(line.contains(arg), "{line}");
+    }
+    let url = line.split(' ').next().unwrap().trim_start_matches("--app=http://");
+    let (host, path) = url.split_at(url.find('/').unwrap());
+    Started {
+        child,
+        host: host.to_string(),
+        path: path.to_string(),
+    }
+}
+
+/// Starts the installed program where no window is expected: it must end by itself.
+#[cfg(unix)]
+fn start_quiet(server: &Server, user: &User, key: &Ed25519KeyPair) {
+    let before = popups(user).len();
+    let out = spawn(server, user, key).wait_with_output().unwrap();
+    assert!(out.status.success() && text(&out).is_empty(), "{}", text(&out));
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(popups(user).len(), before, "an update window was opened");
+}
+
+#[cfg(unix)]
+fn request(host: &str, method: &str, path: &str, headers: &[(&str, &str)]) -> (u16, String) {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(host).unwrap();
+    let mut head = format!("{method} {path} HTTP/1.1\r\n");
+    for (name, value) in headers {
+        head += &format!("{name}: {value}\r\n");
+    }
+    stream.write_all(format!("{head}\r\n").as_bytes()).unwrap();
+    let mut reply = Vec::new();
+    stream.read_to_end(&mut reply).unwrap();
+    let reply = String::from_utf8_lossy(&reply).into_owned();
+    let status = reply.split(' ').nth(1).unwrap().parse().unwrap();
+    (status, reply.split_once("\r\n\r\n").unwrap().1.to_string())
+}
+
+#[cfg(unix)]
+impl Started {
+    fn get(&self, what: &str) -> (u16, String) {
+        request(
+            &self.host,
+            "GET",
+            &format!("{}{what}", self.path),
+            &[("Host", &self.host)],
+        )
+    }
+
+    fn post(&self, what: &str) -> u16 {
+        let origin = format!("http://{}", self.host);
+        let headers = [("Host", self.host.as_str()), ("Origin", &origin)];
+        request(&self.host, "POST", &format!("{}{what}", self.path), &headers).0
+    }
+
+    /// Polls like the page until the state is `name`.
+    fn until(&self, name: &str) -> String {
+        for _ in 0..50 {
+            let body = self.get("state?seen=0").1;
+            if body.contains(&format!("\"state\":\"{name}\"")) {
+                return body;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        panic!("the state never became {name}");
+    }
+
+    fn ends(mut self) {
+        assert!(
+            wait_for_child(&mut self.child),
+            "the program kept running after the window was done"
+        );
+    }
+}
+
+#[cfg(unix)]
+fn wait_for_child(child: &mut std::process::Child) -> bool {
+    let start = std::time::Instant::now();
+    while start.elapsed() < Duration::from_secs(8) {
+        if let Some(status) = child.try_wait().unwrap() {
+            return status.success();
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    false
+}
+
+/// An installed 1.0.0 and a published newer release.
+#[cfg(unix)]
+fn newer(name: &str) -> (User, Server, Ed25519KeyPair) {
+    let (user, server, key) = (User::new(name), Server::start(), key());
     user.install("1.0.0");
     server.publish(&key, "1.2.0", &program("1.2.0"));
-    assert!(run(&mut server.command(&user, &key)).status.success());
-    assert_eq!(user.version(), "1.2.0", "the update was put there for the next start");
-    let asked = server.requests();
-    assert!(asked >= 3);
-    assert!(run(&mut server.command(&user, &key)).status.success());
-    assert_eq!(server.requests(), asked, "no second check on the same day");
-    std::fs::write(user.base().join("last-check"), "1000").unwrap();
-    assert!(run(&mut server.command(&user, &key)).status.success());
-    assert!(server.requests() > asked, "checked again the next day");
+    (user, server, key)
+}
+
+#[cfg(unix)]
+fn downloads(server: &Server) -> usize {
+    let served = server.served.lock().unwrap();
+    served.requests.iter().filter(|p| p.ends_with(ASSET)).count()
+}
+
+/// The note of an earlier time, so that it is "the next day".
+#[cfg(unix)]
+fn age(user: &User, file: &str, seconds: u64) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    std::fs::write(user.base().join(file), (now.as_secs() - seconds).to_string()).unwrap();
 }
 
 #[cfg(unix)]
 #[test]
-fn the_browser_starts_before_and_regardless_of_a_slow_server() {
-    let (user, server, key) = (User::new("slow"), Server::start(), key());
-    user.install("1.0.0");
-    server.served.lock().unwrap().delay = Duration::from_secs(5);
-    let start = std::time::Instant::now();
-    let mut child = server.command(&user, &key).spawn().unwrap();
-    assert!(wait_for(|| !user.starts().is_empty()), "no browser start");
+fn a_newer_release_is_asked_about_and_only_installed_on_update() {
+    let (user, server, key) = newer("ask");
+    let window = start_asking(&server, &user, &key);
+    let (status, page) = window.get("");
     assert!(
-        start.elapsed() < Duration::from_secs(3),
-        "the check delayed the start: {:?}",
-        start.elapsed()
+        status == 200 && page.contains("Update") && page.contains("Later"),
+        "{status}"
     );
-    assert!(child.wait().unwrap().success());
+    assert_eq!(window.get("icon.png").0, 200);
+    let state = window.until("ask");
+    assert!(
+        state.contains("\"new\":\"1.2.0\"") && state.contains("\"old\":\"1.0.0\""),
+        "{state}"
+    );
+    assert_eq!((downloads(&server), user.version().as_str()), (0, "1.0.0"));
+    assert_eq!(window.post("update"), 204);
+    window.until("done");
+    assert_eq!(user.version(), "1.2.0");
+    assert!(user.installed().with_extension("old").exists());
+    window.ends(); // the final answer was given
+    age(&user, "last-check", 2 * 3600);
+    age(&user, "later", 2 * 86400);
+    start_quiet(&server, &user, &key); // up to date now
+}
+
+#[cfg(unix)]
+#[test]
+fn later_or_closing_asks_again_a_day_later() {
+    let (user, server, key) = newer("later");
+    let window = start_asking(&server, &user, &key);
+    window.until("ask");
+    assert_eq!(window.post("later"), 204);
+    window.ends();
+    let asked = server.requests();
+    start_quiet(&server, &user, &key);
+    assert_eq!(server.requests(), asked, "checked twice within an hour");
+    age(&user, "last-check", 2 * 3600);
+    start_quiet(&server, &user, &key);
+    assert_eq!(server.requests(), asked, "no need to check while it may not ask");
+    age(&user, "later", 86400 + 60);
+    let window = start_asking(&server, &user, &key);
+    // closed: the page stops asking, and the program ends
+    window.until("ask");
+    window.ends();
+    age(&user, "last-check", 2 * 3600);
+    start_quiet(&server, &user, &key);
+    assert_eq!((downloads(&server), user.version().as_str()), (0, "1.0.0"));
+}
+
+#[cfg(unix)]
+#[test]
+fn without_an_answer_to_later_a_check_is_made_once_an_hour() {
+    let (user, server, key) = (User::new("hourly"), Server::start(), key());
+    user.install("1.0.0");
+    server.publish(&key, "1.0.0", &program("1.0.0"));
+    start_quiet(&server, &user, &key);
+    let asked = server.requests();
+    assert_eq!(asked, 2, "the manifest and its signature only");
+    start_quiet(&server, &user, &key);
+    assert_eq!(server.requests(), asked);
+    age(&user, "last-check", 3600 + 60);
+    start_quiet(&server, &user, &key);
+    assert_eq!(server.requests(), 2 * asked);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_update_window_refuses_everything_but_its_own_page() {
+    let (user, server, key) = newer("guard");
+    let window = start_asking(&server, &user, &key);
+    let (host, path) = (window.host.clone(), window.path.clone());
+    let origin = format!("http://{host}");
+    let state = format!("{path}state");
+    let update = format!("{path}update");
+    assert!(path.len() == 34, "a 128 bit token: {path}");
+    for wrong in ["/", "/state", "/0123456789abcdef0123456789abcdef/state"] {
+        assert_eq!(request(&host, "GET", wrong, &[("Host", &host)]).0, 404, "{wrong}");
+    }
+    assert_eq!(request(&host, "GET", &state, &[]).0, 403);
+    for bad in ["evil.example", "localhost:1", "127.0.0.1"] {
+        assert_eq!(request(&host, "GET", &state, &[("Host", bad)]).0, 403, "{bad}");
+    }
+    assert_eq!(
+        request(&host, "GET", &state, &[("Host", &host), ("Host", "evil")]).0,
+        403
+    );
+    assert_eq!(request(&host, "POST", &update, &[("Host", &host)]).0, 403);
+    for bad in ["http://evil.example", "null", "http://127.0.0.1"] {
+        let headers = [("Host", host.as_str()), ("Origin", bad)];
+        assert_eq!(request(&host, "POST", &update, &headers).0, 403, "{bad}");
+    }
+    let headers = [("Host", host.as_str()), ("Origin", origin.as_str())];
+    assert_eq!(request(&host, "GET", &update, &headers).0, 404, "a change by GET");
+    assert_eq!(request(&host, "GET", &format!("{path}../{ASSET}"), &headers).0, 404);
+    window.until("ask");
+    assert_eq!((downloads(&server), user.version().as_str()), (0, "1.0.0"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_update_is_shown_and_can_be_retried() {
+    let (user, server, key) = newer("retry");
+    server.served.lock().unwrap().cut = Some((ASSET.to_string(), 5000));
+    let window = start_asking(&server, &user, &key);
+    window.until("ask");
+    assert_eq!(window.post("update"), 204);
+    let state = window.until("error");
+    assert!(
+        state.contains("Update failed") && state.contains("broke off"),
+        "{state}"
+    );
+    assert_eq!(user.version(), "1.0.0");
+    server.served.lock().unwrap().cut = None;
+    assert_eq!(window.post("update"), 204);
+    window.until("done");
+    assert_eq!(user.version(), "1.2.0");
+    window.ends();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_bad_signature_or_no_network_shows_nothing() {
+    let (user, server, k) = newer("unsigned");
+    server.publish(&key(), "1.2.0", &program("1.2.0"));
+    start_quiet(&server, &user, &k);
+    assert_eq!(downloads(&server), 0);
+    age(&user, "last-check", 2 * 3600);
+    let mut c = server.command(&user, &k);
+    c.env("CLAD_DESKTOP_TEST_URL", "http://127.0.0.1:1");
+    let out = run(&mut c);
+    assert!(out.status.success() && text(&out).is_empty(), "{}", text(&out));
+    assert!(popups(&user).is_empty());
+    untouched(&user);
+}
+
+#[cfg(unix)]
+#[test]
+fn two_starts_show_one_update_window() {
+    let (user, server, key) = newer("two-windows");
+    server.served.lock().unwrap().delay = Duration::from_millis(500);
+    let mut a = spawn(&server, &user, &key);
+    let mut b = spawn(&server, &user, &key);
+    assert!(wait_for(|| !popups(&user).is_empty()));
+    assert!(wait_for_child(&mut a) && wait_for_child(&mut b));
+    assert_eq!(popups(&user).len(), 1, "{}", user.starts());
+    assert_eq!(user.starts().lines().count(), 3, "both opened Clad itself");
 }
 
 #[test]

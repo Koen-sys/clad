@@ -73,6 +73,12 @@ impl Browser {
         }
         #[cfg(unix)]
         crate::look::gtk(&dir.join("profile"));
+        self.show(&url, &[])
+    }
+
+    /// Opens `url` as an app window, with this program's own profile.
+    pub fn show(&self, url: &str, more: &[&str]) -> Result<(), String> {
+        let dir = self.dir()?;
         let mut command = match self.kind {
             Kind::Flatpak => {
                 let mut c = Command::new("flatpak");
@@ -88,6 +94,7 @@ impl Browser {
             .arg(format!("--app={url}"))
             .arg(profile)
             .args(["--class=clad-desktop", "--no-first-run", "--no-default-browser-check"])
+            .args(more)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());

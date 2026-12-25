@@ -7,6 +7,7 @@ import { loadMesh } from './meshload.js';
 import { accelerate } from './bvh.js';
 import { icon } from './icons.js';
 import { clipPlan, cutPlane, supportPoints, boundsOf, CLIP_EXPLODE, CLIP_FPS } from './rendervideo.js';
+import { inApp } from './appwindow.js';
 
 // ---------------------------------------------------------------- the server's numbers (scene.py, store.py, tone.py)
 const FOV_V = 24, MARGIN = 0.86, EXPLODE_K = 1.5, PART_COLOR = '#cfc8bf';
@@ -1076,7 +1077,17 @@ function openClip(r) {
   const a = $('#playdl'); a.href = url; a.download = fileName(r); a.textContent = `Download ${r.config.clip.format.toUpperCase()}`;
   overlay.hidden = false; $('#playclose').focus();
 }
-function closeClip() { overlay.hidden = true; overlay.querySelector('.pv').innerHTML = ''; }
+// the desktop app has one window: a finished picture fills the page instead of a new tab; a click shows its real size
+function openPicture(r) {
+  const url = resultUrl(r);
+  overlay.querySelector('.pv').innerHTML = `<img class="full" src="${esc(url)}" alt="${esc(titleOf(r))}" title="Click for actual size">`;
+  overlay.querySelector('img').onclick = e => e.target.closest('.pv').classList.toggle('actual');
+  $('#playname').textContent = titleOf(r);
+  const a = $('#playdl'); a.href = url; a.download = fileName(r); a.textContent = 'Download PNG';
+  overlay.hidden = false; $('#playclose').focus();
+}
+function closeClip() {
+  overlay.querySelector('.pv').classList.remove('actual'); overlay.hidden = true; overlay.querySelector('.pv').innerHTML = ''; }
 $('#playclose').onclick = closeClip;
 overlay.addEventListener('click', e => { if (e.target === overlay) closeClip(); });
 addEventListener('keydown', e => { if (e.key === 'Escape' && !overlay.hidden) closeClip(); });
@@ -1123,6 +1134,7 @@ $('#reslist').addEventListener('click', async e => {
   const card = e.target.closest('.res'); if (!card) return;
   const id = +card.dataset.id;
   if (e.target.closest('[data-play]')) { e.preventDefault(); return openClip(S.renders.find(r => r.id === id)); }
+  if (inApp() && e.target.closest('a[target=_blank]')) { e.preventDefault(); return openPicture(S.renders.find(r => r.id === id)); }
   try {
     if (e.target.closest('[data-cancel]')) await api(`${P}/renders/${id}/cancel`, { method: 'POST' });
     else if (e.target.closest('[data-del]')) {
