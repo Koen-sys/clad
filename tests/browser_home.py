@@ -139,7 +139,20 @@ with sync_playwright() as p:
     check("projects sorted by last activity", rows.locator(".bd b").all_inner_texts() == ["Rig", "Single widget", "Empty box"], rows.locator(".bd b").all_inner_texts())
     check("the most recent one is selected", pg.locator("#projlist .on b").inner_text() == "Rig")
     check("row: part count, age and open edits", "6 parts · " in rows.nth(0).inner_text() and rows.nth(0).locator(".ebadge").inner_text() == "1", rows.nth(0).inner_text())
-    check("header counts", all(s in re.sub(r"\s+", " ", pg.inner_text(".pfacts")) for s in ("6 parts", "5 placed", "1 open edit", "changed")), pg.inner_text(".pfacts"))
+    facts = pg.inner_text(".pfacts")
+    check("header facts in one muted line", facts == "6 parts · 5 placed · 1 open edit" and pg.locator(".pfacts b").count() == 0, facts)
+    opacity = lambda sel: pg.eval_on_selector(sel, "e => getComputedStyle(e).opacity")
+    pg.mouse.move(5, 890)
+    pg.evaluate("document.activeElement.blur()")
+    check("pencil and Add a description wait for hover", opacity(".ptitle .pen") == "0" and opacity(".pdesc .linkbtn") == "0")
+    pg.hover(".ptitle h1")
+    check("hover shows them", opacity(".ptitle .pen") == "1" and opacity(".pdesc .linkbtn") == "1")
+    pg.mouse.move(5, 890)
+    pg.focus(".pdesc .linkbtn")
+    check("keyboard focus shows them", opacity(".pdesc .linkbtn") == "1" and opacity(".ptitle .pen") == "1")
+    peach = pg.evaluate("""[...document.querySelectorAll('#home button, #home a')].filter(e => e.offsetParent &&
+        getComputedStyle(e).backgroundColor === 'rgb(244, 162, 124)').map(e => e.textContent)""")
+    check("only one filled peach button", peach == ["Open assembly"], peach)
     check("primary button and picture open the assembly", pg.inner_text(".pbtns a") == "Open assembly" and pg.get_attribute(".pbtns a", "href") == f"#/{rig}/assembly"
           and pg.get_attribute(".pimg", "href") == f"#/{rig}/assembly")
     pg.keyboard.press("/")
@@ -149,10 +162,16 @@ with sync_playwright() as p:
     print("== groups and tiles")
     heads = [re.sub(r"\s+", " ", t).strip() for t in pg.locator(".ghead").all_inner_texts()]
     check("groups as in the parts tree, ungrouped last", heads == ["Drive 1", "Frame 2", "Ungrouped 3"], heads)
-    check("size and placement", "5 × 5 × 20 mm" in tile(pg, rig, "pin").inner_text() and "×2 in assembly" in tile(pg, rig, "pin").inner_text())
-    check("not in assembly", "not in assembly" in tile(pg, rig, "spare").inner_text())
-    check("marks: failed, open edits, library", "Build failed" in tile(pg, rig, "broken").inner_text() and tile(pg, rig, "arm").locator(".mark.edits").inner_text() == "1"
-          and "Library" in tile(pg, rig, libpart).inner_text())
+    line = lambda n: tile(pg, rig, n).locator(".tline").inner_text().split("\n")
+    check("size, and the count only when more than one", line("pin") == ["5 × 5 × 20 mm", "×2"] and line("base") == ["80 × 40 × 10 mm"], (line("pin"), line("base")))
+    check("not placed is said quietly", line("spare") == ["12 × 12 × 12 mm", "not placed"]
+          and tile(pg, rig, "spare").locator(".tuse").evaluate("e => getComputedStyle(e).color === getComputedStyle(e.parentElement).color"), line("spare"))
+    full = {n: tile(pg, rig, n).locator("a.tlink").get_attribute("aria-label") for n in ("base", "spare", "arm", libpart)}
+    check("title and label keep the full wording", full["base"] == "base, 80 × 40 × 10 mm, ×1 in assembly" and "not in assembly" in full["spare"]
+          and "1 open edit" in full["arm"] and "from the component library" in full[libpart]
+          and tile(pg, rig, "base").locator("a.tlink").get_attribute("title") == full["base"], full)
+    check("marks: failed, open edits, library icon", "Build failed" in tile(pg, rig, "broken").inner_text() and tile(pg, rig, "arm").locator(".mark.edits").inner_text() == "1"
+          and tile(pg, rig, libpart).locator(".mark.lib").inner_text() == "" and tile(pg, rig, libpart).locator(".mark.lib").get_attribute("title") == "From the component library")
     check("no marks on an ordinary part", tile(pg, rig, "base").locator(".mark").count() == 0)
     check("no version labels", not re.search(r"\bv\d+\b", pg.inner_text("#hmain")))
     check("a tile is a real link", tile(pg, rig, "base").locator("a.tlink").get_attribute("href") == f"#/{rig}/part/base")
@@ -174,6 +193,7 @@ with sync_playwright() as p:
     check("chips with counts", [c.replace(" ", "") for c in chips] == ["All6", "Notinassembly2", "Openedits1", "Failedbuild1", "Library1"], chips)
     pg.click('.fchip[data-filter="loose"]')
     check("Not in assembly", sorted(names(pg)) == ["broken", "spare"], names(pg))
+    check("the filter says it, the tiles do not", pg.locator(".tile .tuse").count() == 0)
     pg.click('.fchip[data-filter="edits"]')
     check("Open edits", names(pg) == ["arm"], names(pg))
     pg.click('.fchip[data-filter="failed"]')
@@ -271,7 +291,7 @@ with sync_playwright() as p:
     win.value.close()
     menu(pg, rig, "spare")
     pg.locator(".hmenu [data-i]", has_text="Add to assembly").click()
-    pg.wait_for_function(f"document.querySelector('.tile[data-key=\"{rig}/spare\"] .tuse').textContent === '×1 in assembly'")
+    pg.wait_for_function(f"document.querySelector('.tile[data-key=\"{rig}/spare\"] .tlink').getAttribute('aria-label').includes('×1 in assembly')")
     check("Add to assembly", part(rig, "spare")["instances"] == 1)
     menu(pg, rig, "pin")
     pg.locator(".hmenu [data-i]", has_text="Rename").click()
@@ -389,7 +409,7 @@ with sync_playwright() as p:
     for i in api(f"/api/projects/{rig}/assembly")["instances"]:          # a new part gets an instance: take it out
         if i["part"] == "junk":
             api(f"/api/projects/{rig}/assembly/instances/{i['id']}", method="DELETE")
-    repoll(pg, f"document.querySelector('.tile[data-key=\"{rig}/junk\"] .tuse')?.textContent === 'not in assembly'")
+    repoll(pg, f"document.querySelector('.tile[data-key=\"{rig}/junk\"] .tuse')?.textContent === 'not placed'")
     menu(pg, rig, "junk")
     pg.locator(".hmenu [data-i]", has_text="Delete").click()
     pg.wait_for_selector(".hdel")
@@ -423,17 +443,23 @@ with sync_playwright() as p:
 
     print("== status line")
     # the test's own service requests count as the server's session, so both states are answered for the page
-    def presence(connected):
+    def presence(connected, waiting=True, activity=None):
         pg.unroute("**/api/presence")
-        pg.route("**/api/presence", lambda r: r.fulfill(json={"connected": connected, "waiting": int(connected), "activity": None,
+        pg.route("**/api/presence", lambda r: r.fulfill(json={"connected": connected, "waiting": int(connected and waiting), "activity": activity,
                                                               "last_seen": time.time() if connected else None, "seconds_ago": 0 if connected else None}))
 
-    presence(True)
-    pg.wait_for_function("document.querySelector('#presence').textContent === 'Designer connected · listening for messages'", timeout=20000)
-    check("connected: one line, no hint", pg.locator("#presence a").count() == 0 and pg.locator("#presence").bounding_box()["height"] < 30)
+    text = lambda want: pg.wait_for_function(f"document.querySelector('#presence').textContent === {json.dumps(want)}", timeout=20000)
+    presence(True, activity="Old news")
+    text("Designer connected")
+    check("connected: short, details in the tooltip", pg.locator("#presence a").count() == 0 and pg.locator("#presence").bounding_box()["height"] < 30
+          and pg.get_attribute("#presence", "title") == "Listening for messages")
+    presence(True, waiting=False, activity="Widening the base")
+    text("Designer connected · Widening the base")
+    check("the activity while it works", True)
     presence(False)
     pg.wait_for_selector("#presence a", timeout=20000)
-    check("nothing connected: the hint with its link", pg.get_attribute("#presence a", "href") == "#/settings")
+    check("nothing connected: short, with the link", pg.inner_text("#presence") == "Designer not connected · connect your Claude"
+          and pg.get_attribute("#presence a", "href") == "#/settings" and "clad wait" in pg.get_attribute("#presence", "title"), pg.inner_text("#presence"))
     pg.unroute("**/api/presence")
 
     print("== import")
@@ -472,6 +498,9 @@ with sync_playwright() as p:
     check("second screen with a back link", m.is_visible("#hmain") and not m.is_visible("#projlist") and m.is_visible(".hback"))
     check("tile menu and checkbox visible without hover", all(m.locator(f".tile {s}").first.evaluate("e => getComputedStyle(e).opacity") == "1" for s in (".tmore", ".tchk")))
     m.locator(".tile .tmore").first.tap()
+    sizes = m.evaluate("""[...document.querySelectorAll('.hmenu [data-i], #newbtn, #importbtn, #libhome, #hq, .fchip, .hback, .pbtns a, .tile .tmore')]
+        .filter(e => e.offsetParent).filter(e => e.getBoundingClientRect().height < 39.5).map(e => e.textContent || e.id || e.className)""")
+    check("touch targets at least 40 px", not sizes, sizes)
     box = m.locator(".hmenu").bounding_box()
     check("menu by touch, on screen", box and box["x"] >= 0 and box["x"] + box["width"] <= 390 and box["y"] + box["height"] <= 844, box)
     m.keyboard.press("Escape")
@@ -487,6 +516,28 @@ with sync_playwright() as p:
     check("the browser's back too", not m.is_visible("#hmain"))
     m.fill("#hq", "base")
     check("search shows results", m.is_visible("#hmain") and not m.is_visible("#projlist"))
+
+    print("== full screen")
+    for w, h in ((1440, 900), (1920, 1080), (2560, 1440)):
+        pg.set_viewport_size({"width": w, "height": h})
+        pg.goto(f"{BASE}/#/")
+        pg.click(f'#projlist a[data-key="{rig}"]')
+        pg.wait_for_selector(".tile")
+        g = pg.evaluate("""() => { const r = s => document.querySelector(s).getBoundingClientRect();
+            return { left: r('.hside').left, right: r('#hmain').right, gap: r('#hmain').left - r('.hside').right, bottom: r('#hmain').bottom,
+              over: [document.documentElement, document.querySelector('#hmain'), document.querySelector('#projlist')].map(e => e.scrollWidth - e.clientWidth),
+              cols: getComputedStyle(document.querySelector('.tiles')).gridTemplateColumns.split(' ').length,
+              tile: document.querySelector('.tile').getBoundingClientRect().width,
+              wells: [...new Set([...document.querySelectorAll('.tpic')].map(e => Math.round(e.getBoundingClientRect().height - e.getBoundingClientRect().width * 3 / 4)))],
+              small: [...document.querySelectorAll('#home *')].filter(e => e.offsetParent && [...e.childNodes].some(n => n.nodeType === 3 && n.nodeValue.trim())
+                && parseFloat(getComputedStyle(e).fontSize) < 13).map(e => e.className) } }""")
+        print(f"     {w}: {g['cols']} columns, tile {g['tile']:.0f} px")
+        check(f"{w}: the panes reach both edges and the bottom", g["left"] == 0 and g["right"] == w and g["gap"] == 0 and g["bottom"] == h, g)
+        check(f"{w}: no horizontal overflow", g["over"] == [0, 0, 0], g["over"])
+        check(f"{w}: every picture well is 4:3", all(abs(d) <= 1 for d in g["wells"]), g["wells"])
+        check(f"{w}: nothing below 13 px", not g["small"], g["small"])
+        check(f"{w}: column count", g["cols"] == {1440: 5, 1920: 6, 2560: 7}[w], g["cols"])
+    pg.set_viewport_size({"width": 1440, "height": 900})
 
     print("== another user")
     two = b.new_context(viewport={"width": 1440, "height": 900})

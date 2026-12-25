@@ -116,14 +116,19 @@ function editInput(value, label) {
 function tileHtml(p, x) {
   const key = `${p.slug}/${x.slug}`, on = H.picked.has(key);
   const editing = H.edit?.kind === 'part' && H.edit.key === key;
+  const size = sizeText(x), use = x.instances ? `×${x.instances} in assembly` : 'not in assembly';
+  const edits = x.open_edits ? plural(x.open_edits, 'open edit') : '';
+  const full = [x.name, size, use, x.status === 'failed' ? 'build failed' : '', edits, x.kind === 'library' ? 'from the component library' : ''].filter(Boolean).join(', ');
   const marks = (x.status === 'failed' ? '<span class="mark bad" title="The last build failed">' + icon('alert') + 'Build failed</span>' : '')
-    + (x.open_edits ? `<span class="mark edits" title="${plural(x.open_edits, 'open edit')}">${icon('message')}${x.open_edits}</span>` : '')
-    + (x.kind === 'library' ? `<span class="mark" title="From the component library">${icon('library')}Library</span>` : '');
+    + (x.open_edits ? `<span class="mark edits" title="${edits}">${icon('message')}${x.open_edits}</span>` : '')
+    + (x.kind === 'library' ? `<span class="mark lib" title="From the component library">${icon('library')}</span>` : '');
+  // only what is worth a look is shown: more than one in the assembly, or none (unless the filter already says so)
+  const note = x.instances > 1 ? `×${x.instances}` : !x.instances && !(H.filter === 'loose' && !H.q) ? 'not placed' : '';
   const inner = `<span class="tpic">${pic(x.thumbnail)}${marks ? `<span class="marks">${marks}</span>` : ''}</span>
       <span class="ttext">${editing ? editInput(H.edit.value, 'Part name') : `<span class="tname">${esc(x.name)}</span>`}
-      <span class="tsize">${esc(sizeText(x))}</span><span class="tuse${x.instances ? '' : ' none'}">${x.instances ? `×${x.instances} in assembly` : 'not in assembly'}</span></span>`;
+      <span class="tline"><span class="tsize">${esc(size)}</span>${note ? `<span class="tuse">${note}</span>` : ''}</span></span>`;
   return `<div class="tile${on ? ' picked' : ''}" data-key="${esc(key)}">
-    ${editing ? `<div class="tlink">${inner}</div>` : `<a class="tlink" href="#/${esc(p.slug)}/part/${esc(x.slug)}" title="${esc(x.name)}" draggable="false">${inner}</a>`}
+    ${editing ? `<div class="tlink">${inner}</div>` : `<a class="tlink" href="#/${esc(p.slug)}/part/${esc(x.slug)}" title="${esc(full)}" aria-label="${esc(full)}" draggable="false">${inner}</a>`}
     <input type="checkbox" class="tchk" aria-label="Select ${esc(x.name)}"${on ? ' checked' : ''}>
     <button type="button" class="tmore" title="Part actions" aria-haspopup="menu" aria-label="Actions for ${esc(x.name)}">${icon('more')}</button></div>`;
 }
@@ -136,15 +141,17 @@ function headHtml(p) {
   const pen = (kind, what) => `<button type="button" class="ib pen" data-edit="${kind}" title="${what}" aria-label="${what}">${icon('pencil')}</button>`;
   const placed = p.assembly.instances.length, open = p.comments.open || 0;
   const name = f('name', p.name, 'Project name'), desc = f('desc', p.description, 'Description');
+  // a description sits above the button; the quiet "Add a description" below it, so it leaves no hole while hidden
+  const about = `<div class="pdesc" data-key="about">${desc || (p.description ? `<span>${esc(p.description)}</span>${pen('desc', 'Edit description')}`
+    : '<button type="button" class="linkbtn" data-edit="desc">Add a description</button>')}</div>`;
   return `<header class="phead" data-key="head ${esc(p.slug)}">
     <a class="pimg" href="${esc(openHref(p))}" aria-label="${openLabel(p)}: ${esc(p.name)}" title="${openLabel(p)}">${pic(p.thumbnail)}</a>
     <div class="pinfo">
-      <div class="ptitle">${name || `<h1 title="${esc(p.name)}">${esc(p.name)}</h1>${pen('name', 'Rename project')}`}</div>
-      <div class="pdesc">${desc || (p.description ? `<span>${esc(p.description)}</span>${pen('desc', 'Edit description')}`
-        : `<button type="button" class="linkbtn" data-edit="desc">Add a description</button>`)}</div>
-      <div class="pfacts"><span><b>${p.parts.length}</b> part${p.parts.length === 1 ? '' : 's'}</span><span><b>${placed}</b> placed</span>
-        <span${open ? ' class="hot"' : ''}><b>${open}</b> open edit${open === 1 ? '' : 's'}</span><span>changed ${ago(p.last_activity)}</span></div>
-      <div class="pbtns"><a class="btnlink primary" href="${esc(openHref(p))}">${openLabel(p)}</a></div>
+      <div class="ptitle" data-key="title">${name || `<h1 title="${esc(p.name)}">${esc(p.name)}</h1>${pen('name', 'Rename project')}`}</div>
+      <div class="pfacts" data-key="facts">${[plural(p.parts.length, 'part'), `${placed} placed`, open ? plural(open, 'open edit') : ''].filter(Boolean).join(' · ')}</div>
+      ${p.description ? about : ''}
+      <div class="pbtns" data-key="open"><a class="btnlink primary" href="${esc(openHref(p))}">${openLabel(p)}</a></div>
+      ${p.description ? '' : about}
     </div></header>`;
 }
 
@@ -221,6 +228,7 @@ function render() {
   if (lost.length) { lost.forEach(k => H.picked.delete(k)); patch(main, content()); }
   main.classList.toggle('selecting', H.picked.size > 0);
   if (view !== lastView) { if (lastView) main.scrollTop = 0; lastView = view; }
+  shade();
   H.rendering = false;
   if (active && active !== document.body && active.isConnected && document.activeElement !== active && home.contains(active)) active.focus({ preventScroll: true });
   if (H.edit?.fresh) { const i = $('.hedit', home); if (i) { H.edit.fresh = false; i.focus(); i.select(); } }
@@ -313,7 +321,9 @@ function popMenu(at, entries, key) {          // at = the ⋯ button, or {x, y} 
 }
 addEventListener('mousedown', e => { if (menu && !menu.el.contains(e.target)) closeMenu(); }, true);
 addEventListener('resize', () => closeMenu());
-main.addEventListener('scroll', () => { closeMenu(); if (!H.rendering && !home.hidden) H.scroll = main.scrollTop; }, { passive: true });
+main.addEventListener('scroll', () => { closeMenu(); shade(); if (!H.rendering && !home.hidden) H.scroll = main.scrollTop; }, { passive: true });
+// a hairline under the filters only while tiles pass beneath them
+function shade() { const c = $('.hchips', main); main.classList.toggle('under', !!c && c.getBoundingClientRect().top - main.getBoundingClientRect().top < 1 && main.scrollTop > 0); }
 
 const fileUrl = (p, x, ext) => `/api/projects/${enc(p.slug)}/parts/${enc(x.slug)}/files/part.${ext}`;
 function partMenu(key, at) {
@@ -523,15 +533,18 @@ async function presence(pr) {
     H.mcpAt = Date.now();
     try { H.mcp = (await api('/api/me/mcp')).apps.length; } catch { H.mcp = null; }
   }
+  // one short line; the details are in the tooltip. The activity text only while it works (a listening Designer does not).
   const seen = pr?.last_seen != null ? ago(Date.now() / 1000 - (pr.seconds_ago ?? 0)) : null;
-  let st = 'off', html;
-  if (pr?.connected) { st = 'on'; html = esc(['Designer connected', pr.activity, pr.waiting ? 'listening for messages' : ''].filter(Boolean).join(' · ')); }
-  else if (H.mcp) { st = 'on'; html = 'Designer connected through your Claude app'; }
-  else if (seen) { st = 'idle'; html = `Designer idle · last seen ${esc(seen)}`; }
-  else html = 'Designer not connected. Run <code>clad wait</code> in Claude Code here, or <a href="#/settings">connect your Claude</a>';
+  let st = 'off', text = 'Designer not connected', more = 'Run “clad wait” in Claude Code here, or connect your Claude';
+  let extra = ' · <a href="#/settings">connect your Claude</a>';
+  if (pr?.connected) {
+    st = 'on'; text = 'Designer connected'; more = pr.waiting ? 'Listening for messages' : 'Claude Code on this server';
+    extra = pr.activity && !pr.waiting ? ` · ${esc(pr.activity)}` : '';
+  } else if (H.mcp) { st = 'on'; text = 'Designer connected'; more = 'Through your Claude app'; extra = ''; }
+  else if (seen) { st = 'idle'; text = 'Designer idle'; more = `Last seen ${seen}`; extra = ''; }
   el.className = `hstatus ${st}`;
-  patch(el, `<i></i><span>${html}</span>`);
-  el.title = el.textContent;
+  patch(el, `<i></i><span>${text}${extra}</span>`);
+  el.title = more;
 }
 
 // ---------------------------------------------------------------- in and out
