@@ -1,0 +1,98 @@
+# Desktop app: a tag v1.2.3 (the version in desktop/Cargo.toml) builds both programs, signs the manifest and publishes the release.
+# Needs: the repository variable CLAD_DESKTOP_PUBKEY and the secret CLAD_DESKTOP_SIGNING_KEY (see desktop/sign.sh and desktop/README.md).
+name: desktop release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+env:
+  # built into the programs: where they look for updates, and the key they accept
+  CLAD_DESKTOP_REPO: ${{ github.repository }}
+  CLAD_DESKTOP_PUBKEY: ${{ vars.CLAD_DESKTOP_PUBKEY }}
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            built: clad-desktop
+            asset: clad-desktop-linux-x86_64
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            built: clad-desktop.exe
+            asset: clad-desktop-windows-x86_64.exe
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tag and key must fit
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          [ "$TAG" = "v$version" ] || { echo "tag $TAG does not match version $version in Cargo.toml"; exit 1; }
+          [[ $CLAD_DESKTOP_PUBKEY =~ ^[0-9a-f]{64}$ ]] || { echo "set the repository variable CLAD_DESKTOP_PUBKEY"; exit 1; }
+      - name: C compiler for the static build
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: rustup toolchain install stable --profile minimal && rustup default stable && rustup target add ${{ matrix.target }}
+      - run: cargo build --locked --release --target ${{ matrix.target }}
+      - run: mkdir out && cp "target/${{ matrix.target }}/release/${{ matrix.built }}" "out/${{ matrix.asset }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.asset }}
+          path: desktop/out/${{ matrix.asset }}
+          if-no-files-found: error
+  sign:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Sign the manifest
+        env:
+          SIGNING_KEY: ${{ secrets.CLAD_DESKTOP_SIGNING_KEY }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          umask 077
+          key=$RUNNER_TEMP/key.pem
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$key"
+          public=$(openssl pkey -in "$key" -pubout -outform DER | tail -c 32 | od -An -v -tx1 | tr -d ' \n')
+          [ "$public" = "$CLAD_DESKTOP_PUBKEY" ] || { echo "the signing key does not belong to CLAD_DESKTOP_PUBKEY"; exit 1; }
+          sh desktop/sign.sh "${TAG#v}" dist "$key"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: dist
+          if-no-files-found: error
+  publish:
+    needs: sign
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          flags=()
+          [[ $TAG == *-* ]] && flags+=(--prerelease)
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${flags[@]}"

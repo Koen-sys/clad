@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { Nav } from './nav.js';
 import { icon } from './icons.js';
 import { initVib, VIB_BC } from './simvib.js';
+import { createFrames } from './ondemand.js';
 
 // ---------------------------------------------------------------- helpers
 const $ = s => document.querySelector(s);
@@ -317,6 +318,7 @@ function applyIndex() {
   const n = parts.reduce((a, x) => a + x.length, 0), out = new Uint32Array(n); let o = 0;
   for (const x of parts) { out.set(x, o); o += x.length; }
   resMesh.geometry.setIndex(new THREE.BufferAttribute(out, 1));
+  frames.invalidate();          // a fresh index attribute starts at version 0 again: the frame check cannot see it
 }
 function applyResultView() {
   const R = S.R; if (!R || !resMesh) return;
@@ -927,12 +929,14 @@ addEventListener('focus', () => { if (S.study && !S.dirty && !S.saving) refreshS
 addEventListener('beforeunload', e => { if (S.dirty) { save(); e.preventDefault(); } });
 
 const clock = new THREE.Clock();
+const frames = createFrames({ renderer, scene, camera, canvas, twoPass: true,   // ondemand.js: draw only when something changed
+  state: () => [S.mode, S.field, S.run, S.modeIdx, [...S.hidden || []]].join() });
 function loop() {
   requestAnimationFrame(loop);
   nav.update();
   if (S.mode === 'results' && S.R?.modal && S.playing && resMesh && resMesh.visible && !document.hidden) writePositions(curScale() * Math.sin(clock.getElapsedTime() * 2 * Math.PI * 0.7));
   if (S.mode === 'results' && S.R?.vib && S.playing && resMesh && resMesh.visible && !document.hidden) writePositions(curScale(), clock.getElapsedTime() * 2 * Math.PI * 0.7);
-  renderer.render(scene, camera); updateMarks();
+  if (frames.due()) { renderer.render(scene, camera); updateMarks(); frames.done(); }
 }
 loop(); init();
 // for tests / debugging
