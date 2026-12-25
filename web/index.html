@@ -83,33 +83,31 @@
   </aside>
 
   <div id="center">
-    <div id="bars">
-      <div id="toolbar">
-        <div class="seg" id="modes">
-          <button data-mode="face" title="Select faces (1)" class="on">Face</button>
-          <button data-mode="edge" title="Select edges (2 or E)">Edge</button>
-          <button data-mode="vertex" title="Select vertices (3 or V)">Vertex</button>
-          <button data-mode="point" title="Pick any surface point (4 or P)">Point</button>
-          <button data-mode="part" title="Select a whole part / instance (5)">Part</button>
-        </div>
-        <div class="seg">
-          <button id="secbtn" title="Section view (S): move and tilt the plane in the 3D view">Section</button>
-        </div>
-        <div class="seg">
-          <button id="edgebtn" class="on" title="Show edges">Edges</button>
-        </div>
-        <div class="seg">
-          <button id="measbtn" title="Measure (M)">Measure</button>
-          <button id="dimbtn" title="Show overall dimensions">Dimensions</button>
-        </div>
-        <div class="seg">
-          <button data-view="iso">Iso</button><button data-view="top">Top</button>
-          <button data-view="front">Front</button><button data-view="right">Right</button>
-          <button data-view="fit" title="Zoom to fit (F)">Fit</button>
-        </div>
-      </div>
+    <div id="toolbar">
       <div id="asmbar" hidden>
         <span class="mute">Export assembly:</span><span class="dl" id="asmexport"></span>
+      </div>
+      <div class="seg" id="modes">
+        <button data-mode="face" title="Select faces (1)" class="on">Face</button>
+        <button data-mode="edge" title="Select edges (2 or E)">Edge</button>
+        <button data-mode="vertex" title="Select vertices (3 or V)">Vertex</button>
+        <button data-mode="point" title="Pick any surface point (4 or P)">Point</button>
+        <button data-mode="part" title="Select a whole part / instance (5)">Part</button>
+      </div>
+      <div class="seg">
+        <button id="secbtn" title="Section view (S): move and tilt the plane in the 3D view">Section</button>
+      </div>
+      <div class="seg">
+        <button id="edgebtn" class="on" title="Show edges">Edges</button>
+      </div>
+      <div class="seg">
+        <button id="measbtn" title="Measure (M)">Measure</button>
+        <button id="dimbtn" title="Show overall dimensions">Dimensions</button>
+      </div>
+      <div class="seg">
+        <button data-view="iso">Iso</button><button data-view="top">Top</button>
+        <button data-view="front">Front</button><button data-view="right">Right</button>
+        <button data-view="fit" title="Zoom to fit (F)">Fit</button>
       </div>
     </div>
     <div id="viewport">
