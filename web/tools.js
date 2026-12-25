@@ -1,7 +1,9 @@
-// The "Tools" button in the toolbar: a menu with the simulation study types and the assembly's interference check.
+// The "Tools" button in the toolbar: a menu with the simulation study types, the assembly's interference check
+// and rendering.
 // A clear backdrop lies under the open menu, so a click outside only closes it (nothing reaches the 3D view).
 import { icon } from './icons.js';
 import { simulate } from './simentry.js';
+import { renderProject } from './renderentry.js';
 const $ = s => document.querySelector(s);
 const SIMS = [                                       // every study type there is (server/sim/store.py TYPES)
   ['static', 'Static', 'Stress and deflection under loads'],
@@ -25,14 +27,15 @@ css.textContent = `#toolsbtn{white-space:nowrap}
 document.head.appendChild(css);
 
 const seg = document.createElement('div'); seg.className = 'seg'; seg.id = 'toolsseg';
-seg.innerHTML = `<button type="button" id="toolsbtn" title="Simulations and interference check" aria-haspopup="menu" aria-expanded="false" aria-controls="toolsmenu">Tools${icon('down')}</button>`;
+seg.innerHTML = `<button type="button" id="toolsbtn" title="Simulations, interference check and rendering" aria-haspopup="menu" aria-expanded="false" aria-controls="toolsmenu">Tools${icon('down')}</button>`;
 $('#toolbar').appendChild(seg);
 const btn = $('#toolsbtn');
 const back = document.createElement('div'); back.className = 'toolsback'; back.hidden = true;
 const menu = document.createElement('div'); menu.className = 'toolsmenu'; menu.id = 'toolsmenu'; menu.hidden = true;
 menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', 'Tools');
 menu.innerHTML = `<div role="group" aria-label="Simulations"><div class="th" aria-hidden="true">Simulations</div>${SIMS.map(s => item(...s)).join('')}</div>
-  <div role="group" aria-label="Check"><div class="th" aria-hidden="true">Check</div>${item('check', 'Interference check', '')}</div>`;
+  <div role="group" aria-label="Check"><div class="th" aria-hidden="true">Check</div>${item('check', 'Interference check', '')}</div>
+  <div role="group" aria-label="Images"><div class="th" aria-hidden="true">Images</div>${item('render', 'Render', 'Realistic images and videos')}</div>`;
 document.body.append(back, menu);
 const checkItem = menu.querySelector('[data-t=check]');
 
@@ -67,6 +70,7 @@ async function check() {
 function run(t) {
   if (t === 'check') return check();
   const S = window.CLAD.S;
+  if (t === 'render') return renderProject(S.project.slug);
   simulate(S.project.slug, { asm: S.view === 'asm', slug: S.view === 'part' ? S.part?.slug : null, type: t });
 }
 
