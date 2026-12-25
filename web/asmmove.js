@@ -97,7 +97,7 @@ export function createAsmMove(ctx) {
     if (pending && !dragging) {
       if (Math.hypot(ev.clientX - pending.ev0[0], ev.clientY - pending.ev0[1]) < 5) return;
       const inf0 = infoOf(pending.id);
-      if (inf0 && inf0.fixed) { pending = null; ctx.selectInst(null, false); ctx.toast('Fixed by mates', false); return; }
+      if (inf0 && inf0.fixed) { pending = null; ctx.toast('Fixed by mates', false); return; }
       dragging = pending; pending = null; ctx.nav.enabled = false;
       try { canvas.setPointerCapture(dragging.pid); } catch {}
       ctx.selectInst(dragging.id, false);
@@ -198,7 +198,7 @@ export function createAsmMove(ctx) {
     if (!ctx.active() || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); undoLast(); }
     else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 't') setTriad(!triadOn);
-    else if (e.key === 'Escape' && triadOn) setTriad(false);
+    else if (e.key === 'Escape') { if (!menu.hidden) menu.hidden = true; else if (triadOn) setTriad(false); }
   });
   const menu = document.createElement('div'); menu.className = 'ctxmenu'; menu.hidden = true; viewport.appendChild(menu);
   let rdown = null;

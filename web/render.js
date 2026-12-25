@@ -733,9 +733,9 @@ function toggle(part) {
 }
 const scrollTo = part => $(`#matlist .mat[data-part="${CSS.escape(part)}"]`)?.scrollIntoView({ block: 'nearest' });
 
-// ---- the parts in the project's groups, as in the parts tree of the viewer (web/app.js): same order, same folding (and the
-// same stored fold state), ungrouped parts last, no headers when nothing is grouped
-const UNG = 'Ungrouped', gkey = `clad.groups.${slug}`;
+// ---- the parts in the project's groups, as in the parts tree of the viewer (web/app.js): same order, its own stored fold
+// state, ungrouped parts last, no headers when nothing is grouped
+const UNG = 'Ungrouped', gkey = `clad.render.groups.${slug}`;
 function foldState() { try { return JSON.parse(localStorage.getItem(gkey) || '{}') || {}; } catch { return {}; } }
 function setFold(g, open) { const f = foldState(); f[g] = open; try { localStorage.setItem(gkey, JSON.stringify(f)); } catch {} }
 const listed = () => new Set(S.items.map(i => i.part));

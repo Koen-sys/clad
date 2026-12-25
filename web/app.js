@@ -288,7 +288,8 @@ function describe(s) {
 
 let downAt = null;
 let gizmoDown = false;
-canvas.addEventListener('pointerdown', ev => { downAt = [ev.clientX, ev.clientY]; gizmoDown = section.busy() || (asmMove?.busy() ?? false); }, true);
+let measDown = false;      // the click that ends measuring (measure is off again before the pointerup gets here)
+canvas.addEventListener('pointerdown', ev => { downAt = [ev.clientX, ev.clientY]; gizmoDown = section.busy() || (asmMove?.busy() ?? false); measDown = S.measure; }, true);
 canvas.addEventListener('pointerup', ev => {
   if (S.view !== 'part' && S.view !== 'asm') return;
   if (!downAt || Math.hypot(ev.clientX - downAt[0], ev.clientY - downAt[1]) > 4 || ev.button !== 0) return;
@@ -296,11 +297,11 @@ canvas.addEventListener('pointerup', ev => {
   if (S.measure) { measureClick(pickMeasure(ev)); return; }
   const p = pick(ev);
   if (window.CladEditTray?.pick(p)) return;         // the edit tray is open and adding: the pick goes to the edited comment (contract 14)
-  if (S.view === 'asm' && p) selectInst(p.inst, true);
   const same = s => s.kind === p?.kind && s.id === p?.id && s.inst === p?.inst && (p.kind !== 'point' || s.point?.join() === p.point?.join());
   if (!p) { if (!ev.shiftKey) S.selection = S.selection.filter(s => s.kind === 'section'); }
   else if (ev.shiftKey) { S.selection = S.selection.some(same) ? S.selection.filter(s => !same(s)) : [...S.selection, p]; }
   else S.selection = [...S.selection.filter(s => s.kind === 'section'), p];
+  if (S.view === 'asm' && (p || (!ev.shiftKey && !measDown && !hitInstance(ev)))) followSel(p?.inst);     // a click on empty space deselects
   S.focusComment = null; S.highlightCheck = null;
   renderChips(); paint(); renderComments();
 });
@@ -388,7 +389,7 @@ function lassoSelect(poly, shift) {
   }
   const r = mergeLasso(S.selection, found, { shift, asm, mode, cap: LASSO_CAP });
   S.selection = r.selection; S.focusComment = null; S.highlightCheck = null;
-  if (asm) { const id = r.inst ?? S.selection.find(s => s.inst)?.inst; if (id != null && found.length) selectInst(id, true); }
+  if (asm && found.length) followSel(r.inst ?? S.selInst);     // an empty loop is a drag, not a deselect
   if (r.left) toast(`Selection limit is ${LASSO_CAP}: ${r.left} more ${r.left === 1 ? 'was' : 'were'} left out`, true);
   renderChips(); paint(); renderComments();
 }
@@ -402,13 +403,19 @@ function setView(name, animate = false) {
 $$('[data-view]').forEach(b => b.onclick = () => setView(b.dataset.view, true));
 $('#edgebtn').onclick = () => { S.showEdges = !S.showEdges; $('#edgebtn').classList.toggle('on', S.showEdges); if (edgeLines) edgeLines.visible = S.showEdges; for (const r of asmRecs) r.edges.visible = S.showEdges; };
 
+let escTaken = false;      // this Escape only closes something else (dialog, menu, popup, move triad): the selection stays
+addEventListener('keydown', ev => {
+  if (ev.key !== 'Escape') return;
+  escTaken = (S.view === 'asm' && asmMove.triad) || !!document.querySelector('.dlg-back, .pmenu, .ctxmenu:not([hidden]), .viewpop:not([hidden]), #diffpanel:not([hidden]), #lightbox:not([hidden])');
+  $('#lightbox').hidden = true;
+}, true);
 addEventListener('keydown', ev => {
   if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || ev.ctrlKey || ev.metaKey || ev.altKey) return;
   const k = ev.key.toLowerCase();
   if (k === '1') setMode('face'); else if (k === '2' || k === 'e') setMode('edge'); else if (k === '3' || k === 'v') setMode('vertex');
   else if (k === '4' || k === 'p') setMode('point'); else if (k === '5') setMode('part'); else if (k === 's') $('#secbtn').click();
   else if (k === 'm') setMeasure(!S.measure);
-  else if (k === 'escape') { clearMeasures(); S.selection = []; S.focusComment = null; S.highlightCheck = null; renderChips(); paint(); renderComments(); }
+  else if (k === 'escape' && !escTaken) { clearMeasures(); S.selection = []; if (S.view === 'asm') selectInst(null, true); S.focusComment = null; S.highlightCheck = null; renderChips(); paint(); renderComments(); }
 });
 
 // ---------------------------------------------------------------- pins
@@ -467,6 +474,7 @@ function loop() {
 // ---------------------------------------------------------------- comments UI
 function renderChips() {
   updateAttach();
+  if (S.view === 'asm' && listSig() !== gSig) renderPartsList();
   const box = $('#selchips');
   if (S.selection.length <= CHIPS) chipsOpen = false;
   if (!S.selection.length) { box.innerHTML = '<span class="mute">Nothing selected: comment applies to the whole part</span>'; return; }
@@ -657,7 +665,7 @@ async function route() {
   $('#home').hidden = true; $('#proj').hidden = false; resize();
   const sameProject = S.project?.slug === slug;
   try { S.project = await api(`/api/projects/${slug}`); } catch { return showHome(); }
-  if (!sameProject) { S.part = null; S.selInst = null; S.asm = null; S.versionId = null; S.mesh = null; S.check = null; S.selection = []; }
+  if (!sameProject) { S.part = null; S.selInst = null; S.asm = null; S.versionId = null; S.mesh = null; S.check = null; S.selection = []; gUser.clear(); }
   pollChat();
   const kind = seg[1];
   const legacyV = kind && /^v\d+$/.test(kind) ? kind : null;
@@ -1163,7 +1171,7 @@ async function showAsm(sameProject) {
   $('#buildinfo').textContent = '';
   setCrumb(null); renderChips();
   const newCam = S.camAsm !== S.project.slug; S.camAsm = S.project.slug;
-  if (S.selInst != null && !instOf(S.selInst)) S.selInst = null;
+  $('#partslist').style.paddingTop = '';
   await renderAsm();
   if (newCam || was === 'part') setView(newCam ? 'iso' : 'fit');
   await loadComments(true);
@@ -1172,6 +1180,9 @@ async function showAsm(sameProject) {
 async function renderAsm() {
   const tok = ++asmTok, P = S.project, insts = P.assembly.instances;
   S.psig = asmSig(P);
+  const live = id => insts.some(i => i.id === id);     // nothing stays selected that was removed meanwhile
+  if (S.selInst != null && !live(S.selInst)) S.selInst = null;
+  if (S.selection.some(s => s.inst && !live(s.inst))) { S.selection = S.selection.filter(s => !s.inst || live(s.inst)); renderChips(); }
   const need = insts.filter(i => i.version_id);
   const geos = await Promise.all(need.map(loadAsmGeo));
   if (tok !== asmTok || S.view !== 'asm') return;
@@ -1232,7 +1243,9 @@ function pickAsm(ev, mode = S.mode, tol) {
 }
 
 // ---- selection, transform panel (instances are rows of the parts list)
-function selectInst(id, fromPick) { S.selInst = id ?? null; renderPartsList(); renderXform(); if (!fromPick) paint(); }
+function selectInst(id, fromPick) { S.selInst = id ?? null; renderPartsList(); renderXform(); asmMove.placeTriad(); if (!fromPick) paint(); }
+// S.selInst follows a changed S.selection: `id` if it is (still) selected, else another selected instance, else none
+function followSel(id) { selectInst(S.selection.some(s => s.inst && s.inst === id) ? id : S.selection.find(s => s.inst)?.inst, true); }
 const openInst = id => { const i = instOf(id); if (i) navigate(`#/${S.project.slug}/part/${i.part}`); };
 function renderXform() {}      // the transform panel was removed: move instances with the triad (T / right-click)
 const asmMove = createAsmMove({ scene, camera, canvas, viewport: $('#viewport'), nav: controls,
@@ -1276,7 +1289,7 @@ async function patchInst(id, body) {
 }
 async function removeInst(id) {
   const i = instOf(id); if (!i) return;
-  try { await api(`/api/projects/${S.project.slug}/assembly/instances/${i.id}`, { method: 'DELETE' }); S.selInst = null; S.selection = []; await reloadProject(); }
+  try { await api(`/api/projects/${S.project.slug}/assembly/instances/${i.id}`, { method: 'DELETE' }); S.selInst = null; S.selection = []; renderChips(); await reloadProject(); }
   catch (e) { toast(e.message, true); }
 };
 $('#isobtn').onclick = async () => {
@@ -1333,7 +1346,28 @@ function renderCheck() {
 $('#runcheck').onclick = runCheck;
 
 // ---- parts list
-let gLastSel = null;
+// categories are folded unless they hold a selected instance, or were opened by hand (until the selection changes)
+const gUser = new Map();   // group -> open (true) / folded (false) by hand
+let gSig = 'null:', gPoint = null, gQuiet = false;
+// the selected instances: S.selInst, plus the rest of the 3D / list selection it is part of
+const selInsts = () => S.selInst == null ? [] : S.selection.some(s => s.inst === S.selInst) ? [...new Set(S.selection.map(s => s.inst).filter(Boolean))] : [S.selInst];
+const listSig = () => `${S.selInst}:${selInsts().sort()}`;
+// scroll the sidebar (never the page) so that a row is visible
+function showRow(el) {
+  const box = $('#left'), r = el.getBoundingClientRect(), b = box.getBoundingClientRect();
+  if (!el.offsetParent || (r.top >= b.top && r.bottom <= b.bottom)) return;
+  box.scrollTo({ top: box.scrollTop + r.top - b.top - (b.height - r.height) / 2, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+}
+// a click in the list: what was clicked stays under the pointer although categories above it fold (padded until the pointer leaves)
+function keepPut(el, sel, fn) {
+  const list = $('#partslist'), y = el.getBoundingClientRect().top;
+  gQuiet = true; try { fn(); } finally { gQuiet = false; }
+  const now = list.querySelector(sel); if (!now) return;
+  const off = () => now.getBoundingClientRect().top - y;
+  $('#left').scrollTop += off();
+  list.style.paddingTop = Math.max(0, (parseFloat(list.style.paddingTop) || 0) - off()) + 'px';
+}
+$('#left').addEventListener('pointerleave', () => { $('#partslist').style.paddingTop = ''; });
 const pOpen = new Map();   // part slug -> user's expand/collapse choice (default: expanded)
 function renderPartsList() {
   const p = S.project, insts = p.assembly.instances;
@@ -1352,27 +1386,32 @@ function renderPartsList() {
     return `<div class="pgroup">${head}${kids}</div>`;
   };
   // groups are set by the agent (clad group / set_part_groups); the UI only shows them
-  const UNG = 'Ungrouped', gkey = `clad.groups.${p.slug}`;
-  let gopen = {}; try { gopen = JSON.parse(localStorage.getItem(gkey) || '{}') || {}; } catch {}
+  const UNG = 'Ungrouped';
+  localStorage.removeItem(`clad.groups.${p.slug}`);      // the fold state is no longer stored
   const gname = x => (x.group || '').trim() || UNG;
   const byGroup = new Map();
   p.parts.forEach(x => { const g = gname(x); if (!byGroup.has(g)) byGroup.set(g, []); byGroup.get(g).push(x); });
   const names = [...byGroup.keys()].sort((a, b) => a === UNG ? 1 : b === UNG ? -1 : a.localeCompare(b, undefined, { sensitivity: 'base' }));
-  if (S.selInst !== gLastSel) {                       // unfold the group of a newly selected instance
-    gLastSel = S.selInst;
-    const si = insts.find(i => i.id === S.selInst), sp = si && p.parts.find(x => x.id === si.part_id);
-    if (sp && gopen[gname(sp)] !== true) { gopen[gname(sp)] = true; localStorage.setItem(gkey, JSON.stringify(gopen)); }
-  }
+  const sig = listSig();
+  if (sig !== gSig) { gSig = sig; gUser.clear(); if (!gQuiet) $('#partslist').style.paddingTop = ''; }
+  const sel = new Set(selInsts()), selG = new Set(p.parts.filter(x => insts.some(i => i.part_id === x.id && sel.has(i.id))).map(gname));
   const grow = g => {
     const parts = byGroup.get(g), ids = parts.flatMap(x => insts.filter(i => i.part_id === x.id));
-    const open = gopen[g] === true, allVis = ids.length > 0 && ids.every(i => i.visible);
-    return `<div class="ggroup"><div class="grow${ids.length && ids.some(i => S.selection.some(c => c.kind === 'part' && c.inst === i.id)) ? ' sel' : ''}" data-grp="${esc(g)}" title="Click folds or unfolds, Ctrl+click selects every instance in the group">
+    const open = gUser.get(g) ?? selG.has(g), allVis = ids.length > 0 && ids.every(i => i.visible);
+    return `<div class="ggroup"><div class="grow${ids.length && ids.some(i => S.selection.some(c => c.kind === 'part' && c.inst === i.id)) ? ' sel' : ''}" data-grp="${esc(g)}" title="Unfolds when one of its components is selected. Click to look inside or fold, Ctrl+click selects every instance in the group">
       <span class="chev">${icon(open ? 'down' : 'right')}</span><span class="gn">${esc(g)}</span><span class="gc">${parts.length}</span>
       ${ids.length ? `<span class="eye" data-geye="${esc(g)}" title="Show / hide the whole group">${icon(allVis ? 'eye' : 'eye-off')}</span>` : ''}</div>
       ${open ? `<div class="gbody">${parts.map(x => row(x, insts.filter(i => i.part_id === x.id))).join('')}</div>` : ''}</div>`;
   };
   $('#partslist').innerHTML = p.parts.length ? names.map(grow).join('')
     : '<p class="mute">No parts yet. Drop a STEP file here, or let the Designer build one.</p>';
+  const pt = S.selInst != null && $(`#partslist [data-id="${S.selInst}"]`);      // point at the selected instance
+  if (pt) {
+    pt.classList.add('point');
+    if (S.selInst !== gPoint) { pt.classList.add('nudge'); if (!gQuiet) showRow(pt); }
+  }
+  gPoint = pt ? S.selInst : null;
+  const rowSel = r => r.dataset.id ? `[data-id="${r.dataset.id}"]` : `.prow[data-slug="${CSS.escape(r.dataset.slug)}"]`;
   $$('#partslist .grow').forEach(el => {
     const g = el.dataset.grp;
     el.onclick = e => {
@@ -1380,12 +1419,12 @@ function renderPartsList() {
       if (e.ctrlKey || e.metaKey) {                    // select every instance of every part in the group
         const ids = p.parts.filter(x => gname(x) === g).flatMap(x => insts.filter(i => i.part_id === x.id).map(i => i.id));
         if (!ids.length) return;
-        S.selection = ids.map(id => ({ kind: 'part', inst: id })); S.focusComment = null; S.selInst = ids[0]; gLastSel = ids[0];
-        gopen[g] = true; localStorage.setItem(gkey, JSON.stringify(gopen));
-        setTab('comments'); renderPartsList(); renderXform(); renderChips(); paint(); renderComments(); $('#ctext').focus();
+        S.selection = ids.map(id => ({ kind: 'part', inst: id })); S.focusComment = null; S.selInst = ids[0];
+        keepPut(el, `[data-grp="${CSS.escape(g)}"]`, () => { gUser.delete(g); setTab('comments'); renderPartsList(); renderXform(); renderChips(); paint(); renderComments(); });
+        $('#ctext').focus();
         return;
       }
-      gopen[g] = !(gopen[g] === true); localStorage.setItem(gkey, JSON.stringify(gopen)); renderPartsList();
+      gUser.set(g, !el.parentElement.querySelector('.gbody')); renderPartsList();
     };
   });
   $$('#partslist [data-geye]').forEach(el => el.onclick = async e => {
@@ -1399,7 +1438,7 @@ function renderPartsList() {
   $$('#partslist [data-eye]').forEach(el => el.onclick = e => { e.stopPropagation(); const i = instOf(+el.dataset.eye); patchInst(i.id, { visible: !i.visible }); });
   $$('#partslist [data-id]').forEach(el => {
     const id = +el.dataset.id;
-    el.onclick = e => { if (!e.target.closest('[data-eye],button')) selectInst(id); };
+    el.onclick = e => { if (!e.target.closest('[data-eye],button')) keepPut(el, rowSel(el), () => selectInst(id)); };
     el.ondblclick = e => { if (!e.target.closest('[data-eye],button')) openInst(id); };
   });
   $$('#partslist .prow.multi').forEach(el => el.onclick = e => {
@@ -1416,7 +1455,9 @@ function renderPartsList() {
     e.stopPropagation();
     const ids = b.dataset.cid ? [+b.dataset.cid] : insts.filter(i => i.part === b.dataset.cmt).map(i => i.id);
     S.selection = ids.map(id => ({ kind: 'part', inst: id })); S.focusComment = null; S.selInst = ids[0];
-    setTab('comments'); renderPartsList(); renderXform(); renderChips(); paint(); renderComments(); $('#ctext').focus();
+    const r = b.closest('.irow, .prow');
+    keepPut(r, rowSel(r), () => { setTab('comments'); renderPartsList(); renderXform(); renderChips(); paint(); renderComments(); });
+    $('#ctext').focus();
   });
   $$('#partslist [data-open]').forEach(b => b.onclick = e => { e.stopPropagation(); navigate(`#/${p.slug}/part/${b.dataset.open}`); });
 }
