@@ -41,10 +41,15 @@ fn show(message: &str, error: bool) {
     }
     // started from the applications menu there is no terminal to read
     #[cfg(unix)]
-    if error
-        && !std::io::IsTerminal::is_terminal(&std::io::stderr())
-        && crate::paths::test_env("CLAD_SNAP_BIN").is_none()
-    {
+    if error && !std::io::IsTerminal::is_terminal(&std::io::stderr()) {
+        notify(message);
+    }
+}
+
+/// A desktop notification (not in tests).
+#[cfg(unix)]
+pub fn notify(message: &str) {
+    if crate::paths::test_env("CLAD_SNAP_BIN").is_none() {
         let _ = std::process::Command::new("notify-send")
             .args(["Clad", message])
             .status();

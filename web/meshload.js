@@ -8,7 +8,8 @@ export function decodeMesh(buf) {
   const { counts: [nPos, nIdx, nFaces, nEdges, nPts], meta } = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 48, jsonLen)));
   let off = 48 + jsonLen;
   const take = (Type, n) => { const a = new Type(buf, off, n); off += a.byteLength; return a; };
-  const positions = take(Float32Array, nPos), indices = take(Uint32Array, nIdx);
+  // copied out: views would keep the whole download alive (header JSON and the edge points, which become plain arrays below)
+  const positions = take(Float32Array, nPos).slice(), indices = take(Uint32Array, nIdx).slice();
   const ranges = take(Uint32Array, 2 * nFaces), perEdge = take(Uint32Array, nEdges), pts = take(Float32Array, 3 * nPts);
   const faceRanges = Array.from({ length: nFaces }, (_, i) => [ranges[2 * i], ranges[2 * i + 1]]);
   // edge points are plain arrays (they are sent back to the server), rounded back to mesh.json's 4 decimals
