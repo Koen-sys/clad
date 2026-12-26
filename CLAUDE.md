@@ -240,6 +240,10 @@ Units: mm, N, MPa, tonne/mm3. Runs are immutable snapshots (gmsh quadratic tetra
   Code: `server/sim/` (store, multibody, contactworker, mesher, solvers/ccx, post, summary, agent, runner, routes), `web/sim.*`,
   tests `tests/test_sim*.py`. Contact analysis never runs in the server process (sandboxed worker, cached).
 
+## Printlist (contract 33: `docs/CONTRACT-33-printlist.md`)
+In the assembly view the user marks printed instances (button "Printlist"); project JSON has `printed` and `not_printed`.
+The marks are the user's: don't change them unless asked.
+
 ## Print window (contract 23: `docs/CONTRACT-23-print.md`)
 **Only when the user asks to print.** `clad print PROJECT [--part S] --printer "P1S" --material all=PLA [-o FILE]`.
 A `print` event in `clad wait` = the user's print window waits for my review (5 min): `clad print show PROJECT JOB`

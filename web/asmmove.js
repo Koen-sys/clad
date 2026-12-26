@@ -205,6 +205,7 @@ export function createAsmMove(ctx) {
   canvas.addEventListener('pointerdown', e => { if (e.button === 2) rdown = [e.clientX, e.clientY]; });
   canvas.addEventListener('contextmenu', ev => {
     ev.preventDefault();
+    if (document.body.classList.contains('printlist')) return;      // right-click marks (printlist.js)
     if (!ctx.active() || (rdown && Math.hypot(ev.clientX - rdown[0], ev.clientY - rdown[1]) > 4)) return;
     const h = ctx.hitInstance(ev); if (!h) { menu.hidden = true; return; }
     ctx.selectInst(h.inst, false);

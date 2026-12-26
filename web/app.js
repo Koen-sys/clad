@@ -13,6 +13,7 @@ import { setPlanes, hideTiny } from './lean.js';
 import { accelerate } from './bvh.js';
 import { screenCandidates } from './pickfast.js';
 import { addThreads, threadAttributes, threadText, threadsOn } from './threads.js';
+import { createPrintlist } from './printlist.js';
 
 // ---------------------------------------------------------------- helpers
 const $ = s => document.querySelector(s);
@@ -58,7 +59,7 @@ const controls = new Nav(camera, canvas, $('#viewport'), {
   active: () => S.view === 'part' || S.view === 'asm',
   surfacePoint: ev => surfaceHit(ev),
   pivotPoint: ev => { const p = !S.mesh && S.view !== 'asm' ? null : pickMeasure(ev); if (!p?.point) return null; const v = new THREE.Vector3(...p.point); const r = p.inst && instRec(p.inst); if (r) v.add(r.ofs); return v; },
-  leftBusy: ev => S.view === 'asm' && !!hitInstance(ev) || section.busy() || (asmMove?.busy() ?? false),
+  leftBusy: ev => S.view === 'asm' && !printlist.on && !!hitInstance(ev) || section.busy() || (asmMove?.busy() ?? false),
   selectedFace: () => selectedFaceInfo(),
   toast: (m, err) => toast(m, err !== false),
 });
@@ -247,10 +248,10 @@ function surfaceHit(ev) {
   const h = ray.intersectObjects(objs, false).find(x => visibleBySection(x.point.toArray()));
   return h ? h.point.clone() : null;
 }
-function hitInstance(ev) {
+function hitInstance(ev, caps) {        // caps: a click on a cut face counts for the cut instance (printlist)
   if (S.view !== 'asm') return null;
   toNdc(ev); ray.setFromCamera(ndc, camera);
-  const h = ray.intersectObjects(asmRecs.filter(r => r.group.visible).map(r => r.mesh3), false).find(x => visibleBySection(x.point.toArray()));
+  const h = ray.intersectObjects(asmRecs.filter(r => r.group.visible).flatMap(r => caps ? [r.mesh3, r.cap] : [r.mesh3]), false).find(x => visibleBySection(x.point.toArray()));
   return h ? { inst: h.object.userData.inst, point: h.point.clone() } : null;
 }
 // the selected planar face in world coordinates (Ctrl+8, section "align to face")
@@ -292,8 +293,10 @@ let measDown = false;      // the click that ends measuring (measure is off agai
 canvas.addEventListener('pointerdown', ev => { downAt = [ev.clientX, ev.clientY]; gizmoDown = section.busy() || (asmMove?.busy() ?? false); measDown = S.measure; }, true);
 canvas.addEventListener('pointerup', ev => {
   if (S.view !== 'part' && S.view !== 'asm') return;
-  if (!downAt || Math.hypot(ev.clientX - downAt[0], ev.clientY - downAt[1]) > 4 || ev.button !== 0) return;
+  if (!downAt || Math.hypot(ev.clientX - downAt[0], ev.clientY - downAt[1]) > 4) return;
   if (gizmoDown) return;
+  if (printlist.on) return printlist.click(ev);      // marks instead of selecting; right button too
+  if (ev.button !== 0) return;
   if (S.measure) { measureClick(pickMeasure(ev)); return; }
   const p = pick(ev);
   if (window.CladEditTray?.pick(p)) return;         // the edit tray is open and adding: the pick goes to the edited comment (contract 14)
@@ -312,13 +315,14 @@ canvas.addEventListener('pointermove', ev => {
   if (section.busy() || (asmMove?.busy() ?? false)) { if (S.hover) { S.hover = null; paint(); } $('#tip').hidden = true; profile.clearHover(); return; }
   cancelAnimationFrame(hoverRaf);
   hoverRaf = requestAnimationFrame(() => {
-    const p = S.measure ? pickMeasure(ev) : pick(ev);
+    const h = printlist.on && hitInstance(ev, S.section.on);      // printlist: the instance as a whole
+    const p = printlist.on ? h && { kind: 'part', inst: h.inst } : S.measure ? pickMeasure(ev) : pick(ev);
     const changed = (p?.kind !== S.hover?.kind) || (p?.id !== S.hover?.id) || (p?.inst !== S.hover?.inst);
     S.hover = p;
     const tip = $('#tip');
     const wall = S.measure ? (profile.clearHover(), null) : profile.hover(ev);      // cut material under the pointer
     const asm = S.view === 'asm', inst = asm && p ? instOf(p.inst) : null;           // assembly: the part's name only (the cut wall keeps its label)
-    const text = [wall && profile.label(wall), asm ? (!wall && (inst?.part_name || inst?.name)) : p && describe(p)].filter(Boolean).join(' · ');
+    const text = [wall && profile.label(wall), asm ? (!wall && (inst?.part_name || inst?.name)) : p && describe(p)].filter(Boolean).join(' · ') + (printlist.on && inst ? printlist.suffix(inst) : '');
     if (text) { tip.hidden = false; tip.textContent = text; const [x, y] = toNdc(ev); tip.style.left = x + 14 + 'px'; tip.style.top = y + 14 + 'px'; }
     else tip.hidden = true;
     if (changed) paint();
@@ -371,7 +375,7 @@ const profile = createSectionProfile({ THREE, scene, camera, canvas, lineMateria
   isOn: () => S.section.on && (S.view === 'part' || S.view === 'asm'), dragging: () => section.dragging() || (asmMove?.dragging() ?? false), getDiag: () => diag, targets: shownMeshes });
 
 // lasso selection (lasso.js)
-const lasso = createLasso({ canvas, viewport: $('#viewport'), view: () => S.view, mode: () => S.mode, navMode: () => controls.mode, measuring: () => S.measure,
+const lasso = createLasso({ canvas, viewport: $('#viewport'), view: () => printlist.on ? '' : S.view, mode: () => S.mode, navMode: () => controls.mode, measuring: () => S.measure,
   gizmoBusy: () => section.busy() || (asmMove?.busy() ?? false), hitInstance: ev => hitInstance(ev), toast: m => toast(m, true),
   started: () => { cancelAnimationFrame(hoverRaf); S.hover = null; $('#tip').hidden = true; profile.clearHover(); controls.anim = null; paint(); },
   finish: (poly, shift) => lassoSelect(poly, shift) });
@@ -665,7 +669,7 @@ async function route() {
   $('#home').hidden = true; $('#proj').hidden = false; resize();
   const sameProject = S.project?.slug === slug;
   const left = () => location.hash.replace(/^#\/?/, '').split('/').filter(Boolean)[0] !== slug;      // went elsewhere meanwhile
-  let project; try { project = await api(`/api/projects/${slug}`); } catch { return left() ? undefined : showHome(); }
+  let project; try { project = await getProject(slug); } catch { return left() ? undefined : showHome(); }
   if (left()) return;
   S.project = project;
   if (!sameProject) { S.part = null; S.selInst = null; S.asm = null; S.versionId = null; S.mesh = null; S.check = null; S.selection = []; gUser.clear(); }
@@ -690,6 +694,7 @@ function setCrumb(partName) {
 }
 
 async function showPart(ps, vparam, sameProject) {
+  printlist.off(); $('#plseg').hidden = true;
   if (S.view === 'asm') { S.selection = []; S.focusComment = null; S.hover = null; S.comments = []; S.lastSig = ''; clearMeasures(); }
   S.view = 'part'; document.body.classList.remove('asm');
   $('#lp-part').hidden = false; $('#lp-asm').hidden = true; $('#asmbar').hidden = true; $('#toolbar').hidden = false;
@@ -936,6 +941,7 @@ function rebuildDims() {
 }
 $('#dimbtn').onclick = () => { S.dims = !S.dims; $('#dimbtn').classList.toggle('on', S.dims); rebuildDims(); };
 function setMeasure(on) {
+  if (on) printlist.off();
   S.measure = on; $('#measbtn').classList.toggle('on', on); canvas.style.cursor = on ? 'crosshair' : '';
   if (!on) clearMeasures(); else if (M.text) $('#measpanel').hidden = false;
   S.hover = null; paint();
@@ -1023,7 +1029,7 @@ async function measureClick(p) {
 async function pollProject() {
   if (!S.project || $('#proj').hidden || xformBusy) return;
   try {
-    const p = await api(`/api/projects/${S.project.slug}`);
+    const p = await getProject(S.project.slug);
     if (S.view === 'part') {
       const mine = p.parts.find(x => x.slug === S.part?.slug);
       S.project = p;
@@ -1038,6 +1044,7 @@ async function pollProject() {
       const sig = asmSig(p);
       S.project = p;
       if (sig !== S.psig) renderAsm();
+      else if (printlist.on) paint();      // marks from another tab: colours only
       await loadComments(false);
     }
   } catch {}
@@ -1105,7 +1112,7 @@ function makeRec(inst, g, part) {
   const cap = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xe0564a, side: THREE.BackSide, clippingPlanes: [] })); cap.visible = false;
   const edges = instanceEdges(g, dark ? 0x0b0d10 : 0x2b303a); edges.visible = S.showEdges;     // edges.js
   const group = new THREE.Group(); group.matrixAutoUpdate = false; group.add(mesh3, cap, edges); asmGroup.add(group);
-  mesh3.userData.inst = inst.id; accelerate(mesh3);      // bvh.js
+  mesh3.userData.inst = cap.userData.inst = inst.id; accelerate(mesh3);      // bvh.js
   const rec = { inst, vid: geoKey(inst), group, mesh3, cap, edges, geo, mesh: g.mesh, faceOfTri: g.faceOfTri, vertRange: g.vertRange,
     base: new THREE.Color(colorOf(part)), M: new THREE.Matrix4(), ofs: new THREE.Vector3() };
   asmRecs.push(rec); return rec;
@@ -1121,7 +1128,7 @@ const rimObjs = () => hl.objs;
 function hlClear() { for (const o of hl.objs) { o.parent?.remove(o); rimMats.delete(o.material); o.material.dispose(); } hl.objs = []; }
 function hlAttach(parent, geo) {
   const m = glowMaterial(S.section.on ? [clipPlane] : []); rimMats.add(m);
-  const rim = new THREE.Mesh(geo, m); rim.renderOrder = 2; rim.raycast = () => {}; rim.userData.hl = true;
+  const rim = new THREE.Mesh(geo, m); rim.visible = !printlist.on; rim.renderOrder = 2; rim.raycast = () => {}; rim.userData.hl = true;
   parent.add(rim); hl.objs.push(rim);
 }
 function hlSync() {
@@ -1161,7 +1168,7 @@ async function showAsm(sameProject) {
   world.visible = false; markerGroup.visible = true; dimScene.visible = true; asmGroup.visible = true; asmDeco.visible = true;
   $('[data-tab=comments]').hidden = false; $('#tab-comments').hidden = C.tab !== 'comments';
   $('#banner').hidden = true; $('#measpanel').hidden = true;
-  $('#hint').textContent = HINT_ASM;
+  $('#hint').textContent = HINT_ASM; $('#plseg').hidden = false;
   $('#buildinfo').textContent = '';
   setCrumb(null); renderChips();
   const newCam = S.camAsm !== S.project.slug; S.camAsm = S.project.slug;
@@ -1200,6 +1207,7 @@ function faceCol(r, fid, col) {
   for (let v = lo; v <= hi; v++) col.toArray(a, v * 3);
 }
 function paintAsm() {
+  if (printlist.on) return printlist.paint();
   for (const r of asmRecs) {
     const attr = r.geo.attributes.color, a = attr.array, id = r.inst.id;
     const base = S.checkSel?.ids.includes(id) ? COL.check : r.base;
@@ -1244,7 +1252,7 @@ function followSel(id) { selectInst(S.selection.some(s => s.inst && s.inst === i
 const openInst = id => { const i = instOf(id); if (i) navigate(`#/${S.project.slug}/part/${i.part}`); };
 function renderXform() {}      // the transform panel was removed: move instances with the triad (T / right-click)
 const asmMove = createAsmMove({ scene, camera, canvas, viewport: $('#viewport'), nav: controls,
-  active: () => S.view === 'asm', measuring: () => S.measure, sectionBusy: () => section.busy(),
+  active: () => S.view === 'asm' && !printlist.on, measuring: () => S.measure, sectionBusy: () => section.busy(),
   hitInstance: ev => hitInstance(ev), instOf: id => instOf(id), rec: id => instRec(id), selected: () => S.selInst,
   selectInst: (id, p) => selectInst(id, p), patch: (id, body) => patchInst(id, body), open: id => openInst(id), remove: id => removeInst(id), toast: (m, err) => toast(m, err !== false),
   hasMates: () => true, freeInfo: id => api(`/api/projects/${S.project.slug}/mates/free?instance=${id}`),
@@ -1302,7 +1310,17 @@ $('#showall').onclick = async () => {
   catch (e) { toast(e.message, true); }
   xformBusy = false; await reloadProject();
 };
-async function reloadProject() { S.project = await api(`/api/projects/${S.project.slug}`); await renderAsm(); }
+const getProject = slug => printlist.keep(() => api(`/api/projects/${slug}`));
+async function reloadProject() { S.project = await getProject(S.project.slug); await renderAsm(); }
+
+// ---- printlist (printlist.js): a colour filter over the assembly
+const printlist = createPrintlist({ S, api, recs: asmRecs, instOf: id => instOf(id), hit: ev => hitInstance(ev, S.section.on), overlay, hint: HINT_ASM,
+  toast: (m, err) => toast(m, err), paint: () => paint(), checkBox: () => checkBox,
+  enter: () => {
+    if (S.measure) setMeasure(false);
+    lasso.cancel(); asmMove.setTriad(false);
+    S.selection = []; S.focusComment = null; S.highlightCheck = null; selectInst(null, true); renderChips(); renderComments();
+  } });
 
 // ---- export
 const printLink = path => `<a data-print href="/print.html#/${path}">Print</a>`;       // opened by printentry.js
@@ -1462,7 +1480,7 @@ $('#newpart').onclick = async () => {
   catch (e) { toast(e.message, true); }
 };
 $('#viewport').addEventListener('dblclick', ev => {
-  if (S.view !== 'asm') return;
+  if (S.view !== 'asm' || printlist.on) return;
   const p = pickAsm(ev, 'face'); if (p) openInst(p.inst);
 });
 
