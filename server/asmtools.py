@@ -35,13 +35,13 @@ def _route(appmod, method, path):
     raise RuntimeError(f"no route {method} {path}")
 
 
-def _call(appmod, p, method, path, *args, body=None):
+def _call(appmod, p, method, path, *args, body=None, **kw):
     """Call the route /api/projects/{ref}/assembly<path>; `body` = dict for its pydantic model."""
     fn = _route(appmod, method, "/api/projects/{ref}/assembly" + path)
     if body is not None:
         args += (inspect.signature(fn).parameters["body"].annotation(**body),)
     try:
-        return fn(_ref(appmod, p), *args)
+        return fn(_ref(appmod, p), *args, **kw)
     except HTTPException as ex:
         raise AsmError(str(ex.detail)) from ex
 
@@ -68,7 +68,7 @@ def add(appmod, p, args):
 def move(appmod, p, args):
     body = {k: args[k] for k in ("name", "at", "rot") if args.get(k) is not None}
     try:
-        out = _call(appmod, p, "PATCH", "/instances/{iid}", args["instance"], body=body)
+        out = _call(appmod, p, "PATCH", "/instances/{iid}", args["instance"], body=body, place=True)   # the Designer may place a grounded root
     except AsmError as ex:
         cause = ex.__cause__
         if getattr(cause, "status_code", None) == 409 and "mates" in str(ex):

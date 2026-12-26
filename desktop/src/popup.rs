@@ -1,5 +1,5 @@
 //! The "Clad <new> is available" window: a small page that this program serves itself on 127.0.0.1 and opens as an app window
-//! of the same browser and profile. Nothing is downloaded or installed unless Update is pressed there.
+//! of the same browser (with a profile of its own). Nothing is downloaded or installed unless Update is pressed there.
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
@@ -111,10 +111,7 @@ fn serve(browser: &Browser, offer: &update::Offer, asked: &std::path::Path) -> O
         host,
     });
     browser
-        .show(
-            &format!("http://{}{}", popup.host, popup.path),
-            &["--window-size=420,300"],
-        )
+        .show_popup(&format!("http://{}{}", popup.host, popup.path))
         .ok()?;
     // from the moment it is shown: however it ends, ask again a day later at the earliest
     let _ = fs::write(asked, now().to_string());

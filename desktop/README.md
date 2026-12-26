@@ -26,6 +26,8 @@ Start **Clad** and type the address of the computer that runs it, for example `1
 (`192.168.1.20:8801`), a host name or a full `http://` / `https://` address work too. Without a port it tries
 http 8801, https 443, https 8801 and http 80. Then log in as in the browser. Next time it goes straight there.
 
+The window starts maximized; F11 gives real full screen and back.
+
 Print, simulation, generative design and render open in the same window: the project name at the top leads back to where
 you were, the home icon to all projects.
 
@@ -34,8 +36,10 @@ dialog, and several at once: the app's own profile allows that for http. A value
 stays. Your normal browser is unchanged. The settings are written while the app is closed: if a notification asks you to,
 close all Clad windows once and open Clad again.
 
-On Linux the window has your desktop's own title bar (the browser's "GTK" appearance). It is set once; if you pick
-another theme in the app's browser settings, yours stays.
+On Linux the window looks like your desktop's (the browser's "GTK" appearance). On GNOME, with a browser older than
+version 160 (not Flatpak, Snap or Vivaldi), the app runs as an X11 window (Xwayland), so that GNOME draws its normal title
+bar; from version 160 the browser draws a GNOME header bar itself. This is set once, and again when the browser passes 160:
+a theme or title bar setting you pick in the app's browser settings stays.
 
 With a Flatpak browser, a Clad icon you pinned may have to be pinned again after version 1.0.3.
 

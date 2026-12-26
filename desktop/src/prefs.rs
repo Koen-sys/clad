@@ -1,18 +1,22 @@
 //! Settings the app's own browser profile gets before the browser starts (the user's normal browser is not touched):
 //! downloads over plain http are not held back and nothing is asked about them, and on Linux Chromium's GTK look, so that
-//! the window has the desktop's own title bar (GNOME).
+//! the window has the desktop's own title bar (GNOME). The update window's profile gets the same, new each time.
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
+/// The update window's profile, next to "profile".
+pub const POPUP: &str = "popup-profile";
+
 use serde_json::{Map, Value, json};
 
 #[cfg(unix)]
 use crate::{paths, popup, ui};
 
-/// Next to browser.txt: the profile that has been given the look. It is done once, so that a theme picked later stays.
+/// Next to browser.txt: the profile that has been given the look, and a second line "system" if that is the look with the
+/// system's title bar. It is done once (and again when the look changes), so that a choice made later stays.
 #[cfg(unix)]
 const DONE: &str = "gtk-look";
 /// Next to it: when the user was last asked to start Clad again.
@@ -23,7 +27,7 @@ const TOLD: &str = "told-restart";
 const ALLOWED: &str = "/profile/content_settings/exceptions/mixed_script/http:~1~1*,*";
 
 /// Call before the browser starts. A failure is never a reason not to start: it is simply tried again the next time.
-pub fn apply(profile: &Path) {
+pub fn apply(profile: &Path, system_frame: bool) {
     let preferences = profile.join("Default/Preferences");
     // a running browser would write its own settings over ours when it ends
     if in_use(profile) {
@@ -35,15 +39,45 @@ pub fn apply(profile: &Path) {
     {
         let Ok(base) = paths::base() else { return };
         let marker = base.join(DONE);
-        let done = fs::read(&marker).is_ok_and(|p| p == profile.as_os_str().as_encoded_bytes());
+        let normal = profile.as_os_str().as_encoded_bytes();
+        let system = [normal, b"\nsystem"].concat();
+        let before = fs::read(&marker).unwrap_or_default();
         // (a profile that was deleted is new again)
-        let gtk = !done || !preferences.exists();
-        if set(&preferences, gtk).is_some() && gtk {
-            let _ = fs::write(marker, profile.as_os_str().as_encoded_bytes());
+        let new = (before != normal && before != system) || !preferences.exists();
+        let changed = new || (before == system) != system_frame;
+        if set(&preferences, new, changed.then_some(!system_frame)).is_some() && changed {
+            let _ = fs::write(marker, if system_frame { &system[..] } else { normal });
         }
     }
     #[cfg(windows)]
-    set(&preferences, false);
+    {
+        let _ = system_frame;
+        set(&preferences, false, None);
+    }
+}
+
+/// The update window's profile in `dir`, made new with the app profile's settings. A failure never stops the window.
+pub fn fresh(dir: &Path, system_frame: bool) {
+    let popup = dir.join(POPUP);
+    // an earlier update window that is still open keeps its profile
+    if in_use(&popup) {
+        return;
+    }
+    // (a link is removed itself, never followed)
+    let _ = fs::remove_dir_all(&popup);
+    let gtk = cfg!(unix);
+    set(&popup.join("Default/Preferences"), gtk, gtk.then_some(!system_frame));
+    // a Brave notice that was answered in the app does not show again
+    let state = fs::read(dir.join("profile/Local State"))
+        .ok()
+        .and_then(|text| serde_json::from_slice::<Value>(&text).ok());
+    if let Some(p3a) = state
+        .as_ref()
+        .and_then(|s| s.pointer("/brave/p3a"))
+        .filter(|v| v.is_object())
+    {
+        let _ = write(&popup.join("Local State"), &json!({"brave": {"p3a": p3a}}));
+    }
 }
 
 /// The browser's lock stays behind after a crash or a shutdown, so a process with this profile must be there too. The pid in
@@ -95,8 +129,9 @@ fn in_use(profile: &Path) -> bool {
 }
 
 /// Changes the settings and keeps everything else; the file is only written if that changes something.
+/// `gtk`: the GTK theme. `frame`: whether Chromium draws the title bar itself; None keeps what is there.
 /// None: the file is left as it was.
-fn set(file: &Path, gtk: bool) -> Option<()> {
+fn set(file: &Path, gtk: bool, frame: Option<bool>) -> Option<()> {
     let before: Option<Value> = match fs::read(file) {
         Ok(text) => Some(serde_json::from_slice(&text).ok()?),
         Err(e) if e.kind() == ErrorKind::NotFound => None,
@@ -124,13 +159,20 @@ fn set(file: &Path, gtk: bool) -> Option<()> {
         object(object(&mut all, "extensions")?, "theme")?
             .as_object_mut()?
             .insert("system_theme".into(), 1.into()); // 1 = GTK
+    }
+    if let Some(custom) = frame {
         object(&mut all, "browser")?
             .as_object_mut()?
-            .insert("custom_chrome_frame".into(), true.into());
+            .insert("custom_chrome_frame".into(), custom.into());
     }
     if before.as_ref() == Some(&all) {
         return Some(());
     }
+    write(file, &all)
+}
+
+/// Replaces the file in one step, readable for this user only.
+fn write(file: &Path, all: &Value) -> Option<()> {
     fs::create_dir_all(file.parent()?).ok()?;
     let temp = file.with_extension(format!("clad-{}", std::process::id()));
     let mut options = OpenOptions::new();
@@ -140,7 +182,7 @@ fn set(file: &Path, gtk: bool) -> Option<()> {
     let written = options
         .open(&temp)
         .and_then(|mut f| {
-            f.write_all(&serde_json::to_vec(&all)?)?;
+            f.write_all(&serde_json::to_vec(all)?)?;
             f.sync_all()
         })
         .and_then(|()| fs::rename(&temp, file));

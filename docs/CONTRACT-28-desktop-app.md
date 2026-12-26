@@ -146,3 +146,19 @@ the local main and must not get into this branch.
 - Version 1.0.4.
 - Tests: cli.rs (stale lock, running browser with NUL and space separated arguments, other and longer profile paths, the new keys, user's values, once a
   day). Max 20 runs per test.
+
+## 11. Starts maximized, and GNOME's own title bar (user, 2026-12-26: "the desktop app doesn't start in fullscreen yet, make it so it does; the title bar doesn't look like a normal GNOME one, fix that")
+- **Maximized.** `--start-maximized` for the app window (Linux and Windows); F11 gives real full screen. It also wins over a saved smaller size;
+  `maximized: true` in the profile's window placement is ignored on Linux.
+- **Update popup.** A running browser applies its `--start-maximized` to every later window, so the popup would be maximized (and crashes the browser on some
+  compositors). It now has its own profile, `popup-profile` next to `profile`: removed and made new before each popup (left alone if a browser still uses it),
+  same settings and look, plus `Local State` with only `brave.p3a` from the app's profile (an answered Brave notice does not return). Uninstall removes it, on
+  Windows the app's profile too (it was left behind there).
+- **Title bar.** Cause: Chromium < 160 draws a thin, left-aligned bar of its own in the GTK look; from 160 it is a proper GNOME header bar. How: "system frame" =
+  native browser, not Vivaldi, GNOME in `XDG_CURRENT_DESKTOP`, `DISPLAY` set, `--version` below 160. Then `--ozone-platform=x11` and
+  `browser.custom_chrome_frame = false`, and mutter draws GNOME's title bar. Flatpak and Snap: as before.
+- `gtk-look` holds the profile path, plus a second line `system` for the system frame. The theme is written once as before; `custom_chrome_frame` also whenever
+  that look changes (existing profiles switch, and switch back at 160). Otherwise the user's choice stays.
+- Version 1.0.5.
+- Tests: cli.rs (maximized app window only, popup profile, system frame on and off, marker changes, uninstall) and a unit test of the version number. Max 20
+  runs per test.

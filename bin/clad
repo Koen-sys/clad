@@ -810,7 +810,7 @@ def cmd_asm(a):
             body["at"] = csv3(a.at, "--at")
         if a.rot:
             body["rot"] = csv3(a.rot, "--rot")
-        fmt_inst(die_on_error(call("PATCH", f"{base}/instances/{rest[1]}?quiet=1", body)))
+        fmt_inst(die_on_error(call("PATCH", f"{base}/instances/{rest[1]}?quiet=1&place=1", body)))
     elif act == "rm":
         if len(rest) < 2:
             sys.exit("clad: usage: clad asm PROJECT rm INSTANCE")

@@ -660,6 +660,13 @@ def instance_block(con, p):
     return {i: a for i, a in an.items() if a["mated"] or a["ground"]}
 
 
+def group_size(con, p, iid):
+    """Number of instances in iid's mated group (1 = not mated)."""
+    insts, mates = load(con, p["id"])
+    net = next((n for n in nets_of(insts, mates) if iid in n.ids), None)
+    return len(net.ids) if net else 1
+
+
 def mated_by(con, p, iid):
     """Mates that determine the position of instance iid, or [] (unmated, or the root of its group = movable)."""
     insts, mates = load(con, p["id"])
@@ -868,7 +875,7 @@ def free_info(con, p, iid):
         T = net.poses(qd)
         dof, k, N, slots, Jp = net.analyze(T, qd)
         if iid == net.root:
-            return {"mated": True, "root": True, "fixed": False, "dof": 0, "group": [i for i in net.ids if i != iid], "chain": [i for i in net.ids if i != iid],
+            return {"mated": True, "root": True, "fixed": bool(insts[iid]["ground"]), "dof": 0, "group": [i for i in net.ids if i != iid], "chain": [i for i in net.ids if i != iid],
                     "free": []}
         if dof[iid] == 0:
             return {"mated": True, "root": False, "fixed": True, "dof": 0, "chain": [], "free": [],
@@ -918,6 +925,8 @@ def drive(con, p, iid, target=None, values=None, preview=False):
         if net_of is None:
             raise MateError("this instance has no mates; move it with PATCH", 409)
         if iid == net_of.root:
+            if insts[iid]["ground"]:
+                raise MateError("Grounded: this part holds the assembly in place", 409)
             insts[iid]["T"] = Tt
             res = solve_all(insts, mates)
             if res["bad"]:
