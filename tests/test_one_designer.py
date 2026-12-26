@@ -348,16 +348,18 @@ def test_cli_leaves_other_users_projects_alone(live_server, appmod, admin):  # n
 
 # ---------------------------------------------------------------- no API use left
 def test_no_anthropic_api_left():
+    crypto = ROOT / "server/printer/store.py"       # encrypts the printer's access code (contract 29); it no longer guards API keys
     for f in sorted((ROOT / "server").rglob("*.py")):
+        banned = ("anthropic",) if f == crypto else ("anthropic", "cryptography")
         src = f.read_text()
         assert not re.search(r"api\.anthropic\.com|console\.anthropic|x-api-key", src), f.name
         for node in ast.walk(ast.parse(src)):
             names = [a.name for a in node.names] if isinstance(node, ast.Import) else \
                     [node.module or ""] if isinstance(node, ast.ImportFrom) else []
-            assert not [n for n in names if n.split(".")[0] in ("anthropic", "cryptography")], f.name
+            assert not [n for n in names if n.split(".")[0] in banned], f.name
     assert not (ROOT / "server/keys.py").exists()
     for f in ("requirements.txt", "docker-compose.yml"):
-        assert not re.search(r"anthropic|cryptography|SECRET_KEY|API_KEY", (ROOT / f).read_text(), re.I), f
+        assert not re.search(r"anthropic|SECRET_KEY|API_KEY", (ROOT / f).read_text(), re.I), f
     code = "import sys, server.app; print('anthropic' in sys.modules)"
     r = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, timeout=120)
     assert r.returncode == 0 and r.stdout.strip().endswith("False"), r.stdout + r.stderr
