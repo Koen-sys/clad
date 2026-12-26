@@ -163,7 +163,7 @@ export class Nav {
     const d = this.drag; if (!d || e.pointerId !== d.id) return;
     const dx = e.clientX - d.x, dy = e.clientY - d.y; d.x = e.clientX; d.y = e.clientY;
     if (!d.moved && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 3) return;
-    if (!d.moved && d.mode === 'pan') this.viewport.querySelectorAll('.ctxmenu').forEach(m => m.hidden = true);
+    if (!d.moved && d.mode === 'pan') document.querySelectorAll('.ctxmenu').forEach(m => m.hidden = true);
     d.moved = true;
     const h = this.canvas.clientHeight || 1;
     let act = 'orbit';

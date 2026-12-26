@@ -3,6 +3,8 @@ import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { Nav } from './nav.js';
 import { createSection } from './section.js';
 import { createAsmMove } from './asmmove.js';
+import { createAsmMenu } from './asmmenu.js';
+import { openWindow } from './appwindow.js';
 import { Overlay, faceBoundary, STYLE, lineMaterial, disposeLineMat, setLineResolution, segGeometry, glowMaterial, glowTick, screenDot } from './selection.js';
 import { icon } from './icons.js';
 import { createSectionProfile } from './sectionprofile.js';
@@ -297,6 +299,7 @@ canvas.addEventListener('pointerup', ev => {
   if (S.measure) { measureClick(pickMeasure(ev)); return; }
   const p = pick(ev);
   if (window.CladEditTray?.pick(p)) return;         // the edit tray is open and adding: the pick goes to the edited comment (contract 14)
+  if (S.view === 'asm' && (ev.ctrlKey || ev.metaKey)) { const h = hitInstance(ev); if (h) toggleInsts([h.inst]); return; }     // the whole component
   const same = s => s.kind === p?.kind && s.id === p?.id && s.inst === p?.inst && (p.kind !== 'point' || s.point?.join() === p.point?.join());
   if (!p) { if (!ev.shiftKey) S.selection = S.selection.filter(s => s.kind === 'section'); }
   else if (ev.shiftKey) { S.selection = S.selection.some(same) ? S.selection.filter(s => !same(s)) : [...S.selection, p]; }
@@ -1241,12 +1244,39 @@ function pickAsm(ev, mode = S.mode, tol) {
 function selectInst(id, fromPick) { S.selInst = id ?? null; renderPartsList(); renderXform(); asmMove.placeTriad(); if (!fromPick) paint(); }
 // S.selInst follows a changed S.selection: `id` if it is (still) selected, else another selected instance, else none
 function followSel(id) { selectInst(S.selection.some(s => s.inst && s.inst === id) ? id : S.selection.find(s => s.inst)?.inst, true); }
+// Ctrl+click: whole components in or out of the selection (all in when one of them is not yet)
+const wholeSel = ids => ids.map(id => ({ kind: 'part', inst: id }));
+function showSel(id) { S.focusComment = null; S.highlightCheck = null; followSel(id); renderChips(); paint(); renderComments(); }
+function toggleInsts(ids) {
+  if (S.selInst != null && !S.selection.some(s => s.inst === S.selInst))       // selected by a list click only: it stays
+    S.selection = [...S.selection.filter(s => s.kind === 'section'), ...wholeSel([S.selInst])];
+  const off = ids.every(id => S.selection.some(s => s.kind === 'part' && s.inst === id));
+  S.selection = [...S.selection.filter(s => !ids.includes(s.inst)), ...(off ? [] : wholeSel(ids))];
+  showSel(off ? S.selInst : ids[0]);
+}
+// the right-click menu of components, from the 3D view and the parts list: for the selection they are part of, else they are selected
+function openMenu(x, y, ids) {
+  if (S.view !== 'asm' || !ids.length) return;
+  if (!ids.every(id => selInsts().includes(id))) {
+    S.selection = [...S.selection.filter(s => s.kind === 'section'), ...wholeSel(ids)];
+    showSel(ids[0]);
+  }
+  $('#tip').hidden = true;
+  asmMenu.show(x, y, selInsts());
+}
+const asmMenu = createAsmMenu({ instOf: id => instOf(id), open: id => openInst(id), del: id => removeInst(id), triad: () => asmMove.setTriad(true),
+  setVisible: want => setVisible(want),
+  print: ids => {
+    const url = `/print.html#/${S.project.slug}/~${ids.join(',')}`;
+    const w = openWindow(url, `clad-print-${S.project.slug}`);
+    if (w) w.focus(); else location.assign(url);          // blocked pop-up
+  } });
 const openInst = id => { const i = instOf(id); if (i) navigate(`#/${S.project.slug}/part/${i.part}`); };
 function renderXform() {}      // the transform panel was removed: move instances with the triad (T / right-click)
-const asmMove = createAsmMove({ scene, camera, canvas, viewport: $('#viewport'), nav: controls,
+const asmMove = createAsmMove({ scene, camera, canvas, nav: controls,
   active: () => S.view === 'asm', measuring: () => S.measure, sectionBusy: () => section.busy(),
   hitInstance: ev => hitInstance(ev), instOf: id => instOf(id), rec: id => instRec(id), selected: () => S.selInst,
-  selectInst: (id, p) => selectInst(id, p), patch: (id, body) => patchInst(id, body), open: id => openInst(id), remove: id => removeInst(id), toast: (m, err) => toast(m, err !== false),
+  selectInst: (id, p) => selectInst(id, p), patch: (id, body) => patchInst(id, body), menu: openMenu, closeMenu: () => asmMenu.close(), toast: (m, err) => toast(m, err !== false),
   hasMates: () => true, freeInfo: id => api(`/api/projects/${S.project.slug}/mates/free?instance=${id}`),
   drive: (id, target) => driveInst({ instance: id, target }), driveValues: values => driveInst({ values }),
   preview: (id, D, chain = []) => {
@@ -1287,21 +1317,15 @@ async function removeInst(id) {
   try { await api(`/api/projects/${S.project.slug}/assembly/instances/${i.id}`, { method: 'DELETE' }); S.selInst = null; S.selection = []; renderChips(); await reloadProject(); }
   catch (e) { toast(e.message, true); }
 };
-$('#isobtn').onclick = async () => {
-  if (S.selInst == null) return toast('Select an instance first', true);
+// show exactly the instances `want` says: one PATCH each that differs, one reload at the end
+async function setVisible(want) {
   xformBusy = true;
-  try {
-    await Promise.all(S.project.assembly.instances.map(i => (i.visible !== (i.id === S.selInst)) &&
-      api(`/api/projects/${S.project.slug}/assembly/instances/${i.id}`, { method: 'PATCH', body: { visible: i.id === S.selInst } })));
-  } catch (e) { toast(e.message, true); }
-  xformBusy = false; await reloadProject();
-};
-$('#showall').onclick = async () => {
-  xformBusy = true;
-  try { await Promise.all(S.project.assembly.instances.filter(i => !i.visible).map(i => api(`/api/projects/${S.project.slug}/assembly/instances/${i.id}`, { method: 'PATCH', body: { visible: true } }))); }
+  try { await Promise.all(S.project.assembly.instances.filter(i => i.visible !== want(i)).map(i => api(`/api/projects/${S.project.slug}/assembly/instances/${i.id}`, { method: 'PATCH', body: { visible: want(i) } }))); }
   catch (e) { toast(e.message, true); }
   xformBusy = false; await reloadProject();
-};
+}
+$('#isobtn').onclick = () => S.selInst == null ? toast('Select an instance first', true) : setVisible(i => i.id === S.selInst);
+$('#showall').onclick = () => setVisible(() => true);
 async function reloadProject() { S.project = await api(`/api/projects/${S.project.slug}`); await renderAsm(); }
 
 // ---- export
@@ -1368,15 +1392,15 @@ function renderPartsList() {
   const p = S.project, insts = p.assembly.instances;
   const row = (x, mine) => {
     const one = mine.length === 1 ? mine[0] : null, multi = mine.length > 1;
-    const hasSel = mine.some(i => i.id === S.selInst);
+    const hasSel = mine.some(i => sel.has(i.id));
     const open = multi && (hasSel || (pOpen.has(x.slug) ? pOpen.get(x.slug) : true));
     const cnt = mine.length ? `${mine.length}× in assembly` : 'not in assembly';
-    const head = `<div class="prow${one && one.id === S.selInst ? ' sel' : ''}${one && !one.visible ? ' hid' : ''}${multi ? ' multi' : ''}" data-slug="${esc(x.slug)}"${one ? ` data-id="${one.id}"` : ''} title="${one ? 'Click selects the instance, double-click opens the part' : multi ? 'Click expands or collapses the instances' : 'Not in the assembly yet: use + to add it'}">
+    const head = `<div class="prow${one && sel.has(one.id) ? ' sel' : ''}${one && !one.visible ? ' hid' : ''}${multi ? ' multi' : ''}" data-slug="${esc(x.slug)}"${one ? ` data-id="${one.id}"` : ''} title="${one ? 'Click selects the instance, double-click opens the part' : multi ? 'Click expands or collapses the instances' : 'Not in the assembly yet: use + to add it'}">
       <div class="pth">${x.thumbnail ? `<img src="${esc(x.thumbnail)}" alt="">` : icon('box')}</div>
       <div class="pn" title="${esc(x.name)}">${multi ? `<span class="chev">${icon(open ? 'down' : 'right')}</span>` : ''}<span class="sw" style="background:${hex(colorOf(x))}"></span><span class="pt">${esc(x.name)}</span></div>
       <div class="pm">${x.kind === 'library' ? '<span class="badge library" title="Placed from the component library">library</span>' : ''}${x.status !== 'ok' ? `<span class="badge ${x.status}">${x.status}</span>` : ''}${one && one.status !== 'ok' ? `<span class="badge ${one.status}">${one.status}</span>` : ''}<span>${cnt}</span>${hasTok(x.tokens_total) ? `<span title="${esc(tokTip(x.tokens_total, 'All versions'))}">${kfmt(x.tokens_total.total)} tokens</span>` : ''}</div>
       <div class="pa">${one ? `<span class="eye" data-eye="${one.id}" title="Show / hide">${icon(one.visible ? 'eye' : 'eye-off')}</span>` : ''}${mine.length ? `<button class="ib" data-cmt="${esc(x.slug)}"${one ? ` data-cid="${one.id}"` : ''} title="Comment on this whole part (select it and open the comment box)" aria-label="Comment">${icon('pencil')}</button>` : ''}<button class="ib" data-add="${esc(x.slug)}" title="Add an instance of this part to the assembly" aria-label="Add instance">${icon('plus')}</button><button class="ib" data-open="${esc(x.slug)}" title="Open the part" aria-label="Open">${icon('open')}</button></div></div>`;
-    const kids = open ? `<ul class="ilist">${mine.map(i => `<li class="irow${i.id === S.selInst ? ' sel' : ''}${i.visible ? '' : ' hid'}" data-id="${i.id}" title="Click selects, double-click opens the part">
+    const kids = open ? `<ul class="ilist">${mine.map(i => `<li class="irow${sel.has(i.id) ? ' sel' : ''}${i.visible ? '' : ' hid'}" data-id="${i.id}" title="Click selects, double-click opens the part">
         <span class="eye" data-eye="${i.id}" title="Show / hide">${icon(i.visible ? 'eye' : 'eye-off')}</span><span class="nm">${esc(i.name)}</span>${i.status !== 'ok' ? `<span class="badge ${i.status}">${i.status}</span>` : ''}<button class="ib" data-cmt="${esc(x.slug)}" data-cid="${i.id}" title="Comment on this whole instance" aria-label="Comment">${icon('pencil')}</button></li>`).join('')}</ul>` : '';
     return `<div class="pgroup">${head}${kids}</div>`;
   };
@@ -1433,11 +1457,24 @@ function renderPartsList() {
   $$('#partslist [data-eye]').forEach(el => el.onclick = e => { e.stopPropagation(); const i = instOf(+el.dataset.eye); patchInst(i.id, { visible: !i.visible }); });
   $$('#partslist [data-id]').forEach(el => {
     const id = +el.dataset.id;
-    el.onclick = e => { if (!e.target.closest('[data-eye],button')) keepPut(el, rowSel(el), () => selectInst(id)); };
-    el.ondblclick = e => { if (!e.target.closest('[data-eye],button')) openInst(id); };
+    el.onclick = e => {
+      if (e.target.closest('[data-eye],button')) return;
+      keepPut(el, rowSel(el), () => {
+        if (e.ctrlKey || e.metaKey || e.shiftKey) return toggleInsts([id]);
+        S.selection = S.selection.filter(s => s.kind !== 'part' || s.inst === id);      // a plain click: other whole components let go
+        selectInst(id); renderChips();
+      });
+    };
+    el.ondblclick = e => { if (!e.target.closest('[data-eye],button') && !(e.ctrlKey || e.metaKey || e.shiftKey)) openInst(id); };
+  });
+  $$('#partslist .irow, #partslist .prow').forEach(el => {
+    const ids = () => el.dataset.id ? [+el.dataset.id] : insts.filter(i => i.part === el.dataset.slug).map(i => i.id);     // several: all of them
+    el.onmousedown = e => { if (e.shiftKey) e.preventDefault(); };       // Shift+click is not a text selection
+    el.oncontextmenu = e => { e.preventDefault(); keepPut(el, rowSel(el), () => openMenu(e.clientX, e.clientY, ids())); };
   });
   $$('#partslist .prow.multi').forEach(el => el.onclick = e => {
     if (e.target.closest('button')) return;
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return keepPut(el, rowSel(el), () => toggleInsts(insts.filter(i => i.part === el.dataset.slug).map(i => i.id)));
     const cur = el.nextElementSibling?.classList.contains('ilist');
     pOpen.set(el.dataset.slug, !cur); renderPartsList();
   });

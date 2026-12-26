@@ -37,10 +37,12 @@
         <div class="field nz"><span id="nzlabel">Nozzle (mm)</span><div class="seg wide" id="nozzle" role="group" aria-labelledby="nzlabel"></div></div>
       </div>
       <label class="field"><span id="matlabel">Material</span><select id="material"></select></label>
+      <p id="matdiff" class="mute" hidden>One bed means one material: these parts had different ones saved.</p>
       <div id="materr" class="err" hidden></div>
       <div id="single" hidden></div>
       <button type="button" id="more" aria-expanded="false" aria-controls="parts"></button>
       <div id="parts" hidden></div>
+      <label id="onebedrow" hidden><input type="checkbox" id="onebed" checked> Everything on one bed</label>
     </div>
 
     <div id="askfoot">

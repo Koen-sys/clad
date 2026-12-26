@@ -23,6 +23,7 @@ ACTIVE = ("queued", "slicing")
 KEEP = 10
 MAX_QTY = 99
 MAX_PARTS = 120          # pieces in one job
+MAX_INSTANCES = 500      # selected components in one job
 REVIEW_TTL = 300
 
 
@@ -95,7 +96,18 @@ def why_excluded(part, version, instances, in_assembly):
     return None, True
 
 
-def setup_parts(con, p, part_ref=None):
+def selected_instances(con, p, ids):
+    """The instance rows of a selection (the print window's ~ids): 400 for nonsense, 404 for an id not in this project."""
+    if not (isinstance(ids, list) and 0 < len(ids) <= MAX_INSTANCES
+            and all(isinstance(i, int) and not isinstance(i, bool) for i in ids)):
+        raise PrintError(f"instances must be 1 to {MAX_INSTANCES} component ids")
+    rows = {r["id"]: r for r in con.execute("SELECT * FROM instances WHERE project_id=? ORDER BY idx, id", (p["id"],))}
+    if any(i not in rows for i in ids):
+        raise PrintError("no such component in this project", 404)
+    return [r for i, r in rows.items() if i in set(ids)]
+
+
+def setup_parts(con, p, part_ref=None, instances=None):
     """[{part, part_id, name, group, qty, instances, include, why_excluded, material, size, version_id, num, flex}]"""
     parts = con.execute("SELECT * FROM parts WHERE project_id=? ORDER BY idx, id", (p["id"],)).fetchall()
     if part_ref:
@@ -103,9 +115,12 @@ def setup_parts(con, p, part_ref=None):
         if not parts:
             raise PrintError(f"no part {str(part_ref)[:60]!r} in this project", 404)
     insts = {}
-    for r in con.execute("SELECT * FROM instances WHERE project_id=? ORDER BY idx, id", (p["id"],)):
+    picked = None if instances is None else selected_instances(con, p, instances)
+    for r in picked if picked is not None else con.execute("SELECT * FROM instances WHERE project_id=? ORDER BY idx, id", (p["id"],)):
         insts.setdefault(r["part_id"], []).append(r)
     prefs = {r["part_id"]: r for r in con.execute("SELECT * FROM print_prefs WHERE project_id=?", (p["id"],))}
+    if picked is not None:
+        parts = [x for x in parts if x["id"] in insts]
     out = []
     for part in parts:
         v, _ = assembly.version_dir(con, part["id"])
@@ -114,7 +129,9 @@ def setup_parts(con, p, part_ref=None):
         pref = prefs.get(part["id"])
         include = why is None
         qty = len(mine) or 1
-        if part_ref:                                     # asked for by name: that part, whatever it is
+        if picked is not None:                           # selected: everything with a shape, as many as were picked
+            include, why, qty = switchable, None if switchable else why, len(mine)
+        elif part_ref:                                   # asked for by name: that part, whatever it is
             include, why = switchable, None if switchable else why
             qty = pref["single_qty"] if pref is not None and pref["single_qty"] is not None else 1
         else:
@@ -132,7 +149,7 @@ def setup_parts(con, p, part_ref=None):
         if v is not None and mine and springs.spec_of(v):
             flex = springs.length_of(mine[0], v)
         out.append({"part": part["slug"], "part_id": part["id"], "name": part["name"], "group": part["grp"] or None,
-                    "qty": min(qty, MAX_QTY), "instances": len(mine), "include": include, "why_excluded": why,
+                    "qty": qty if picked is not None else min(qty, MAX_QTY), "instances": len(mine), "include": include, "why_excluded": why,
                     "material": pref["material"] if pref else None, "size": size,
                     "version_id": v["id"] if v else None, "num": v["num"] if v else None, "flex": flex})
     return out
@@ -142,12 +159,14 @@ def public_part(x):
     return {k: v for k, v in x.items() if k not in ("part_id", "version_id", "num", "flex")}
 
 
-def save_prefs(con, p, items, known_materials, part_ref=None):
+def save_prefs(con, p, items, known_materials, part_ref=None, instances=None):
     """PUT prints/setup: [{part, material?, include?, qty?}] (only the given keys change). The single-part window
-    (?part=, or a list naming one part of a project with several) keeps its own quantity and leaves `include` alone."""
+    (?part=, or a list naming one part of a project with several) keeps its own quantity and leaves `include` alone. For a selection of instances only the material is stored."""
     if not isinstance(items, list) or len(items) > 2000:
         raise PrintError("parts must be a list")
-    rows = {x["part"]: x for x in setup_parts(con, p)}
+    rows = {x["part"]: x for x in setup_parts(con, p, instances=instances)}
+    if instances is not None:
+        items = [{k: v for k, v in it.items() if k in ("part", "material")} if isinstance(it, dict) else it for it in items]
     single = bool(part_ref) or (len(items) == 1 and len(rows) > 1)
     for it in items:
         if not isinstance(it, dict) or it.get("part") not in rows:
@@ -206,12 +225,14 @@ def job_json(con, p, r):
         progress = {**progress, "text": progress["text"] + " - first results below"}
     if r["status"] == "ready":
         many = len(res.get("materials", [])) > 1
-        base = f"{p['slug']}" + (f"-{cfg['part']}" if cfg.get("part") else "")
+        base = f"{p['slug']}" + (f"-{cfg['part']}" if cfg.get("part") else "-selection" if cfg.get("instances") else "")
         name = {"name": f"{base}-print.zip" if many else f"{base}.3mf", "zip": many}
     part = None
     if cfg.get("part"):
         part = cfg["part"]
     return {"id": r["id"], "status": r["status"], "progress": progress, "part": part, "printer": r["printer"],
+            "instances": cfg.get("instances"), "one_plate": bool(cfg.get("one_plate")),
+            "one_plate_failed": bool(res.get("one_plate_failed")),
             "bed": res.get("bed"), "enclosed": res.get("enclosed"), "nozzle": r["nozzle"],
             "materials": res.get("materials", []), "problems": res.get("problems", []),
             "warnings": res.get("warnings", []) + var.get("warnings", []), "options": res.get("options", []),

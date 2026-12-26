@@ -31,6 +31,8 @@ def brief(con, p, r):
     cfg = json.loads(r["config"])
     lines = [f"print job {j['id']} [{p['slug']}]: {j['status']}, {j['printer']} {j['nozzle']} nozzle, "
              f"review {j['review']}" + (", re-slicing" if j["revising"] else "")]
+    if cfg.get("one_plate"):
+        lines.append("one plate: the user wants all of it on one bed")
     if j["error"]:
         lines.append(f"error: {j['error']}")
     if not res:
@@ -117,6 +119,8 @@ def apply_change(presets, cfg, res, body):
         changed = True
     if not changed:
         raise PrintError("nothing to change")
+    if cfg.get("one_plate") and len({x["material"] for x in cfg["parts"]}) > 1:
+        raise PrintError("this job is one bed, so one material: change the material of every part")
     if body.get("why"):
         cfg.setdefault("why", []).append(str(body["why"])[:300])
     cfg.pop("resumes", None)

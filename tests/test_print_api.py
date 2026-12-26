@@ -377,3 +377,93 @@ def test_collision_is_packed_again_and_early_results(admin, monkeypatch):
     j = run(admin, slug)
     assert j["status"] == "ready" and [len(p["objects"]) for p in j["plates"]] == [1, 1, 1], j
     assert early[0] == ["0.12", "standard"] and len(j["options"]) == 4
+
+
+# ------------------------------------------------------------------ contract 32: a selection of components, on one bed
+BAR = H + "part = Box(120, 50, 8, align=MIN)\n"
+
+
+# a closed cavity: supports in every pose, and they stay inside the footprint
+HOLLOW = H + "part = Box(50, 50, 30, align=MIN) - Pos(0, 0, 5) * Box(40, 40, 20, align=MIN)\n"
+
+
+def instances(client, slug, part=None):
+    return [i["id"] for i in client.get(f"/api/projects/{slug}").json()["assembly"]["instances"] if part in (None, i["part"])]
+
+
+def test_selection_setup_quantities_and_prefs(appmod, admin):
+    slug = make_project(admin, (("block", BLOCK), ("pin", PIN), ("ref-motor", PIN)), [("block", 3), ("pin", 2), ("ref-motor", 1)])
+    blocks, motor = instances(admin, slug, "block"), instances(admin, slug, "ref-motor")
+    admin.put(base(slug) + "/setup", json={"parts": [{"part": "block", "include": False, "qty": 7},
+                                                  {"part": "pin"}]})     # two named: the assembly's answers
+    admin.put(base(slug) + "/setup?part=block", json={"parts": [{"part": "block", "qty": 9}]})
+    q = f"/setup?inst={blocks[0]},{blocks[1]},{motor[0]}"
+    rows = admin.get(base(slug) + q).json()["parts"]
+    assert [(r["part"], r["qty"], r["include"]) for r in rows] == [("block", 2, True), ("ref-motor", 1, True)]
+    r = admin.put(base(slug) + q, json={"parts": [{"part": "block", "material": PLA, "include": True, "qty": 5},
+                                                  {"part": "ref-motor", "material": PLA, "qty": 0}]})
+    assert r.status_code == 200, r.text
+    after = {r["part"]: (r["material"], r["include"], r["qty"]) for r in admin.get(base(slug) + "/setup").json()["parts"]}
+    assert after["block"] == (PLA, False, 7) and after["ref-motor"] == (PLA, False, 1)
+    assert admin.get(base(slug) + "/setup?part=block").json()["parts"][0]["qty"] == 9
+    other = instances(admin, make_project(admin, (("pin", PIN),), [("pin", 1)]))
+    for bad, code in (("x", 400), ("", 400), (f"{blocks[0]},,", 400), (",".join(["1"] * 501), 400), (str(other[0]), 404), ("9" * 18, 404)):
+        assert admin.get(base(slug) + f"/setup?inst={bad}").status_code == code, bad
+    assert admin.get(base(slug) + f"/setup?inst={blocks[0]}&part=block").status_code == 400
+    for bad, code in (([], 400), (["1"], 400), (other, 404), ("1", 400)):
+        assert prepare(admin, slug, instances=bad).status_code == code, bad
+    assert prepare(admin, slug, instances=blocks, part="block").status_code == 400
+    assert prepare(admin, slug, instances=blocks, quantities={"pin": 1}).status_code == 404
+
+
+def test_one_plate_with_supports_for_some_pieces(admin):
+    slug = make_project(admin, (("block", BLOCK), ("spool", SPOOL)), [("block", 1), ("spool", 1)])
+    materials(admin, slug, block=PLA, spool=PLA)
+    ids = instances(admin, slug)
+    j = run(admin, slug, instances=ids, one_plate=True)
+    assert j["status"] == "ready" and len(j["plates"]) == 1 and j["one_plate"] and j["instances"] == ids, j
+    assert sorted(o["part"] for o in j["plates"][0]["objects"]) == ["block", "spool"] and j["file"]["name"].endswith("-selection.3mf")
+    z = zipfile.ZipFile(io.BytesIO(admin.get(f"{base(slug)}/{j['id']}/file").content))
+    assert json.loads(z.read("Metadata/project_settings.config"))["enable_support"] == "0"
+    model = z.read("Metadata/model_settings.config").decode()
+    assert model.count('key="enable_support" value="1"') == 1 and model.index('value="spool"') < model.index('key="enable_support"')
+    j = run(admin, slug, instances=ids)                  # without one_plate: the ordinary division
+    assert j["status"] == "ready" and len(j["plates"]) == 2 and not j["one_plate"], j
+
+
+def test_one_plate_takes_the_smaller_gap_or_fails(admin):
+    slug = make_project(admin, (("hollow", HOLLOW), ("bar", BAR)), [("hollow", 1), ("bar", 1)])
+    materials(admin, slug, hollow=PLA, bar=PLA)
+    ids = instances(admin, slug)
+    j = run(admin, slug, instances=ids, one_plate=True, quantities={"bar": 2})     # 15 mm apart they would not fit
+    assert j["status"] == "ready" and [len(p["objects"]) for p in j["plates"]] == [3], (j["error"], j["problems"])
+    j = run(admin, slug, instances=ids, one_plate=True, quantities={"hollow": 0, "bar": 12})
+    assert j["status"] == "failed" and j["one_plate_failed"], j
+    assert j["error"] == f"These 12 pieces do not fit together on one bed of the {MINI}."
+
+
+def test_one_plate_needs_one_material(admin):
+    slug = make_project(admin, (("block", BLOCK), ("pin", PIN)), [("block", 1), ("pin", 1)])
+    materials(admin, slug, block=PLA, pin=PETG)
+    r = prepare(admin, slug, instances=instances(admin, slug), one_plate=True)
+    assert r.status_code == 400 and "one material" in r.json()["detail"]
+
+
+def test_one_plate_stays_one_when_the_slicer_objects(admin, monkeypatch):
+    slug = make_project(admin, (("pin", PIN),), [("pin", 3)])
+    materials(admin, slug, pin=PLA)
+    real = slicer.run
+
+    def run_(job, stl_dir, out_dir, ctls, slice_it=True):
+        plates = real(job, stl_dir, out_dir, ctls, slice_it)
+        if slice_it and not recipe.truthy(profiles.first(job["process"].get("enable_support"))):
+            plates[0]["warning"] = "floating regions, please enable support"
+        return plates
+
+    monkeypatch.setattr(slicer, "run", run_)
+    monkeypatch.setattr(slicer, "cache_key", lambda job, *a: uuid.uuid4().hex)
+    j = run(admin, slug, instances=instances(admin, slug), one_plate=True)
+    assert j["status"] == "ready" and [len(p["objects"]) for p in j["plates"]] == [3], j
+    assert next(s["value"] for s in j["plates"][0]["settings"] if s["label"] == "Supports") != "off"
+    z = zipfile.ZipFile(io.BytesIO(admin.get(f"{base(slug)}/{j['id']}/file").content))
+    assert json.loads(z.read("Metadata/project_settings.config"))["enable_support"] == "1"

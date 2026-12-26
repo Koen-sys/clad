@@ -13,7 +13,7 @@ const KEYS = ['tx', 'ty', 'tz', 'rx', 'ry', 'rz'];
 const rotOf = i => new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(i.rx * RAD, i.ry * RAD, i.rz * RAD, 'ZYX'));   // rotate X, then Y, then Z
 
 export function createAsmMove(ctx) {
-  const { scene, camera, canvas, viewport } = ctx;
+  const { scene, camera, canvas } = ctx;
   const undo = [];
   let pending = null, dragging = null, triadOn = false, shift = false, tdrag = null;
   const proxy = new THREE.Object3D(); scene.add(proxy);
@@ -193,27 +193,24 @@ export function createAsmMove(ctx) {
     commit(s.id, s.from, body);
   }
 
-  // ---- keys and context menu
+  // ---- keys and context menu (the menu itself: asmmenu.js)
   addEventListener('keydown', e => {
     if (!ctx.active() || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); undoLast(); }
     else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 't') setTriad(!triadOn);
-    else if (e.key === 'Escape') { if (!menu.hidden) menu.hidden = true; else if (triadOn) setTriad(false); }
+    else if (e.key === 'Escape') { if (!ctx.closeMenu() && triadOn) setTriad(false); }
   });
-  const menu = document.createElement('div'); menu.className = 'ctxmenu'; menu.hidden = true; viewport.appendChild(menu);
   let rdown = null;
   canvas.addEventListener('pointerdown', e => { if (e.button === 2) rdown = [e.clientX, e.clientY]; });
   canvas.addEventListener('contextmenu', ev => {
     ev.preventDefault();
-    if (!ctx.active() || (rdown && Math.hypot(ev.clientX - rdown[0], ev.clientY - rdown[1]) > 4)) return;
-    const h = ctx.hitInstance(ev); if (!h) { menu.hidden = true; return; }
-    ctx.selectInst(h.inst, false);
-    const r = canvas.getBoundingClientRect();
-    menu.innerHTML = '<button data-a="triad">Move with triad</button><button data-a="open">Open part</button><button data-a="del">Remove from assembly</button>';
-    menu.style.left = ev.clientX - r.left + 'px'; menu.style.top = ev.clientY - r.top + 'px'; menu.hidden = false;
-    menu.onclick = e => { const a = e.target.dataset.a; menu.hidden = true; if (a === 'triad') setTriad(true); else if (a === 'open') ctx.open(h.inst); else if (a === 'del') ctx.remove(h.inst); };
+    const show = up => {
+      if (!ctx.active() || (rdown && Math.hypot(up.clientX - rdown[0], up.clientY - rdown[1]) > 4)) return;
+      const h = ctx.hitInstance(up); if (h) ctx.menu(up.clientX, up.clientY, [h.inst]);
+    };
+    if (ev.buttons & 2) addEventListener('pointerup', show, { once: true });     // fired on the press: wait, it may be a pan
+    else show(ev);
   });
-  addEventListener('pointerdown', e => { if (!menu.hidden && !e.target.closest('.ctxmenu')) menu.hidden = true; });
 
   return {
     busy: () => !!dragging || tcs.some(t => t.tc.axis !== null),

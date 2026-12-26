@@ -1,6 +1,6 @@
 // Print window (contract 23): two steps. "What is it made of?" (printer, nozzle, material of everything, exceptions per part),
 // then the print beds in 3D with the time, the filament, the quality choices and the download. Nothing can be downloaded before
-// the materials were confirmed here. Opens at print.html#/<project>[/<part>].
+// the materials were confirmed here. Opens at print.html#/<project>[/<part>], or /~<instance ids> for components selected in the assembly.
 import * as THREE from 'three';
 import { Nav } from './nav.js';
 import { icon } from './icons.js';
@@ -41,12 +41,17 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const sizeText = s => (s || []).map(v => +(+v).toFixed(1)).join(' × ') + ' mm';
 
 // ---------------------------------------------------------------- state
-const [slug = '', onePart = ''] = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
+const [slug = '', tail = ''] = location.hash.replace(/^#\/?/, '').split('/').map(decodeURIComponent);
+const picked = tail.startsWith('~') ? tail.slice(1).split(',') : null;      // selected components (~ never starts a slug)
+const onePart = picked ? '' : tail;
 const P = `/api/projects/${encodeURIComponent(slug)}`;
-const JOB_KEY = `clad-print-job:${slug}/${onePart}`;       // per window: a reload stays on the result
+const JOB_KEY = `clad-print-job:${slug}/${tail}`;       // per window: a reload stays on the result
+const QTY_KEY = `${JOB_KEY}:qty`;                       // a selection's quantities are not saved with the parts
 const RUNNING = ['queued', 'slicing'];
-const ONE = onePart ? `?part=${encodeURIComponent(onePart)}` : '';          // the single part keeps its own quantity
+const ONE = picked ? `?inst=${encodeURIComponent(picked.join())}`
+  : onePart ? `?part=${encodeURIComponent(onePart)}` : '';          // the single part keeps its own quantity
 const S = {
+  oneBed: true, differed: false,
   status: null, rows: [], materials: null, matKey: '', printer: '', nozzle: '0.4', main: '', open: false, sending: false,
   job: null, jobSig: '', plate: 0, sel: null, reviewed: null,
 };
@@ -67,7 +72,9 @@ const rowsFrom = setup => {
   const count = new Map();
   for (const r of saved) count.set(r.material, (count.get(r.material) || 0) + (r.qty || 1));
   S.main = [...count].sort((a, b) => b[1] - a[1])[0]?.[0] || '';
+  S.differed = !!picked && count.size > 1;
   for (const r of rows) {
+    if (picked) continue;                               // one bed, one material: no exceptions per part
     if (r.material && r.material !== S.main) r.own = r.material;
     r.isNew = !!S.main && !r.material && r.include;
   }
@@ -82,6 +89,8 @@ const printerInfo = () => S.status?.printers?.find(p => p.model === S.printer);
 async function loadSetup() {
   const setup = await api(`${P}/prints/setup${ONE}`);
   S.rows = rowsFrom(setup);
+  const qty = picked && store.get(QTY_KEY, sessionStorage);
+  if (qty) for (const r of S.rows) if (!r.locked && qty[r.part] != null) { r.include = qty[r.part] > 0; r.qty = qty[r.part] || r.qty; }
 }
 async function loadMaterials() {
   const key = S.printer && `${S.printer}|${S.nozzle}`;
@@ -116,17 +125,22 @@ const qtyHtml = r => `<div class="qty"><button type="button" data-d="-1" aria-la
   <input type="number" min="0" max="99" step="1" value="${r.qty}" aria-label="Quantity of ${esc(r.name)}">
   <button type="button" data-d="1" aria-label="One more">+</button></div>`;
 function rowHtml(r) {
-  const info = [r.size && sizeText(r.size), r.why_excluded].filter(Boolean).join(' · ');
-  return `<div class="mrow${r.include && r.qty > 0 ? '' : ' off'}" data-part="${esc(r.part)}">
+  const info = [r.size && sizeText(r.size), r.locked && picked ? 'no shape yet, so it cannot be printed' : r.why_excluded].filter(Boolean).join(' · ');
+  return `<div class="mrow${picked ? ' nomat' : ''}${r.include && r.qty > 0 ? '' : ' off'}" data-part="${esc(r.part)}">
     <input type="checkbox" class="inc" aria-label="Print ${esc(r.name)}" title="Print this part"${r.include ? ' checked' : ''}${r.locked ? ' disabled' : ''}>
     <div class="mn">${esc(r.name)}${r.isNew ? ' <span class="tag" title="Added since last time">new</span>' : ''}<small>${esc(info)}</small></div>
-    <select class="${r.own ? 'own' : ''}" aria-label="Material of ${esc(r.name)}"></select>
+    ${picked ? '' : `<select class="${r.own ? 'own' : ''}" aria-label="Material of ${esc(r.name)}"></select>`}
     ${qtyHtml(r)}</div>`;
 }
 function paintParts() {
   const box = $('#parts'), more = $('#more'), single = $('#single');
   single.hidden = !onePart || !S.rows.length;
-  more.hidden = !!onePart;
+  more.hidden = !!(onePart || picked);
+  if (picked) {                                         // the selected parts and how many of each
+    box.hidden = false;
+    box.innerHTML = S.rows.map(rowHtml).join('');
+    return;
+  }
   if (onePart) {
     box.hidden = true;
     if (S.rows[0]?.locked) { single.innerHTML = '<span class="mute">This part has not been built yet, so it cannot be printed.</span>'; return; }
@@ -170,6 +184,9 @@ function paintAsk() {
   $('#nozzle').innerHTML = nozzles.map(n => `<button type="button" data-n="${esc(n)}" class="${n === S.nozzle ? 'on' : ''}" aria-pressed="${n === S.nozzle}">${esc(n)}</button>`).join('');
 
   $('#matlabel').textContent = onePart ? 'Material' : 'Material of everything';
+  $('#onebedrow').hidden = !picked;
+  $('#onebed').checked = S.oneBed;
+  $('#matdiff').hidden = !S.differed;
   setSelect($('#material'), S.main, !S.printer ? 'Choose the printer first' : !S.materials ? 'Loading…' : 'Choose a material…');
   paintParts();
   paintReady();
@@ -200,6 +217,7 @@ $('#printer').onchange = e => choosePrinter(e.target.value, S.nozzle);
 $('#nozzle').onclick = e => { const b = e.target.closest('[data-n]'); if (b) { choosePrinter(S.printer, b.dataset.n); $(`#nozzle [data-n="${CSS.escape(b.dataset.n)}"]`)?.focus(); } };
 $('#material').onchange = e => { S.main = e.target.value; $('#askerr').hidden = true; paintParts(); paintReady(); };
 $('#more').onclick = () => { S.open = !S.open; paintParts(); };
+$('#onebed').onchange = e => { S.oneBed = e.target.checked; };
 
 const rowOf = el => S.rows.find(r => r.part === el.closest('[data-part]')?.dataset.part);
 function rowChanged(el, r) {
@@ -230,12 +248,15 @@ $('#ask').onsubmit = async e => {
   try {
     await api(`${P}/prints/setup${ONE}`, { method: 'PUT', body: { parts: S.rows.map(r => ({ part: r.part, include: r.include, qty: r.qty,
       material: (r.include && r.qty > 0 ? materialOf(r) : r.own || r.material) || null })) } });
+    if (picked) store.set(QTY_KEY, Object.fromEntries(S.rows.filter(r => !r.locked).map(r => [r.part, r.include ? r.qty : 0])), sessionStorage);
     await start(S.printer, S.nozzle);
   } catch (err) { $('#askerr').textContent = err.message; $('#askerr').hidden = false; }
   S.sending = false; paintReady();
 };
 async function start(printer, nozzle) {
-  const job = await api(`${P}/prints`, { method: 'POST', body: { ...(onePart ? { part: onePart } : {}), printer, nozzle, materials_confirmed: true } });
+  const what = picked ? { instances: picked.map(Number), one_plate: S.oneBed, quantities: store.get(QTY_KEY, sessionStorage) ?? undefined }
+    : onePart ? { part: onePart } : {};
+  const job = await api(`${P}/prints`, { method: 'POST', body: { ...what, printer, nozzle, materials_confirmed: true } });
   store.set(JOB_KEY, job.id, sessionStorage);
   S.plate = 0; S.sel = null; S.reviewed = null; S.jobSig = '';
   step('result');
@@ -281,6 +302,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && S.
 function setJob(job) {
   const before = S.job?.id === job.id ? S.job : null;
   S.job = job;
+  if (picked) S.oneBed = job.one_plate;                 // Retry and going back keep it
   const sig = JSON.stringify(job);
   if (sig !== S.jobSig) {
     S.jobSig = sig;
@@ -356,6 +378,8 @@ function resultHtml(j) {
 }
 function footHtml(j) {
   const again = '<button type="button" class="primary" data-act="retry">';
+  if (j.status === 'failed' && j.one_plate_failed) return `<button type="button" class="primary" data-act="several">Use several beds</button>
+    <button type="button" data-act="back">Back</button>`;
   if (j.status === 'failed') return `${again}Retry</button><p>Or change the printer or the material.</p>`;
   if (j.status === 'cancelled') return `${again}Prepare again</button>`;
   const file = `${P}/prints/${encodeURIComponent(j.id)}/file`;
@@ -416,8 +440,9 @@ $('#presult').addEventListener('click', async e => {
   if (el.dataset.act === 'back') return backToAsk();
   if (el.dataset.plate != null) return showPlate(+el.dataset.plate);
   if (el.dataset.obj != null) return select(S.sel === el.dataset.obj ? null : el.dataset.obj);
-  if (el.dataset.act === 'retry') {
+  if (el.dataset.act === 'retry' || el.dataset.act === 'several') {
     el.disabled = true;
+    if (el.dataset.act === 'several') S.oneBed = false;
     try { await start(j.printer, j.nozzle); } catch (err) { toast(err.message); el.disabled = false; }
     return;
   }
@@ -651,10 +676,11 @@ async function init() {
     S.status = status;
     name = project.name || slug;
     const part = onePart && (project.parts || []).find(p => p.slug === onePart);
-    $('#crumb').innerHTML = `<a href="/#/${esc(encodeURIComponent(slug))}">${esc(name)}</a>${part ? ` / <b>${esc(part.name)}</b>` : ''} / Print`;
-    document.title = `Print ${part ? part.name : name} · Clad`;
+    const what = part ? part.name : picked ? plural(new Set(picked).size, 'component') : '';
+    $('#crumb').innerHTML = `<a href="/#/${esc(encodeURIComponent(slug))}">${esc(name)}</a>${what ? ` / <b>${esc(what)}</b>` : ''} / Print`;
+    document.title = `Print ${what || name} · Clad`;
   } catch (e) {
-    $('#loading').textContent = e.status === 404 ? 'This project or part does not exist, or it is not yours.' : 'The print window could not be opened: ' + e.message;
+    $('#loading').textContent = e.status === 404 ? `This project or ${picked ? 'one of these components' : 'part'} does not exist, or it is not yours.` : 'The print window could not be opened: ' + e.message;
     return;
   }
   const last = store.get('clad-print-printer');

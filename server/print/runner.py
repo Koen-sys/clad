@@ -26,6 +26,10 @@ UNPRINTABLE = "Some areas would print in the air"
 BIG_PART = 120.0        # mm: tree supports of parts beyond this take minutes to calculate
 
 
+class OnePlateError(PrintError):
+    """The pieces of a one-bed job do not all fit on it."""
+
+
 def support_kind(objs):
     if any(o["big"] and o["needs_support"] for o in objs) or all(o["big"] for o in objs):
         return "normal"
@@ -156,7 +160,7 @@ class Runner:
                 shutil.rmtree(jdir / run, ignore_errors=True)
             except (PrintError, recipe.RecipeError, slicer.SliceError, springs.FlexError) as ex:
                 shutil.rmtree(jdir / run, ignore_errors=True)
-                self._fail(jid, str(ex), revision)
+                self._fail(jid, str(ex), revision, isinstance(ex, OnePlateError))
             except Exception as ex:
                 log.exception("print job %s failed", jid)
                 shutil.rmtree(jdir / run, ignore_errors=True)
@@ -194,14 +198,15 @@ class Runner:
                                "review=?, review_at=? WHERE id=? AND status='slicing'",
                                (json.dumps(result), now, "waiting" if review else "none", now, jid)).rowcount
 
-    def _fail(self, jid, error, revision):
+    def _fail(self, jid, error, revision, one_plate=False):
         with self.m.db() as con:
             if revision:                                        # the old result stays
                 con.execute("UPDATE print_jobs SET pending=NULL, progress=NULL, error=? WHERE id=? AND pending IS NOT NULL",
                             (error[:600], jid))
             else:
-                con.execute("UPDATE print_jobs SET status='failed', error=?, progress=NULL, finished=? "
-                            "WHERE id=? AND status='slicing'", (error[:600], time.time(), jid))
+                con.execute("UPDATE print_jobs SET status='failed', error=?, progress=NULL, finished=?, result=? "
+                            "WHERE id=? AND status='slicing'",
+                            (error[:600], time.time(), json.dumps({"one_plate_failed": True}) if one_plate else None, jid))
 
     # -------------------------------------------------------------- the pipeline
     def _mesh(self, x):
@@ -248,6 +253,11 @@ class Runner:
         if sum(x["qty"] for x in items) > store.MAX_PARTS:
             raise PrintError(f"more than {store.MAX_PARTS} pieces at once: print in smaller lots")
         cache_dir = store.prints_dir(self.m, pid) / "cache"
+        one_plate, pieces_asked = bool(cfg.get("one_plate")), sum(x["qty"] for x in items)
+        no_bed = OnePlateError(("This piece does not fit" if pieces_asked == 1 else
+                                f"These {pieces_asked} pieces do not fit together")
+                               + f" on one bed of the {cfg['printer']}.")
+        problems += [{"part": "", "text": f"{n} has no shape yet, so it is not on the bed."} for n in cfg.get("unprintable") or []]
         options = recipe.drop_twin(presets, options, reference)
         used, inflight, lock = set(), {}, threading.Lock()
         area = orient.usable_area(machine)
@@ -372,6 +382,8 @@ class Runner:
             groups.setdefault(x["material"], []).append(
                 {"x": x, "mesh": part["mesh"], "c": c, "reason": orient.reason(c, cands, measured), "fil": part["fil"],
                  "kind": got.get(id(c), {}).get("support")})
+        if one_plate and sum(g["x"]["qty"] for members in groups.values() for g in members) < pieces_asked:
+            raise no_bed
         if not groups:
             raise PrintError("Nothing can be printed: " + " ".join(p["text"] for p in problems)[:500] if problems
                              else "Nothing to print: every part is left out or has quantity 0.")
@@ -414,6 +426,15 @@ class Runner:
                                           "reason": g["reason"]}})
                 out.append(objs)
             return out, packed[1]
+
+        def one_bed(gi, members, pieces, gaps):
+            """All pieces on one plate with the first gap that allows it -> (objects, gap), or None."""
+            for gap in gaps:
+                plates, too_big = layout(gi, members, pieces, gap)
+                if len(plates) == 1 and not too_big:
+                    return plates[0], gap
+            return None
+
         for gi, (material, members) in enumerate(sorted(groups.items())):
             fil = members[0]["fil"]
             info = recipe.material_info(presets, fil["preset"])
@@ -423,9 +444,18 @@ class Runner:
             brim_why = (f"Holds {', '.join(narrow[:3])} down: tall on a small footprint." if narrow else
                         f"{info['type']} tends to lift at the corners." if info["warps"] else "")
             forced = overrides.get("enable_support")
-            placed, flags, unfit = [], [], set()
+            placed, flags, unfit, used_gap = [], [], set(), None
+            splits = [False, True] if forced is None else [None]
+            if one_plate:                                       # no split: everything together, roomiest gap that fits
+                splits = []
+                on = recipe.truthy(forced) if forced is not None else any(g["c"]["needs_support"] for g in members)
+                got = one_bed(gi, members, [(i, k) for i, g in enumerate(members) for k in range(g["x"]["qty"])],
+                              ([SUPPORT_GAP] if on else []) + ([orient.BRIM_GAP] if brim else []) + [orient.GAP])
+                if not got:
+                    raise no_bed
+                placed, flags, used_gap = [got[0]], [support_kind(got[0]) if on else False], got[1]
             # parts that need supports get plates of their own: supports on one plate must not slow and mark the others
-            for split in [False, True] if forced is None else [None]:
+            for split in splits:
                 pieces = [(i, k) for i, g in enumerate(members)
                           if split is None or g["c"]["needs_support"] == split for k in range(g["x"]["qty"])]
                 gap = SUPPORT_GAP if split else orient.BRIM_GAP if brim else orient.GAP
@@ -442,7 +472,7 @@ class Runner:
                 continue
             jobs.append({"material": {"key": material, "name": material, "type": info["type"]}, "preset": fil["preset"],
                          "bed": info["bed"], "plates": placed, "support": flags, "brim": brim, "brim_why": brim_why,
-                         "parts": sorted({g["x"]["part"] for g in members}), "gi": gi, "members": members})
+                         "parts": sorted({g["x"]["part"] for g in members}), "gi": gi, "members": members, "gap": used_gap})
         if not jobs:
             raise PrintError("Nothing fits on the bed. " + " ".join(p["text"] for p in problems)[:500])
 
@@ -493,6 +523,27 @@ class Runner:
                 failed[key] = str(err)
                 return None
 
+        def mark_supports(ji, objs, asked):
+            """One bed with supports: which pieces get them in the downloaded project. The ones the geometry says, and
+            those the slicer asks for when sliced alone; when the plate needs them (`asked`) and none shows, all."""
+            found_any = any(o["needs_support"] for o in objs)
+            alone = {}                                          # part -> one piece of it that the geometry let off
+            for o in objs:
+                if not o["needs_support"]:
+                    alone.setdefault(o["info"]["part"], o)
+            for part, o in alone.items():
+                try:
+                    plate = slice_one("standard", ji, [o], False)
+                except slicer.SliceError:
+                    continue
+                if "support" in plate["warning"].lower():
+                    found_any = True
+                    for x in objs:
+                        x["needs_support"] |= x["info"]["part"] == part
+            if asked and not found_any:
+                for x in objs:
+                    x["needs_support"] = True
+
         def reference_pass():
             """The reference slice of every plate. It also shows where supports are needed after all, and where they
             (or a brim) reach a neighbouring part: such plates are packed again with more room, then one part each."""
@@ -501,6 +552,10 @@ class Runner:
                     for ji, job in enumerate(jobs) for k, objs in enumerate(job["plates"])]
             final = [[] for _ in jobs]
             total[0] = len(todo) * len(options)
+            if one_plate and "enable_support" not in overrides:
+                for ji, objs, support, _ in todo:
+                    if support:
+                        mark_supports(ji, objs, False)
 
             def attempt(x):
                 try:
@@ -514,7 +569,22 @@ class Runner:
                     needs = bool(plate and not support and "enable_support" not in overrides
                                  and "support" in plate["warning"].lower())
                     clash = bool(error and "conflict" in error.lower())
-                    if needs and len(objs) == 1:
+                    if one_plate and (needs or clash and len(objs) > 1):     # stays one plate: supports on, or more room
+                        job = jobs[ji]
+                        more = [g for g in (orient.GAP, orient.BRIM_GAP, SUPPORT_GAP) if g > job["gap"]]
+                        if needs:
+                            more = [SUPPORT_GAP] * (SUPPORT_GAP > job["gap"])
+                            mark_supports(ji, objs, True)
+                        got = one_bed(job["gi"], job["members"], [o["piece"] for o in objs], more)
+                        if got:
+                            asked_for = {o["piece"] for o in objs if o["needs_support"]}
+                            objs, job["gap"] = got
+                            for o in objs:
+                                o["needs_support"] = o["piece"] in asked_for
+                        elif clash:
+                            raise no_bed
+                        again.append((ji, objs, support_kind(objs) if needs or support == "tree" else support, room))
+                    elif needs and len(objs) == 1:
                         again.append((ji, objs, support_kind(objs) if needs else support, 2))
                     elif needs or (clash and len(objs) > 1):
                         room = 1 if needs and room < 1 else room + 1
@@ -567,8 +637,9 @@ class Runner:
                         warns += [f"Plate {n}: {w}" for w in pw]
                         infos = [o["info"] for o in pl]
                         if support:                             # the slicer can ask for supports the geometry missed
-                            infos = [{**i, "reason": i["reason"].replace("no supports", "the slicer asks for supports")}
-                                     for i in infos]
+                            infos = [o["info"] if one_plate and not o["needs_support"] else
+                                     {**o["info"], "reason": o["info"]["reason"].replace("no supports", "the slicer asks for supports")}
+                                     for o in pl]
                         plates.append({"n": n, "material": job["material"], "time_s": p["time_s"],
                                        "filament_g": p["filament_g"], "filament_m": p["filament_m"],
                                        "filament_support_g": p["filament_support_g"],
@@ -631,6 +702,11 @@ class Runner:
                     proc["enable_support"] = "0"                # off in general, on for the parts of those plates
                     changed = [c for c in changed if c != "enable_support"]
                     per_object = [f"{f}(auto)" if f else None for pl, f in zip(job["plates"], flags) for _ in pl]
+                elif one_plate and kind and "enable_support" not in overrides \
+                        and not all(o["needs_support"] for o in job["plates"][0]):
+                    proc["enable_support"] = "0"                # one bed: only for the pieces that need them
+                    changed = [c for c in changed if c != "enable_support"]
+                    per_object = [f"{kind}(auto)" if o["needs_support"] else None for o in job["plates"][0]]
                 work = rdir / f"work-{key}-{ji}"
                 slicer.run(spec, stl_dir, work, ctls, slice_it=False)
                 odir = rdir / key

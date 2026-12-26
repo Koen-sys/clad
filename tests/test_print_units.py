@@ -183,3 +183,19 @@ def test_slicer_memory_stays_within_what_is_free(monkeypatch):
         assert slicer.mem_cap(limit, alone) == cap
     monkeypatch.undo()
     assert slicer.mem_free_mb() > 0
+
+
+def test_one_plate_change_keeps_one_material():
+    from server.print import agent
+    class Presets:
+        def machines(self):
+            return {"P": {"nozzles": {"0.4": "m"}}}
+
+        def filaments(self, name):
+            return {"PLA": {}, "PETG": {}}
+
+    cfg = {"printer": "P", "nozzle": "0.4", "one_plate": True,
+           "parts": [{"part": "a", "material": "PLA"}, {"part": "b", "material": "PLA"}]}
+    with pytest.raises(store.PrintError, match="one material"):
+        agent.apply_change(Presets(), cfg, {}, {"part": "a", "material": "PETG"})
+    assert {x["material"] for x in agent.apply_change(Presets(), cfg, {}, {"material": "PETG"})["parts"]} == {"PETG"}

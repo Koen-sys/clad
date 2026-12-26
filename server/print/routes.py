@@ -9,6 +9,7 @@ import os
 import re
 import time
 import zipfile
+from typing import Any
 
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, PlainTextResponse
@@ -32,6 +33,9 @@ class JobIn(BaseModel):
     nozzle: str = "0.4"
     materials_confirmed: bool = False
     review: bool = True              # `clad print` says false: Claude does not review its own jobs
+    instances: Any = None            # a selection in the assembly (store.selected_instances checks it)
+    one_plate: bool = False          # everything on one bed, or fail
+    quantities: dict | None = None   # {part slug: n}, with instances only
 
 
 class ChooseIn(BaseModel):
@@ -139,26 +143,38 @@ def register(app, m):
                       key=lambda x: (x["type"], not x["name"].startswith("Bambu"), x["name"]))
 
     # ------------------------------------------------------------ setup
-    def setup_answer(con, p, part):
-        rows = store.setup_parts(con, p, part)
+    def inst_ids(inst, part):
+        """?inst=12,13 -> [12, 13]"""
+        if inst is None:
+            return None
+        if part is not None:
+            raise PrintError("ask for a part or for components, not both")
+        ids = inst.split(",")
+        if len(ids) > store.MAX_INSTANCES or not all(re.fullmatch(r"[0-9]{1,18}", i) for i in ids):
+            raise PrintError(f"inst must be 1 to {store.MAX_INSTANCES} component ids")
+        return [int(i) for i in ids]
+
+    def setup_answer(con, p, part, ids=None):
+        rows = store.setup_parts(con, p, part, ids)
         return {"parts": [store.public_part(x) for x in rows]}
 
     @app.get("/api/projects/{ref}/prints/setup")
-    def get_setup(ref: str, part: str | None = None):
+    def get_setup(ref: str, part: str | None = None, inst: str | None = None):
         with m.db() as con:
             try:
-                return setup_answer(con, m.project_row(con, ref), part)
+                return setup_answer(con, m.project_row(con, ref), part, inst_ids(inst, part))
             except PrintError as ex:
                 raise fail(ex) from None
 
     @app.put("/api/projects/{ref}/prints/setup")
-    def put_setup(ref: str, body: SetupIn, part: str | None = None):
+    def put_setup(ref: str, body: SetupIn, part: str | None = None, inst: str | None = None):
         need_slicer()
         with m.db() as con:
             p = m.project_row(con, ref)
             try:
-                store.save_prefs(con, p, body.parts, known_materials(), part)
-                return setup_answer(con, p, part)
+                ids = inst_ids(inst, part)
+                store.save_prefs(con, p, body.parts, known_materials(), part, ids)
+                return setup_answer(con, p, part, ids)
             except PrintError as ex:
                 raise fail(ex) from None
 
@@ -179,9 +195,21 @@ def register(app, m):
         with m.db() as con:
             p = m.project_row(con, ref)
             try:
-                rows = store.setup_parts(con, p, body.part)
+                if body.instances is not None and body.part is not None:
+                    raise PrintError("ask for a part or for components, not both")
+                rows = store.setup_parts(con, p, body.part, body.instances)
             except PrintError as ex:
                 raise fail(ex) from None
+            if body.quantities is not None:
+                if body.instances is None:
+                    raise HTTPException(400, "quantities go with instances")
+                names = {x["part"] for x in rows}
+                for k, n in body.quantities.items():
+                    if k not in names:
+                        raise HTTPException(404, f"no part {k[:60]!r} among these components")
+                    if type(n) is not int or not 0 <= n <= store.MAX_PARTS:
+                        raise HTTPException(400, f"quantity must be 0 to {store.MAX_PARTS}")
+                rows = [{**x, "qty": body.quantities.get(x["part"], x["qty"])} for x in rows]
             items = [x for x in rows if x["include"] and x["qty"] > 0]
             if not items:
                 raise HTTPException(400, "nothing to print: every part is left out or has quantity 0")
@@ -194,6 +222,8 @@ def register(app, m):
                 raise HTTPException(400, f"not available for the {body.printer} with a {body.nozzle} nozzle: " + ", ".join(bad))
             if sum(x["qty"] for x in items) > store.MAX_PARTS:
                 raise HTTPException(400, f"more than {store.MAX_PARTS} pieces at once: print in smaller lots")
+            if body.one_plate and len({x["material"] for x in items}) > 1:
+                raise HTTPException(400, "one bed means one material: choose a single material")
             busy = con.execute("SELECT COUNT(*) FROM print_jobs WHERE project_id=? AND status IN ('queued','slicing')",
                                (p["id"],)).fetchone()[0]
             if busy >= MAX_ACTIVE:
@@ -202,6 +232,11 @@ def register(app, m):
             cfg = {"part": items[0]["part"] if body.part else None, "printer": body.printer, "nozzle": body.nozzle,
                    "parts": [{k: x[k] for k in ("part", "part_id", "name", "qty", "material", "version_id", "num", "flex")}
                              for x in items], "review": body.review}
+            if body.instances is not None:
+                cfg["instances"] = body.instances
+            if body.one_plate:
+                cfg["one_plate"] = True
+                cfg["unprintable"] = [x["name"] for x in rows if x["version_id"] is None] if body.instances else []
             jid = con.execute("INSERT INTO print_jobs(project_id, part_id, status, printer, nozzle, config, created) "
                               "VALUES(?,?,'queued',?,?,?,?)",
                               (p["id"], part_id, body.printer, body.nozzle, json.dumps(cfg), time.time())).lastrowid
