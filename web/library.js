@@ -548,16 +548,21 @@ function initViewer() {
     L.picks.forEach(p => overlay.draw(p, t, STYLE.sel, null));
   }
   V.paint = paint;
-  function clearMeas() { for (const o of [...meas.children]) { meas.remove(o); o.geometry?.dispose(); o.material?.dispose(); } }
+  let tag = null;          // dimension label of a centre distance
+  function clearMeas() { tag?.el.remove(); tag = null; for (const o of [...meas.children]) { meas.remove(o); o.geometry?.dispose(); o.material?.dispose(); } }
   V.clearMeas = clearMeas;
-  V.drawMeasure = (a, b) => {
+  V.drawMeasure = (a, b, text) => {
     clearMeas();
     for (const p of [a, b]) meas.add(screenDot(p, 0xf4a27c));
     const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...a), new THREE.Vector3(...b)]), new THREE.LineBasicMaterial({ color: 0xf4a27c, depthTest: false, transparent: true })); ln.renderOrder = 11; meas.add(ln);
+    if (!text) return;
+    const el = document.createElement('div'); el.className = 'dl3'; el.style.pointerEvents = 'none'; el.textContent = text; vp.appendChild(el);
+    tag = { el, pos: a.map((v, k) => (v + b[k]) / 2) };
   };
   function resize() { const w = vp.clientWidth, h = vp.clientHeight; if (!w || !h) return; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); setLineResolution(w, h); }
   const ro = new ResizeObserver(resize); ro.observe(vp);
-  const loop = () => { if (V.stop) return; V.raf = requestAnimationFrame(loop); if (!active || root.hidden) return; controls.update(); renderer.render(scene, camera); };
+  const loop = () => { if (V.stop) return; V.raf = requestAnimationFrame(loop); if (!active || root.hidden) return; controls.update(); renderer.render(scene, camera); if (tag) placeTag(); };
+  function placeTag() { const [x, y, z] = toScreen(tag.pos, canvas.getBoundingClientRect()); tag.el.style.display = z > 1 ? 'none' : ''; tag.el.style.left = x + 'px'; tag.el.style.top = y + 'px'; }
   loop();
   canvas.addEventListener('pointermove', ev => {
     if (ev.buttons) { $('#libtip').hidden = true; return; }
@@ -627,8 +632,11 @@ async function onPick(p) {
     const sel = q => ({ kind: q.kind, id: q.id });
     const r = await api(`/api/library/${L.item.slug}/measure?rev=${L.rev}`, { method: 'POST', body: { a: sel(a), b: sel(b) } });
     if (L.picks !== picks) return;
-    viewer.drawMeasure(r.point_a, r.point_b);
-    const rows = [['Distance', fmt(r.distance, 2) + ' mm'], ['ΔX', fmt(r.delta[0])], ['ΔY', fmt(r.delta[1])], ['ΔZ', fmt(r.delta[2])]];
+    const cc = r.center_distance != null, delta = cc ? r.center_delta : r.delta;          // two holes: centre to centre
+    viewer.drawMeasure(cc ? r.center_a : r.point_a, cc ? r.center_b : r.point_b, cc ? fmt(r.center_distance) + ' mm' : '');
+    const rows = [[cc ? 'Center distance' : 'Distance', fmt(cc ? r.center_distance : r.distance, 2) + ' mm'], ['ΔX', fmt(delta[0])], ['ΔY', fmt(delta[1])], ['ΔZ', fmt(delta[2])]];
+    if (cc) rows.push(['Closest distance', fmt(r.distance, 2) + ' mm']);
+    if (cc && r.axis_angle_deg >= 0.1) rows.push(['Angle', fmt(r.axis_angle_deg, 1) + '°']);
     if (r.angle_deg != null) rows.push(['Angle', fmt(r.angle_deg, 1) + '°'], ['Parallel', r.parallel ? 'yes' : 'no']);
     showMeas(`${pname(a)} ↔ ${pname(b)}`, kvHtml(rows));
   } catch (e) { showMeas('Measure failed', `<div class="mute">${esc(e.message)}</div>`); }

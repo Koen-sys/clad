@@ -14,19 +14,19 @@ use crate::{paths, update};
 const PAGE: &str = include_str!("../update.html");
 const ICON: &[u8] = include_bytes!("../clad.png");
 const HOUR: u64 = 60 * 60;
-const DAY: u64 = 24 * HOUR;
+pub(crate) const DAY: u64 = 24 * HOUR;
 /// the longest a request for the state is held before it is answered with no news
 const HOLD: Duration = Duration::from_secs(3);
 /// the browser may need a while to show the window
 const FIRST_POLL: Duration = Duration::from_secs(60);
 const LIFETIME: Duration = Duration::from_secs(30 * 60);
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 /// Was the time noted in `file` less than `span` ago? (A time from the future means the clock was changed.)
-fn within(file: &std::path::Path, span: u64) -> bool {
+pub(crate) fn within(file: &std::path::Path, span: u64) -> bool {
     let last: u64 = fs::read_to_string(file)
         .ok()
         .and_then(|s| s.trim().parse().ok())

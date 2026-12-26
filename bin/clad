@@ -580,6 +580,11 @@ def fmt_props(p):
     return ", ".join(bits)
 
 
+def center_line(r):
+    if r.get("center_distance") is not None:          # two holes
+        print(f"center distance {r['center_distance']:g} mm  (A {r['center_a']} -> B {r['center_b']}, delta {r['center_delta']})")
+
+
 def cmd_measure(a):
     p, v, pt = version_id(a.project, a.version, a.part)
     body = {"a": parse_sel(a.a), "b": parse_sel(a.b) if a.b else None}
@@ -588,6 +593,7 @@ def cmd_measure(a):
     if r.get("b"):
         print(f"      B: {fmt_props(r['b'])}")
         print(f"distance {r['distance']:g} mm  (A {r['point_a']} -> B {r['point_b']}, delta {r['delta']})")
+        center_line(r)
         if r.get("angle_deg") is not None:
             print(f"angle {r['angle_deg']:g}°" + ("  (parallel)" if r["parallel"] else ""))
 
@@ -877,6 +883,7 @@ def cmd_asm(a):
         if r.get("b"):
             print(f"B: {fmt_props(r['b'])}")
             print(f"distance {r['distance']:g} mm  (A {r['point_a']} -> B {r['point_b']}, delta {r['delta']})  [world coordinates]")
+            center_line(r)
             if r.get("angle_deg") is not None:
                 print(f"angle {r['angle_deg']:g}°" + ("  (parallel)" if r["parallel"] else ""))
     else:
@@ -1287,6 +1294,7 @@ def cmd_lib(a):
         if r.get("b"):
             print(f"      B: {fmt_props(r['b'])}")
             print(f"distance {r['distance']:g} mm  (A {r['point_a']} -> B {r['point_b']}, delta {r['delta']})")
+            center_line(r)
             if r.get("angle_deg") is not None:
                 print(f"angle {r['angle_deg']:g}°" + ("  (parallel)" if r["parallel"] else ""))
     elif act == "add" and len(rest) == 2:

@@ -134,3 +134,15 @@ the local main and must not get into this branch.
 - Version 1.0.3.
 - Tests: cli.rs (both settings, existing profile, not rewritten, user's value, in use, broken file; desktop file for native and flatpak, 1.0.2 file, removed file,
   browser change, uninstall) and unit tests of the window id. Max 20 runs per test.
+
+## 10. The download setting is really written (user, 2026-12-26: "the browser notification for downloading security is still there. Get rid of it and make downloads smoother")
+- **Cause.** 1.0.3 skipped the settings whenever `SingletonLock` existed. That link stays behind after a crash, SIGKILL or a shutdown with Clad open.
+- **In use** (Linux) now means: the lock is there and a process in `/proc` has exactly `--user-data-dir=<profile>`. Not the pid in the lock (Flatpak and
+  Snap count their own). Unreadable entries are ignored; `/proc` not readable counts as in use. The lock is not removed. Windows as before.
+- **Also added**, only where the key is missing: `download.prompt_for_download = false` and
+  `profile.content_settings.exceptions.automatic_downloads["http://*,*"] = {"setting": 1}`. Safe Browsing stays on; no switches.
+- **Browser really running** without the `mixed_script` setting (Linux): a notification asks to close all Clad windows and open Clad again, at most once a day
+  (`told-restart` next to `browser.txt`).
+- Version 1.0.4.
+- Tests: cli.rs (stale lock, running browser with NUL and space separated arguments, other and longer profile paths, the new keys, user's values, once a
+  day). Max 20 runs per test.
