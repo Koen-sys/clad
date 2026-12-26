@@ -84,12 +84,22 @@ impl User {
     /// A browser on PATH that only writes down how it was started.
     #[cfg(unix)]
     pub fn add_browser(&self, name: &str) -> PathBuf {
+        self.add_browser_saying(name, "echo 'Chromium 161.0.1.2 '")
+    }
+
+    /// The same, running `version` when asked for its version (noted apart, not as a start).
+    #[cfg(unix)]
+    pub fn add_browser_saying(&self, name: &str, version: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let path = self.root.join("bin").join(name);
         let log = self.root.join("starts.log");
         std::fs::write(
             &path,
-            format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"{}\"\n", log.display()),
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = --version ]; then echo >> \"{}\"; {version}; exit; fi\nprintf '%s\\n' \"$*\" >> \"{}\"\n",
+                self.root.join("versions.log").display(),
+                log.display()
+            ),
         )
         .unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();

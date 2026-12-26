@@ -79,8 +79,52 @@ impl Browser {
         if change_address {
             url.push_str("#change");
         }
-        crate::prefs::apply(&dir.join("profile"));
-        self.show(&url, &[])
+        let system = self.system_frame();
+        crate::prefs::apply(&dir.join("profile"), system);
+        self.show(&url, "profile", system, &["--start-maximized"])
+    }
+
+    /// Opens the small update window. It has a profile of its own, made new each time: a running browser applies its own
+    /// --start-maximized to every later window, so in the app's profile it would be maximized (and can crash there).
+    pub fn show_popup(&self, url: &str) -> Result<(), String> {
+        let system = self.system_frame();
+        crate::prefs::fresh(&self.dir()?, system);
+        self.show(url, crate::prefs::POPUP, system, &["--window-size=420,300"])
+    }
+
+    /// Before version 160 Chromium draws a title bar of its own that is not GNOME's. As an X11 window without that frame,
+    /// GNOME draws its real one. Only for a native browser whose version number is Chromium's.
+    #[cfg(unix)]
+    fn system_frame(&self) -> bool {
+        let vivaldi = || {
+            let name = Path::new(&self.program).file_name();
+            name.is_some_and(|n| n.to_string_lossy().to_ascii_lowercase().contains("vivaldi"))
+        };
+        let gnome = || {
+            std::env::var("XDG_CURRENT_DESKTOP")
+                .is_ok_and(|all| all.split(':').any(|d| d.eq_ignore_ascii_case("GNOME")))
+        };
+        if self.kind != Kind::Native
+            || vivaldi()
+            || !gnome()
+            || std::env::var_os("DISPLAY").is_none_or(|d| d.is_empty())
+        {
+            return false;
+        }
+        Command::new(&self.program)
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .filter(|out| out.status.success())
+            .and_then(|out| major(&String::from_utf8_lossy(&out.stdout)))
+            .is_some_and(|v| v < 160)
+    }
+
+    #[cfg(windows)]
+    fn system_frame(&self) -> bool {
+        false
     }
 
     /// The name of the app window (X11 class and Wayland app id), and so the desktop file's StartupWMClass.
@@ -89,8 +133,8 @@ impl Browser {
         Ok(window_id(self.kind, &self.program, &self.dir()?.join("connect.html")))
     }
 
-    /// Opens `url` as an app window, with this program's own profile.
-    pub fn show(&self, url: &str, more: &[&str]) -> Result<(), String> {
+    /// Opens `url` as an app window, with one of this program's own profiles.
+    fn show(&self, url: &str, profile: &str, system_frame: bool, more: &[&str]) -> Result<(), String> {
         let dir = self.dir()?;
         #[cfg(unix)]
         let class = self.window_id()?;
@@ -106,16 +150,17 @@ impl Browser {
             }
             _ => Command::new(&self.program),
         };
-        let mut profile = std::ffi::OsString::from("--user-data-dir=");
-        profile.push(dir.join("profile"));
+        let mut data = std::ffi::OsString::from("--user-data-dir=");
+        data.push(dir.join(profile));
         // --class gives the window the name in StartupWMClass; where Wayland ignores it, the name is the same anyway (see
         // window_id). No GPU or security switches.
         command
             .arg(format!("--app={url}"))
-            .arg(profile)
+            .arg(data)
             .arg(format!("--class={class}"))
             .args(["--no-first-run", "--no-default-browser-check"])
             .args(more)
+            .args(system_frame.then_some("--ozone-platform=x11"))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
@@ -177,6 +222,15 @@ fn window_id(kind: Kind, program: &str, page: &Path) -> String {
         Kind::Flatpak => format!("{program}.{id}"),
         _ => id,
     }
+}
+
+/// The major number in what `--version` says, such as "Brave Browser 159.1.101.68 unknown".
+#[cfg(unix)]
+fn major(version: &str) -> Option<u32> {
+    let number = version
+        .split_whitespace()
+        .find(|t| t.starts_with(|c: char| c.is_ascii_digit()))?;
+    number.split('.').next()?.parse().ok()
 }
 
 #[cfg(unix)]
@@ -354,6 +408,21 @@ mod tests {
             window_id(Kind::Flatpak, "org.chromium.Chromium", page),
             format!("org.chromium.Chromium.chrome-_{path}-Default")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn major_versions_are_read() {
+        for (said, want) in [
+            ("Brave Browser 159.1.101.68 unknown\n", Some(159)),
+            ("Google Chrome 161.0.8219.4 \n", Some(161)),
+            ("Chromium 160.0.1 built on Debian 13", Some(160)),
+            ("Chromium unknown", None),
+            ("Chromium 15x.0", None),
+            ("", None),
+        ] {
+            assert_eq!(major(said), want, "{said}");
+        }
     }
 
     #[test]

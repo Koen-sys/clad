@@ -189,12 +189,17 @@ fn popups(user: &User) -> Vec<String> {
 }
 
 #[cfg(unix)]
-fn spawn(server: &Server, user: &User, key: &Ed25519KeyPair) -> std::process::Child {
+fn spawn_command(server: &Server, user: &User, key: &Ed25519KeyPair) -> std::process::Command {
     let mut c = server.command(user, key);
     c.env("CLAD_DESKTOP_TEST_GONE_MS", "1500")
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    c.spawn().unwrap()
+    c
+}
+
+#[cfg(unix)]
+fn spawn(server: &Server, user: &User, key: &Ed25519KeyPair) -> std::process::Child {
+    spawn_command(server, user, key).spawn().unwrap()
 }
 
 /// Starts the installed program and waits for the update window.
@@ -209,9 +214,11 @@ fn start_asking(server: &Server, user: &User, key: &Ed25519KeyPair) -> Started {
     );
     let line = popups(user).pop().unwrap();
     let class = format!("--class={}", user.window_id());
-    for arg in ["--user-data-dir=", "--window-size=420,300", &class] {
+    let data = format!("--user-data-dir={}/popup-profile ", user.base().display());
+    for arg in [&data, "--window-size=420,300", &class] {
         assert!(line.contains(arg), "{line}");
     }
+    assert!(!line.contains("--start-maximized"), "{line}");
     let url = line.split(' ').next().unwrap().trim_start_matches("--app=http://");
     let (host, path) = url.split_at(url.find('/').unwrap());
     Started {
@@ -561,6 +568,7 @@ fn a_download_installs_itself_opens_and_is_removed_again() {
     let (base, starts) = (user.base(), user.starts());
     let url = url_path(&base.join("connect.html"));
     assert!(starts.starts_with(&format!("--app=file://{url} ")), "{starts}");
+    assert!(starts.contains(" --start-maximized"), "{starts}");
     assert!(
         starts.contains(&format!("--user-data-dir={}/profile", base.display())),
         "{starts}"
@@ -613,6 +621,12 @@ fn a_download_installs_itself_opens_and_is_removed_again() {
     assert_eq!(user.version(), "1.5.0", "an old download must not downgrade");
 
     std::fs::write(base.join("not ours"), "").unwrap();
+    // the update window's profile goes too; a link in it is not followed
+    let outside = user.root.join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::write(outside.join("kept"), "").unwrap();
+    std::fs::create_dir_all(base.join("popup-profile/Default")).unwrap();
+    std::os::unix::fs::symlink(&outside, base.join("popup-profile/link")).unwrap();
     let out = run(user.command(&user.installed()).arg("--uninstall"));
     assert!(out.status.success() && text(&out).contains("profile"), "{}", text(&out));
     assert!(!entry_path.exists());
@@ -621,6 +635,7 @@ fn a_download_installs_itself_opens_and_is_removed_again() {
         .map(|e| e.unwrap().file_name())
         .collect();
     assert_eq!(left, ["not ours"]);
+    assert!(outside.join("kept").exists());
 }
 
 #[cfg(unix)]
@@ -688,6 +703,7 @@ fn snap_and_flatpak_browsers_get_a_folder_they_can_read() {
         "{}",
         user.starts()
     );
+    std::fs::create_dir_all(data.join("popup-profile/Default")).unwrap();
     assert!(run(user.command(&user.installed()).arg("--uninstall")).status.success());
     assert!(!data.exists() && !user.base().exists());
 }
@@ -969,4 +985,184 @@ fn a_download_installs_itself_and_is_removed_again() {
         wait_for(|| !user.installed().exists()),
         "the program removes itself a moment later"
     );
+}
+
+/// Starts `program` as in a GNOME session with Xwayland, and returns how the browser was started.
+#[cfg(unix)]
+fn start_in(user: &User, program: &std::path::Path, desktop: &str, display: Option<&str>) -> String {
+    let before = user.starts().lines().count();
+    let mut c = user.command(program);
+    c.env("XDG_CURRENT_DESKTOP", desktop);
+    if let Some(display) = display {
+        c.env("DISPLAY", display);
+    }
+    let out = run(&mut c);
+    assert!(out.status.success() && text(&out).is_empty(), "{}", text(&out));
+    assert!(wait_for(|| user.starts().lines().count() > before));
+    user.starts().lines().last().unwrap().to_string()
+}
+
+#[cfg(unix)]
+#[test]
+fn an_older_browser_on_gnome_gets_the_system_title_bar() {
+    let brave = "echo 'Brave Browser 159.1.101.68 unknown'";
+    let check = |user: &User, data: std::path::PathBuf, line: String, system: bool, case: &str| {
+        assert_eq!(line.contains(" --ozone-platform=x11"), system, "{case}: {line}");
+        assert!(line.contains(" --start-maximized"), "{case}: {line}");
+        let prefs = std::fs::read_to_string(data.join("profile/Default/Preferences")).unwrap();
+        let frame = format!("\"custom_chrome_frame\":{}", !system);
+        assert!(prefs.contains(&frame), "{case}: {prefs}");
+        let marker = std::fs::read_to_string(user.base().join("gtk-look")).unwrap();
+        assert_eq!(marker.ends_with("\nsystem"), system, "{case}: {marker}");
+    };
+    for (case, name, version, desktop, display, system) in [
+        ("159", "brave-browser", brave, "GNOME", Some(":0"), true),
+        (
+            "ubuntu",
+            "chromium",
+            "echo 'Chromium 159.0'",
+            "ubuntu:gnome",
+            Some(":0"),
+            true,
+        ),
+        (
+            "160",
+            "chromium",
+            "echo 'Chromium 160.0.1.2'",
+            "GNOME",
+            Some(":0"),
+            false,
+        ),
+        ("KDE", "brave-browser", brave, "KDE", Some(":0"), false),
+        ("no display", "brave-browser", brave, "GNOME", None, false),
+        ("empty display", "brave-browser", brave, "GNOME", Some(""), false),
+        (
+            "vivaldi",
+            "vivaldi",
+            "echo 'Vivaldi 7.5.1 stable'",
+            "GNOME",
+            Some(":0"),
+            false,
+        ),
+        (
+            "no number",
+            "chromium",
+            "echo 'Chromium unknown'",
+            "GNOME",
+            Some(":0"),
+            false,
+        ),
+        (
+            "failure",
+            "chromium",
+            "echo 'Chromium 159.0'; exit 1",
+            "GNOME",
+            Some(":0"),
+            false,
+        ),
+    ] {
+        let user = User::new("frame");
+        user.add_browser_saying(name, version);
+        let line = start_in(&user, std::path::Path::new(BIN), desktop, display);
+        check(&user, user.base(), line, system, case);
+        let asked = std::fs::read_to_string(user.root.join("versions.log")).unwrap_or_default();
+        assert!(asked.lines().count() <= 1, "{case}: asked more than once");
+    }
+
+    // a flatpak browser stays as it was, whatever its version
+    let user = User::new("frame-flatpak");
+    let flatpak = user.add_browser("flatpak");
+    std::fs::write(
+        &flatpak,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = info ] && {{ [ \"$2\" = com.brave.Browser ]; exit; }}\n\
+             [ \"$1\" = --version ] && {{ echo 'Brave 159.0'; exit; }}\necho \"$*\" >> \"{}/starts.log\"\n",
+            user.root.display()
+        ),
+    )
+    .unwrap();
+    let line = start_in(&user, std::path::Path::new(BIN), "GNOME", Some(":0"));
+    let data = user.home().join(".var/app/com.brave.Browser/data/clad-desktop");
+    check(&user, data, line, false, "flatpak");
+}
+
+#[cfg(unix)]
+#[test]
+fn the_title_bar_follows_the_browser_version_and_otherwise_stays() {
+    let user = User::new("frame-change");
+    user.add_browser_saying("chromium", "echo 'Chromium 159.0'");
+    let profile = user.base().join("profile");
+    let file = profile.join("Default/Preferences");
+    let marker = user.base().join("gtk-look");
+    let normal = profile.to_str().unwrap().to_string();
+    let system = format!("{normal}\nsystem");
+    let look = |custom: bool, theme: u8| {
+        format!(
+            r#"{{"browser":{{"custom_chrome_frame":{custom}}},"extensions":{{"theme":{{"system_theme":{theme}}}}}}}"#
+        )
+    };
+    let start = |program: &std::path::Path| {
+        start_in(&user, program, "GNOME", Some(":0"));
+        let prefs: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        (
+            prefs["browser"]["custom_chrome_frame"].as_bool().unwrap(),
+            prefs["extensions"]["theme"]["system_theme"].as_u64().unwrap(),
+            std::fs::read_to_string(&marker).unwrap(),
+        )
+    };
+    // a profile as 1.0.4 left it, with a theme the user picked since
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(user.base()).unwrap();
+    std::fs::write(&file, look(true, 0)).unwrap();
+    std::fs::write(&marker, &normal).unwrap();
+    assert_eq!(start(std::path::Path::new(BIN)), (false, 0, system.clone()));
+    // the user's own choice stays while the look is the same
+    std::fs::write(&file, look(true, 2)).unwrap();
+    assert_eq!(start(&user.installed()), (true, 2, system.clone()));
+    // the browser is updated: back to its own header bar, once
+    user.add_browser_saying("chromium", "echo 'Chromium 160.0'");
+    std::fs::write(&file, look(false, 2)).unwrap();
+    assert_eq!(start(&user.installed()), (true, 2, normal.clone()));
+    std::fs::write(&file, look(false, 2)).unwrap();
+    assert_eq!(start(&user.installed()), (false, 2, normal));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_update_window_has_a_new_profile_of_its_own() {
+    use std::os::unix::fs::PermissionsExt;
+    let (user, server, key) = newer("popup-profile");
+    user.add_browser_saying("chromium", "echo 'Chromium 159.0'");
+    let (profile, popup) = (user.base().join("profile"), user.base().join("popup-profile"));
+    std::fs::create_dir_all(&profile).unwrap();
+    let state = r#"{"brave":{"p3a":{"notice_acknowledged":true},"other":1},"secret":2}"#;
+    std::fs::write(profile.join("Local State"), state).unwrap();
+    std::fs::create_dir_all(popup.join("Default")).unwrap();
+    std::fs::write(popup.join("old"), "").unwrap();
+
+    let mut c = spawn_command(&server, &user, &key);
+    c.env("XDG_CURRENT_DESKTOP", "GNOME").env("DISPLAY", ":0");
+    let child = c.spawn().unwrap();
+    assert!(wait_for(|| !popups(&user).is_empty()), "{}", user.starts());
+    let line = popups(&user).pop().unwrap();
+    assert!(
+        line.contains("/popup-profile ") && line.contains(" --ozone-platform=x11") && !line.contains("maximized"),
+        "{line}"
+    );
+    assert!(!popup.join("old").exists());
+    let file = popup.join("Local State");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        r#"{"brave":{"p3a":{"notice_acknowledged":true}}}"#
+    );
+    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+    let prefs = |dir: &std::path::Path| std::fs::read_to_string(dir.join("Default/Preferences")).unwrap();
+    assert_eq!(prefs(&popup), prefs(&profile));
+    assert_eq!(std::fs::read_to_string(profile.join("Local State")).unwrap(), state);
+    assert_eq!(
+        std::fs::read_to_string(user.base().join("gtk-look")).unwrap(),
+        format!("{}\nsystem", profile.display())
+    );
+    let mut child = child;
+    assert!(wait_for_child(&mut child));
 }

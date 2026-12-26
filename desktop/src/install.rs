@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::browser::{self, Browser, Kind};
-use crate::{paths, version};
+use crate::{paths, prefs, version};
 
 #[cfg(unix)]
 const ICON: (&str, &[u8]) = ("clad.png", include_bytes!("../clad.png"));
@@ -53,6 +53,7 @@ pub fn browser() -> Result<Browser, String> {
             let _ = fs::rename(old.join("profile"), data.join("profile"));
         }
         let _ = fs::remove_file(old.join("connect.html"));
+        let _ = fs::remove_dir_all(old.join(prefs::POPUP));
         if old != base {
             let _ = fs::remove_dir_all(&old);
         }
@@ -206,14 +207,16 @@ pub fn uninstall() -> Result<String, String> {
     if !base.join(STATE).exists() {
         return Ok("Clad desktop is not installed.".into());
     }
-    // the profile first: Windows locks it while Clad is open, and then nothing else should go
+    // the profiles first: Windows locks them while Clad is open, and then nothing else should go
+    // (only in our own folders; on Windows that is the program's, which has another name)
     if let Some((_, data)) = remembered(&base)
-        && data.file_name() == Some("clad-desktop".as_ref())
+        && (data == base || data.file_name() == Some("clad-desktop".as_ref()))
     {
-        let profile = data.join("profile");
-        if profile.exists() {
-            fs::remove_dir_all(&profile)
-                .map_err(|_| "Could not delete the profile. Close all Clad windows and try again.")?;
+        for profile in [data.join(prefs::POPUP), data.join("profile")] {
+            if profile.exists() {
+                fs::remove_dir_all(&profile)
+                    .map_err(|_| "Could not delete the profile. Close all Clad windows and try again.")?;
+            }
         }
         let _ = fs::remove_file(data.join("connect.html"));
         if data != base {
