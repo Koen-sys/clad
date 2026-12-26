@@ -1,12 +1,13 @@
 """Questions from Claude in the chat: `clad ask` / ask_user, answers via reply_to, batch completion."""
 import importlib.machinery
 import importlib.util
+import json
 import types
 from pathlib import Path
 
 import pytest
 
-from conftest import BOX, PNG_URL
+from conftest import BOX, PNG, PNG_URL
 from test_batches import draft, events, mkproject
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -67,6 +68,46 @@ def test_free_text_links_to_the_open_question(appmod, service):
     assert c["reply_to"] is None
 
 
+FACE = [{"kind": "face", "id": 0}]
+
+
+def test_message_with_selection_does_not_answer_the_open_question(appmod, service):
+    slug, vid = mkproject(service, "Ask selection")
+    q = ask(service, slug, "Which finish?")
+    body = {"text": "Make a cable hole here", "version_id": vid, "selections": FACE}
+    a = service.post(f"/api/projects/{slug}/messages", json=body).json()
+    assert a["reply_to"] is None and len(a["description"]) == 1
+    m = service.post(f"/api/projects/{slug}/messages", data={"text": "and here", "version_id": str(vid), "selections": json.dumps(FACE)},
+                     files={"image": ("a.png", PNG, "image/png")}).json()
+    assert m["reply_to"] is None and len(m["images"]) == 1              # multipart: same rule
+    qm = [x for x in service.get(f"/api/projects/{slug}/messages").json() if x["id"] == q["id"]][0]
+    assert qm["answer_id"] is None
+    b = service.post(f"/api/projects/{slug}/messages", json={"text": "matte", "selections": []}).json()
+    assert b["reply_to"] == q["id"]                                      # typed, no selection: answers
+
+
+def test_answer_with_selection_shows_it_in_inbox_and_wait(appmod, service, capsys, monkeypatch):
+    cli = load_cli()
+    slug, vid = mkproject(service, "Ask answer selection")
+
+    def call(method, path, body=None, timeout=300):
+        r = service.request(method, path, json=body)
+        return r.json() if r.content else {}
+    monkeypatch.setattr(cli, "call", call)
+    q = ask(service, slug, "Which face?")
+    a = service.post(f"/api/projects/{slug}/messages", json={"text": "this one", "version_id": vid, "selections": FACE,
+                                                              "snapshot": PNG_URL, "reply_to": q["id"]}).json()
+    assert a["reply_to"] == q["id"]
+    extras = [f"(v1 of ", f"answer to question #{q['id']}: this one", f"→ {a['description'][0]}", "snapshot: ", f"m{a['id']}.png"]
+    cli.cmd_inbox(types.SimpleNamespace(project=slug))
+    out = capsys.readouterr().out
+    assert all(x in out for x in extras) and "(question: Which face?)" in out, out
+    monkeypatch.setattr(cli, "call", lambda m, p, b=None, timeout=300: {"id": q["id"]} if p.endswith("/ask") else call(m, p, b, timeout))
+    cli.cmd_ask(types.SimpleNamespace(project=slug, question="Which face?", option=None, comment=None, part=None, wait=5))
+    out = capsys.readouterr().out
+    assert all(x in out for x in extras), out
+
+
 def test_ask_comment_counts_like_a_reply_for_batches(appmod, service):
     slug, vid = mkproject(service, "Ask batch")
     ids = [draft(service, slug, vid, f"e{i}")["id"] for i in range(2)]
@@ -106,7 +147,8 @@ def test_cli_ask_inbox_and_wait(appmod, service, capsys, monkeypatch):
     service.post(f"/api/projects/{slug}/messages", json={"text": "Blue", "reply_to": qid})
     cli.cmd_inbox(types.SimpleNamespace(project=slug))
     out = capsys.readouterr().out
-    assert f"answer to question #{qid}: Blue" in out and "Which color?" in out
+    assert f"user answer to question #{qid}: Blue\n    (question: Which color?)\n" in out     # plain answer: no extra lines
+    assert "snapshot: " not in out.split("(question: Which color?)")[1].split("comment #")[0]
     # --wait: the answer is already there -> printed and marked read; a new unanswered question times out with exit 2
     service.post(f"/api/projects/{slug}/messages", json={"text": "plain"})
     q2 = ask(service, slug, "again?")
