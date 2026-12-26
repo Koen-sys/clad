@@ -233,6 +233,23 @@ with sync_playwright() as p:
         check("right-click on a part with several instances: all of them", title() == "3 components" and selected() == ids(b1, b2, b3), (title(), selected()))
         esc()
 
+        print("== printlist on (contract 33): right-click is its own")
+        clear()
+        pg.click("#plbtn"); wait()
+        check("printlist is on", ev("CladPrintlist.on"))
+        click(b1, button="right")
+        check("no menu in 3D", not menu.is_visible())
+        unfold()
+        row(b1).click(button="right"); wait()
+        check("no menu in the list", not menu.is_visible())
+        row(b1).click(modifiers=["Control"]); wait()
+        check("Ctrl+click selects nothing", selected() == [], selected())
+        click(b1, button="right")                     # marks the part back
+        pg.click("#plbtn"); wait()
+        click(b1, button="right")
+        check("off again: the menu is back", menu.is_visible() and title() == b1["name"])
+        esc()
+
         print("== print")
         clear()
         click(b1, "Control"); click(b2, "Control"); click(p1, "Control")

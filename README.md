@@ -113,6 +113,11 @@ that Clad only calls); GIF and stills work without it. Settings:
 `CLAD_RENDER_KEPT` (20 finished renders per project), `CLAD_RENDER_CHUNK_S` (60 s of clip rendering per turn). LuxCore is
 Apache 2.0 licensed.
 
+## Printlist
+In the assembly view the **Printlist** button colours everything grey: click an instance when it is printed (green),
+right-click to say a part is not a printed part (black). Press the button again for the normal colours. The marks are
+kept on the server (`docs/CONTRACT-33-printlist.md`, contract 33).
+
 ## Print (Bambu Lab)
 The **Print** button (assembly and part view) asks what the parts are made of, then slices them with Bambu Studio on the
 server: it chooses how each part lies, fills the plates, tries several layer heights and recommends the finest one that

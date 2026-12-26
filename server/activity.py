@@ -1147,7 +1147,9 @@ def _after(method, path, query, agent, body, resp, pre):
             step(pid, text, kind="auto")
     # change notifications for open viewers
     if method in ("POST", "PUT", "PATCH", "DELETE"):
-        if seg[1] == "comments" or rest[:1] == ["comments"] or rest[-1:] == ["comments"]:
+        if rest[:1] == ["printlist"]:
+            publish(pid, "assembly", {})          # other tabs repaint; not a step, message or wait event
+        elif seg[1] == "comments" or rest[:1] == ["comments"] or rest[-1:] == ["comments"]:
             publish(pid, "comments", {})
         elif rest[:1] in (["assembly"], ["mates"]):
             publish(pid, "assembly", {})

@@ -187,6 +187,10 @@ def instance_json(con, p, r, fail_dir=None):
             "status": "empty" if not v else ("failed" if failed else "ok"), "bbox": bbox}
     if v is not None:
         out.update(springs.instance_fields(r, v, vd, M))     # flexible parts only: flex, geom_key, the shown mesh and bbox
+    from . import printlist
+    override = con.execute("SELECT print_override FROM parts WHERE id=?", (r["part_id"],)).fetchone()[0]
+    out["printed"] = r["printed"] is not None
+    out["not_printed"] = printlist.not_printed(r["pkind"], r["pslug"], override, v)
     return out
 
 
@@ -701,9 +705,10 @@ def register(app, m):
                             (iid, p["id"], pt["id"], name, *[vals[k2] for k2 in FIELDS], 1 if vis else 0, idx))
             for g in grounds:
                 con.execute("UPDATE instances SET ground=1 WHERE id=? AND project_id=?", (g, p["id"]))
-            for iid, pt, *_ in plan:                      # springs keep their setting (same id, same part)
-                if iid is not None and old[iid]["flex"] and old[iid]["part_id"] == pt["id"]:
-                    con.execute("UPDATE instances SET flex=? WHERE id=? AND project_id=?", (old[iid]["flex"], iid, p["id"]))
+            for iid, pt, *_ in plan:            # springs keep their setting, printed instances their mark (same id, same part)
+                if iid is not None and old[iid]["part_id"] == pt["id"]:
+                    con.execute("UPDATE instances SET flex=?, printed=? WHERE id=? AND project_id=?",
+                                (old[iid]["flex"], old[iid]["printed"], iid, p["id"]))
             mark_unplaced(con, {r["part_id"] for r in old.values()})
             springs.forget_seats(con, p["id"], set(old) - used)
             from . import mates

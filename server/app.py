@@ -25,7 +25,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import activity, anchors, asks, assembly, auth, batches, commentimages, designer, library, mates, mcp_server, projthumb, retention, sandbox, springs, tokens, usagelimits, viewmesh
+from . import activity, anchors, asks, assembly, auth, batches, commentimages, designer, library, mates, mcp_server, printlist, projthumb, retention, sandbox, springs, tokens, usagelimits, viewmesh
 from .gen import routes as genroutes
 from .print import agent as printagent, routes as printroutes, store as printstore
 from .printer import routes as printerroutes
@@ -209,6 +209,7 @@ def migrate():
             con.execute("ALTER TABLE instances ADD COLUMN ground INTEGER NOT NULL DEFAULT 0")     # mates: fixed reference
         con.execute("CREATE INDEX IF NOT EXISTS ix_versions_part ON versions(part_id)")
         springs.migrate(con)                   # instances.flex (contract 18)
+        printlist.migrate(con)                 # instances.printed, parts.print_override (contract 33)
         retention.migrate(con, vdir_row)       # versions.pruned/source (contract 9)
         tokens.migrate(con)                    # versions.tokens_*
         con.execute("COMMIT")
@@ -399,6 +400,7 @@ def part_json(con, p, part, edits=None):
             "bbox": {"min": g["min"], "max": g["max"]} if g else None,
             "library": library.part_info(con, part),
             "group": part["grp"] if "grp" in part.keys() else None,
+            "not_printed": printlist.not_printed(part["kind"], part["slug"], part["print_override"], last),
             "instances": con.execute("SELECT COUNT(*) FROM instances WHERE part_id=?", (part["id"],)).fetchone()[0]}
 
 
@@ -1688,7 +1690,7 @@ class MessageIn(BaseModel):
     version_id: int | None = None
     selections: list[dict] = []
     snapshot: str | None = None
-    reply_to: int | None = None         # answer to a question message (default: the most recent open question)
+    reply_to: int | None = None         # answer to a question message (default without selections: the most recent open question)
 
 
 class ReadIn(BaseModel):
@@ -1755,7 +1757,7 @@ def create_message(ref: str, body: MessageIn):
                 if not q:
                     raise HTTPException(400, "reply_to is not a question of this project")
                 reply_to = q["id"]
-            else:
+            elif not sels:                          # pointing at geometry is a request of its own: the question stays open
                 reply_to = asks.open_question(con, p["id"])
         cur = con.execute("""INSERT INTO messages(project_id, author, text, selections, version_id, read_by_claude, created, reply_to)
                              VALUES(?,?,?,?,?,?,?,?)""",
@@ -1942,6 +1944,7 @@ def _measure(d, body):
 sandbox.startup_log()
 mates.register(app, sys.modules[__name__])         # /api/projects/{ref}/mates... (agent-only writes, drive for users)
 assembly.register(app, sys.modules[__name__])      # /api/projects/{ref}/assembly... (must precede the static mount)
+printlist.register(app, sys.modules[__name__])     # printed marks in the assembly (contract 33)
 springs.register(app, sys.modules[__name__])       # PATCH .../instances/{iid}/flex (contract 18)
 batches.register(app, sys.modules[__name__])       # edit batches (contract 8)
 asks.register(app, sys.modules[__name__])          # questions in the chat (kind=question, reply_to)
