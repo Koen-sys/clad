@@ -23,11 +23,11 @@ const ro = new ResizeObserver(() => { if (stick) toBottom(true); else placePill(
 const seen = new WeakSet();
 function watch() { for (const el of box.children) if (!seen.has(el)) { seen.add(el); ro.observe(el); } }
 new MutationObserver(ms => {
-  const added = ms.some(m => [...m.addedNodes].some(n => n.nodeType === 1));
+  const added = ms.some(m => [...m.addedNodes].some(n => n.nodeType === 1 && !n.dataset.old));      // old: loaded on scrolling up
   if (!box.children.length) { stick = true; pill.hidden = true; return; }     // project switched: start at the bottom again
   watch();
   if (added) { if (stick) toBottom(true); else if (dist() > 80) showPill(); }
 }).observe(box, { childList: true });
 new ResizeObserver(() => { placePill(); if (stick) toBottom(false); }).observe(box);
 watch();
-window.CladChat = { toBottom, get stick() { return stick; } };
+window.CladChat = { toBottom, get stick() { return stick; }, unstick() { stick = false; } };      // unstick: older messages come in above

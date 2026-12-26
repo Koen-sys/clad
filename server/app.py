@@ -25,7 +25,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import activity, anchors, asks, assembly, auth, batches, commentimages, designer, library, mates, mcp_server, printlist, projthumb, retention, sandbox, springs, tokens, usagelimits, viewmesh
+from . import activity, anchors, asks, assembly, auth, batches, commentimages, compress, designer, library, mates, mcp_server, printlist, projthumb, retention, sandbox, springs, tokens, usagelimits, viewmesh
 from .gen import routes as genroutes
 from .print import agent as printagent, routes as printroutes, store as printstore
 from .printer import routes as printerroutes
@@ -551,11 +551,22 @@ class ProjectPatch(BaseModel):
     printer: dict | None = None
 
 
+LIGHT_PART = ("slug", "name", "group", "kind", "status", "thumbnail", "bbox", "instances", "open_edits", "edits", "version_count")
+
+
+def light_project(p):
+    """What the start page and the library's project picker use of project_json (contract 36)."""
+    return {**{k: p[k] for k in ("id", "slug", "name", "description", "thumbnail", "last_activity", "comments")},
+            "placed": len(p["assembly"]["instances"]),
+            "parts": [{**{k: x[k] for k in LIGHT_PART}, "latest": bool(x["latest"])} for x in p["parts"]]}
+
+
 @app.get("/api/projects")
-def list_projects():
+def list_projects(light: bool = False):
     with db() as con:
         out = [project_json(con, p) for p in auth.visible_projects(con.execute("SELECT * FROM projects").fetchall())]
-        return sorted(out, key=lambda p: p["last_activity"], reverse=True)
+        out.sort(key=lambda p: p["last_activity"], reverse=True)
+        return [light_project(p) for p in out] if light else out
 
 
 def new_project(con, name, description="", printer=None):
@@ -953,14 +964,14 @@ def get_mesh(vid: int, length: float | None = None):
 
 
 @app.get("/api/versions/{vid}/mesh.bin")
-def get_mesh_bin(vid: int, request: Request, length: float | None = None):
+def get_mesh_bin(vid: int, request: Request, length: float | None = None, k: str | None = None):
     with db() as con:
         v = live_version(con, vid)
     vdir = vdir_row(v)
     try:
         if length is not None:                  # only a length that is built; the viewer falls back to /mesh?length=
             vdir = springs.built_dir(v, vdir, length)
-        status, body, headers = viewmesh.response(vdir, request.headers)
+        status, body, headers = viewmesh.response(vdir, request.headers, k)
     except springs.FlexError as ex:
         raise HTTPException(ex.status, str(ex))
     except FileNotFoundError:
@@ -1111,7 +1122,7 @@ def get_part(ref: str, part: str):
         p = project_row(con, ref)
         pt = part_row(con, p, part)
         out = part_json(con, p, pt)
-        out["versions"] = [version_json(v) for v in visible_versions(con, pt["id"])]
+        out["versions"] = [{**version_json(v), "mesh_key": viewmesh.known_key(vdir_row(v))} for v in visible_versions(con, pt["id"])]
         return out
 
 
@@ -1726,11 +1737,24 @@ def message_json(con, m):
 
 
 @app.get("/api/projects/{ref}/messages")
-def list_messages(ref: str, after: int = 0):
+def list_messages(ref: str, after: int = 0, limit: int | None = None, before: int | None = None):
+    """All messages after `after`. With `limit` (the web viewer): {messages: the newest `limit` (before `before`), more,
+    open: on the first page, the unanswered questions older than it}."""
     with db() as con:
         p = project_row(con, ref)
-        rows = con.execute("SELECT * FROM messages WHERE project_id=? AND id>? ORDER BY id", (p["id"], after)).fetchall()
-        return [message_json(con, m) for m in rows]
+        if limit is None:
+            rows = con.execute("SELECT * FROM messages WHERE project_id=? AND id>? ORDER BY id", (p["id"], after)).fetchall()
+            return [message_json(con, m) for m in rows]
+        limit = max(1, min(limit, 200))
+        rows = con.execute("SELECT * FROM messages WHERE project_id=? AND id<? ORDER BY id DESC LIMIT ?",
+                           (p["id"], before if before is not None else 2 ** 62, limit + 1)).fetchall()
+        more, rows = len(rows) > limit, rows[:limit][::-1]
+        older = []
+        if before is None and more:
+            older = con.execute("SELECT * FROM messages q WHERE q.project_id=? AND q.kind='question' AND q.id<? AND "
+                                "NOT EXISTS (SELECT 1 FROM messages a WHERE a.reply_to=q.id) ORDER BY q.id",
+                                (p["id"], rows[0]["id"])).fetchall()
+        return {"messages": [message_json(con, m) for m in rows], "open": [message_json(con, m) for m in older], "more": more}
 
 
 @app.post("/api/projects/{ref}/messages", status_code=201)
@@ -1968,8 +1992,11 @@ def healthz():
 
 
 @app.get("/")
-def index():
-    return FileResponse(WEB / "index.html", headers={"Cache-Control": "no-cache"})
+def index(request: Request):
+    resp = compress.static_response(WEB / "index.html", os.stat(WEB / "index.html"), request.scope,
+                                    not_modified=_web.is_not_modified)
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
 
 
 class _WebFiles(StaticFiles):
@@ -1979,5 +2006,12 @@ class _WebFiles(StaticFiles):
         resp.headers.setdefault("Cache-Control", "no-cache")
         return resp
 
+    def file_response(self, full_path, stat_result, scope, status_code=200):
+        return compress.static_response(full_path, stat_result, scope, status_code, self.is_not_modified)
 
-app.mount("/", _WebFiles(directory=WEB), name="web")
+
+_web = _WebFiles(directory=WEB)
+app.mount("/", _web, name="web")
+# Last, so that it is the outermost: the middlewares added above (activity.py) read the response bodies.
+app.add_middleware(compress.GzipText)  # gzip for text answers, never for streams or login (contract 36)
+

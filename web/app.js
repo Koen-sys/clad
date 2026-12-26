@@ -735,7 +735,7 @@ async function showPart(ps, vparam, sameProject) {
   S.versionId = ver.id;
   if (ver.id !== S.meshVid || !samePart) {      // meshVid: what is in the scene (a load can fail or be left)
     const keepCam = samePart && S.mesh;
-    const [meta, mesh] = await Promise.all([api(`/api/versions/${ver.id}`), import('./meshload.js').then(m => m.loadMesh(`/api/versions/${ver.id}/mesh`, () => api(`/api/versions/${ver.id}/mesh`)))]);
+    const [meta, mesh] = await Promise.all([api(`/api/versions/${ver.id}`), import('./meshload.js').then(m => m.loadMesh(`/api/versions/${ver.id}/mesh`, () => api(`/api/versions/${ver.id}/mesh`), ver.mesh_key))]);
     if (stale()) return;
     S.version = meta; S.mesh = mesh; S.meshVid = ver.id; S.selection = []; S.hover = null; S.highlightCheck = null; S.focusComment = null;
     buildScene(mesh, meta.report); renderChips();
@@ -789,11 +789,11 @@ function renderPresence() {             // the start page's status line: the Cla
 setInterval(pollPresence, 5000); pollPresence();
 
 // ---------------------------------------------------------------- chat
-const C = { queued: new Set(), slug: null, last: 0, ok: true, unread: 0, tab: 'chat', questions: new Map(), answers: new Map() };   // questions: id -> message; answers: question id -> answer message
+const C = { queued: new Set(), slug: null, last: 0, ok: true, unread: 0, tab: 'chat', questions: new Map(), answers: new Map(), first: 0, more: false, older: false };   // questions: id -> message; answers: question id -> answer message
 function setTab(t) {
   C.tab = t; $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
   $('#tab-chat').hidden = t !== 'chat'; $('#tab-comments').hidden = t !== 'comments';
-  if (t === 'chat') { C.unread = 0; renderUnread(); const m = $('#msgs'); m.scrollTop = m.scrollHeight; }
+  if (t === 'chat') { C.unread = 0; renderUnread(); const m = $('#msgs'); m.scrollTop = m.scrollHeight; fillChat(); }
 }
 $$('#tabs button').forEach(b => b.onclick = () => setTab(b.dataset.tab));
 function renderUnread() { const u = $('#unread'); u.hidden = !C.unread; u.textContent = C.unread; }
@@ -849,14 +849,19 @@ function msgHtml(m) {
   return `<div class="msg ${esc(m.author)}" data-id="${m.id}"><div class="mt">${esc(m.text)}</div>${chips ? `<div class="chips">${chips}</div>` : ''}
     ${m.snapshot ? `<img src="${esc(m.snapshot)}" alt="snapshot" loading="lazy">` : ''}${(m.images || []).map(u => `<img src="${esc(u)}" alt="attachment" loading="lazy">`).join('')}<span class="tm">${m.author === 'system' ? '' : (m.author === 'claude' ? 'Designer' : esc(m.author)) + ' · '}${clock(m.created)}${m.version_num ? ' · v' + m.version_num : ''}${C.queued.has(m.id) ? '<span class="q" title="Waiting for the Designer to check in">queued</span>' : ''}</span></div>`;
 }
-function addMsgs(list, first) {
-  const fresh = list.filter(m => m.id > C.last); if (!fresh.length) return;
-  for (const m of fresh) { if (m.kind === 'question') C.questions.set(m.id, m); if (m.reply_to && m.author === 'user') C.answers.set(m.reply_to, m); }
-  const box = $('#msgs'), near = first || box.scrollHeight - box.scrollTop - box.clientHeight < 80;
-  box.insertAdjacentHTML('beforeend', fresh.map(msgHtml).join(''));
+const noteMsgs = list => { for (const m of list) { if (m.kind === 'question') C.questions.set(m.id, m); if (m.reply_to && m.author === 'user') C.answers.set(m.reply_to, m); } };
+function wireMsgs() {
+  const box = $('#msgs');
   box.querySelectorAll('.qcard:not([data-b])').forEach(bindQuestion);
   refreshQuestions(); updateStatus();
   box.querySelectorAll('.msg img:not([data-z])').forEach(i => { i.dataset.z = 1; i.onclick = () => { $('#lightbox img').src = i.src; $('#lightbox').hidden = false; }; });
+}
+function addMsgs(list, first) {
+  const fresh = list.filter(m => m.id > C.last); if (!fresh.length) return;
+  noteMsgs(fresh); C.first ||= fresh[0].id;
+  const box = $('#msgs'), near = first || box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  box.insertAdjacentHTML('beforeend', fresh.map(msgHtml).join(''));
+  wireMsgs(); window.CladLive?.noteSeen(fresh);
   C.last = Math.max(C.last, ...fresh.map(m => m.id));
   if (!first && fresh.some(m => m.author !== 'user') && C.tab !== 'chat') { C.unread += fresh.filter(m => m.author !== 'user').length; renderUnread(); }
   if (fresh.some(m => m.author !== 'user')) clearQueued();
@@ -864,12 +869,47 @@ function addMsgs(list, first) {
   if (!first && fresh.some(m => m.author === 'system' && /built/i.test(m.text))) pollProject();
 }
 $('#lightbox').onclick = () => { $('#lightbox').hidden = true; };
+// ---- older messages (contract 36): the chat opens with the newest ones, scrolling up brings the rest
+const PAGE = 50;
+async function olderChat() {
+  const box = $('#msgs'), slug = C.slug;
+  if (!C.more || C.older || !box.clientHeight || box.scrollTop > 200) return;
+  C.older = true;
+  try {
+    const r = await api(`/api/projects/${slug}/messages?limit=${PAGE}&before=${C.first}`);
+    if (C.slug !== slug) return;
+    const list = r.messages.filter(m => !box.querySelector(`[data-id="${m.id}"]`));      // an open question is there already
+    const anchor = [...box.children].find(el => +el.dataset.id >= C.first), top = anchor?.getBoundingClientRect().top;
+    noteMsgs(r.messages);
+    if (box.scrollHeight > box.clientHeight) window.CladChat?.unstick();      // else it would jump to the newest
+    for (const m of list) {
+      const t = document.createElement('template'); t.innerHTML = msgHtml(m).trim();
+      const el = t.content.firstElementChild; el.dataset.old = 1;
+      box.insertBefore(el, [...box.children].find(x => +x.dataset.id > m.id) || null);
+    }
+    C.more = r.more; if (r.messages.length) C.first = r.messages[0].id;
+    wireMsgs(); window.CladLive?.noteSeen(list);
+    if (anchor) box.scrollTop += anchor.getBoundingClientRect().top - top;       // what was on screen stays there
+  } catch { /* the next scroll tries again */ }
+  finally { C.older = false; }
+  fillChat();
+}
+function fillChat() { const box = $('#msgs'); if (box.scrollHeight <= box.clientHeight) olderChat(); }      // nothing to scroll yet
+let chatTop = 0;
+$('#msgs').addEventListener('scroll', () => { const t = $('#msgs').scrollTop, up = t < chatTop; chatTop = t; if (up) olderChat(); });
+$('#msgs').addEventListener('wheel', e => { if (e.deltaY < 0) olderChat(); }, { passive: true });
 async function pollChat() {
   if (!S.project) return;
   const slug = S.project.slug; let first = false;
-  if (C.slug !== slug) { Object.assign(C, { slug, last: 0, unread: 0 }); C.questions.clear(); C.answers.clear(); $('#msgs').innerHTML = ''; renderUnread(); first = true; }
-  try { const list = await api(`/api/projects/${slug}/messages?after=${C.last}`); if (C.slug === slug) { C.ok = true; addMsgs(list, first || C.last === 0); } }
-  catch { C.ok = false; }
+  if (C.slug !== slug) { Object.assign(C, { slug, last: 0, unread: 0, first: 0, more: false }); C.questions.clear(); C.answers.clear(); $('#msgs').innerHTML = ''; renderUnread(); first = true; }
+  try {
+    const r = await api(`/api/projects/${slug}/messages?${C.last ? `after=${C.last}` : `limit=${PAGE}`}`);
+    if (C.slug === slug) {
+      C.ok = true;
+      if (!r.messages) addMsgs(r, first);
+      else if (!C.last && r.messages.length) { C.first = r.messages[0].id; C.more = r.more; addMsgs([...r.open, ...r.messages], true); fillChat(); }
+    }
+  } catch { C.ok = false; }
   updateStatus();
 }
 let liveTickC = 0;      // with the live event stream (live.js) up, polling is only a slow safety net
@@ -1115,7 +1155,7 @@ function loadAsmGeo(inst) {
   if (AGEO.has(id)) return AGEO.get(id);
   if (key && AGEO.has(key)) { AGEO.set(id, AGEO.get(key)); return AGEO.get(id); }
   const json = () => api(inst.mesh);                       // "~": a spring length that is not built yet has only the JSON stand-in
-  const loading = (String(id).endsWith('~') ? json() : import('./meshload.js').then(m => m.loadMesh(inst.mesh, json))).then(mesh => {
+  const loading = (String(id).endsWith('~') ? json() : import('./meshload.js').then(m => m.loadMesh(inst.mesh, json, inst.mesh_key))).then(mesh => {
     typedMesh(mesh);
     const pos = new THREE.BufferAttribute(mesh.positions, 3), idx = new THREE.BufferAttribute(mesh.indices, 1);
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', pos); geo.setIndex(idx); geo.computeVertexNormals();

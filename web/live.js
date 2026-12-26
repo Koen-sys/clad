@@ -9,6 +9,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 
 const L = { slug: null, es: null, lastEvt: 0, state: null, got: 0, steps: [], seen: new Map(), shownResult: 0, doneT: 0, dismissed: 0, open: false, err: '', since: null, work: null, gone: null, t0: 0 };
 const live = window.CladLive = {
+  noteSeen(list) { list.forEach(m => { if (m.seen_by_claude_at) L.seen.set(m.id, m.seen_by_claude_at); }); decorateChat(); },
   get ok() { return !!L.es && L.es.readyState === 1 && Date.now() - L.lastEvt < 45000; },
   get state() { return L.state; }, paintPill, connect: slug => connect(slug),
   get work() { return $('#cstatus')?.dataset.down ? null : L.work; },      // what the status line says is going on (robotwork.js)
@@ -82,12 +83,9 @@ function setState(s, first) {
   setTimeout(() => window.CladEdits?.live?.(), 0);          // the Edits panel shows per-edit working tags and the stuck notice
 }
 async function fetchSeen() {
-  if (!L.slug) return;
-  try {
-    const list = await A().api(`/api/projects/${L.slug}/messages?after=0`);
-    list.forEach(m => { if (m.seen_by_claude_at) L.seen.set(m.id, m.seen_by_claude_at); });
-    decorateChat();
-  } catch {}
+  const first = A().C.slug === L.slug && A().C.first;      // only what the chat shows; before that, addMsgs reports it
+  if (!L.slug || !first) return;
+  try { live.noteSeen(await A().api(`/api/projects/${L.slug}/messages?after=${first - 1}`)); } catch {}
 }
 
 // watch navigation: follow the open project

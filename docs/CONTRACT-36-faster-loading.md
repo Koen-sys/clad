@@ -27,3 +27,21 @@ Measured on desktop-cnc: JS + CSS 2757 KB (631 KB gzipped), project JSON 180 KB 
 ## Proof
 Bytes and request counts before/after for: start page, desktop-cnc first open, second open. API tests for each point, browser tests for 3 and 4.
 Each test is run at most 20 times.
+
+## As built
+- **Compression** (`server/compress.py`): UI files are gzipped once per file change, with their own ETag (`-gz`). Other
+  answers are gzipped only when they declare a Content-Length and are JSON or text, so streams (event stream, MCP) are never
+  held back. Never under `/api/auth/`, `/api/me/`, `/api/printer`, `/oauth`, `/.well-known/`, `/mcp`.
+- **Kept meshes**: only `mesh.bin?k=<hash of exactly what is served>` is `private, immutable`, for 30 days, with
+  `Vary: Accept-Encoding, Cookie`. The assembly and the part view send the key; the render window does not (it revalidates).
+- **Logout and lost access.** Every request that reaches the server is checked. What a browser was already sent stays in its
+  private cache, for at most 30 days:
+  - After a logout or another login the cookie differs, so the browser does not reuse the copy: it asks, and gets 401 / 404.
+    Logout also sends `Clear-Site-Data: "cache"`, which removes the copies from disk (https and localhost only; over plain
+    http the files stay on disk until they expire, reachable by someone with access to the browser profile).
+  - Access taken away while the same session stays logged in: the app cannot open the project any more (the project answers
+    404), but the exact keyed address would still be served from that browser's cache until it expires. It is only the
+    geometry that user was already shown.
+- **Light list**: `GET /api/projects?light=1`; without it the answer is unchanged.
+- **Chat**: `GET .../messages?limit=N[&before=ID]` answers `{messages, open, more}`; `open` (first page only) are the unanswered
+  questions older than the page, shown above it. Without `limit` the answer is unchanged.

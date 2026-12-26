@@ -420,7 +420,7 @@ function replaceDialog(it) {
 }
 
 async function addToProjectDialog(it) {
-  let projects = []; try { projects = await api('/api/projects'); } catch { /* ignore */ }
+  let projects = []; try { projects = await api('/api/projects?light=1'); } catch { /* ignore */ }
   const d = dialog(`<h2>Add ${esc(it.name)} to a project</h2><form id="atpform" class="libform">
     <label>Project<select name="project" required>${projects.map(p => `<option value="${esc(p.slug)}">${esc(p.name)}</option>`).join('')}</select></label>
     <label>Revision<select name="rev">${it.revisions.map(r => `<option value="${r.rev}">${r.rev}${r.rev === it.rev ? ' (latest)' : ''}</option>`).join('')}</select></label>

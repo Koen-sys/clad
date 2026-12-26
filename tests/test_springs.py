@@ -308,6 +308,11 @@ def test_view_mesh_follows_the_length(service, rig):
         assert abs(max(z) - min(z) - L) < 0.1
         assert got["indices"] == want["indices"] and got["faces"] == want["faces"]
         assert max(abs(a - b) for a, b in zip(got["positions"], want["positions"])) < 1e-4
+    # contract 36: each length has its own content key; only the matching address may be kept by the browser
+    for i, other in (ids, ids[::-1]):
+        u = ii[i]["mesh"].replace("/mesh?", "/mesh.bin?")
+        assert "immutable" in service.get(f"{u}&k={ii[i]['mesh_key']}").headers["cache-control"]
+        assert service.get(f"{u}&k={ii[other]['mesh_key']}").headers["cache-control"] == "private, no-cache"
     block = ii[rig["a"]]["version_id"]
     assert service.get(f"/api/versions/{block}/mesh.bin?length=20").status_code == 400      # not a flexible part
     for i in ids:

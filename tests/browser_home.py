@@ -341,7 +341,7 @@ with sync_playwright() as p:
     check("search text and results stay over two polls", pg.input_value("#hq") == "spa" and pg.evaluate("document.activeElement.id") == "hq" and names(pg) == ["spare"])
     pg.keyboard.press("Escape")
     hits = []
-    pg.on("request", lambda r: r.url.endswith("/api/projects") and hits.append(1))
+    pg.on("request", lambda r: r.url.split("?")[0].endswith("/api/projects") and hits.append(1))
     pg.evaluate("Object.defineProperty(document, 'hidden', { get: () => true, configurable: true })")
     pg.wait_for_timeout(1000)
     hits.clear()

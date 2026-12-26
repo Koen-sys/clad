@@ -38,6 +38,7 @@ BUILD_LIGHTEN_TIMEOUT = 120        # s: the most a heavy build waits for it
 log = logging.getLogger("clad")
 LIN_TOL = 0.05                     # mm (relative to edge size, as in build123d's Shape.mesh)
 ANG_TOL = 0.2                      # rad
+KEEP_S = 30 * 86400               # how long a browser may keep a mesh asked for by its content hash
 
 
 # ------------------------------------------------------------------ format
@@ -174,14 +175,23 @@ def mesh_key(vdir):
         return None
 
 
-def response(vdir, request_headers):
-    """(status, body, headers) for GET mesh.bin. The URL names a version id, and SQLite reuses the id of a deleted
-    newest row and --remesh rewrites sidecars, so browsers must revalidate (no-cache + ETag), never "immutable"."""
+def known_key(vdir):
+    """mesh_key() of a sidecar that exists already, without creating one."""
+    return mesh_key(vdir) if os.path.lexists(Path(vdir) / SIDECAR) else None
+
+
+def response(vdir, request_headers, want=None):
+    """(status, body, headers) for GET mesh.bin. The version id in the URL does not name the content (SQLite reuses the
+    id of a deleted newest row, --remesh rewrites sidecars), so browsers revalidate (no-cache + ETag). Only when the URL
+    also carries the content hash (?k=) of exactly what is served may the answer be kept without asking again. It then
+    varies on the cookie, so after a logout or another login the browser asks the server, which checks access."""
     blob = ensure(vdir).read_bytes()
     key = gzip.GzipFile(fileobj=io.BytesIO(blob)).read(HEADER.size)[8:40].decode("ascii")
     accepts = "gzip" in request_headers.get("accept-encoding", "")
     etag = f'"{key}"' if accepts else f'"{key}-raw"'
     headers = {"ETag": etag, "Cache-Control": "private, no-cache", "Vary": "Accept-Encoding"}
+    if want == key:
+        headers.update({"Cache-Control": f"private, max-age={KEEP_S}, immutable", "Vary": "Accept-Encoding, Cookie"})
     tags = [t.strip().removeprefix("W/") for t in request_headers.get("if-none-match", "").split(",")]
     if etag in tags:
         return 304, b"", headers

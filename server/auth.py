@@ -516,6 +516,7 @@ def logout(request: Request, response: Response):
         with _db() as con:
             con.execute("DELETE FROM sessions WHERE token_hash=?", (_sha(cookie),))
     response.delete_cookie(COOKIE, path="/")
+    response.headers["Clear-Site-Data"] = '"cache"'      # drops kept view meshes (honoured over https and on localhost)
     return {"ok": True}
 
 

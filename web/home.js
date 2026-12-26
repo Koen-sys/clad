@@ -30,7 +30,7 @@ $('.hsearch', home).insertAdjacentHTML('afterbegin', icon('search'));
 const project = slug => H.ps?.find(p => p.slug === slug);
 const partOf = key => { const [s, x] = key.split('/'); const p = project(s); const part = p?.parts.find(y => y.slug === x); return part && { p, part, key }; };
 const current = () => project(H.sel) || H.ps?.[0];
-const hasAsm = p => p.assembly.instances.length > 0 || p.parts.length > 1;
+const hasAsm = p => p.placed > 0 || p.parts.length > 1;
 const openHref = p => `#/${p.slug}${hasAsm(p) ? '/assembly' : ''}`;
 const openLabel = p => hasAsm(p) ? 'Open assembly' : p.parts.length ? 'Open part' : 'Open project';
 
@@ -38,7 +38,7 @@ async function load(force) {
   if (home.hidden || (document.hidden && !force) || (H.busy && !force)) return;
   const seq = ++H.seq; H.busy = true;
   try {
-    const ps = await api('/api/projects');
+    const ps = await api('/api/projects?light=1');
     if (seq !== H.seq) return;                       // an older answer must not undo a newer one
     H.ps = ps.sort((a, b) => (b.last_activity || 0) - (a.last_activity || 0));
     render();
@@ -139,7 +139,7 @@ const emptyHtml = (title, text, buttons = '') => `<div class="hempty" data-key="
 function headHtml(p) {
   const f = (kind, value, label) => H.edit?.kind === kind && H.edit.slug === p.slug ? editInput(H.edit.value, label) : null;
   const pen = (kind, what) => `<button type="button" class="ib pen" data-edit="${kind}" title="${what}" aria-label="${what}">${icon('pencil')}</button>`;
-  const placed = p.assembly.instances.length, open = p.comments.open || 0;
+  const placed = p.placed, open = p.comments.open || 0;
   const name = f('name', p.name, 'Project name'), desc = f('desc', p.description, 'Description');
   // a description sits above the button; the quiet "Add a description" below it, so it leaves no hole while hidden
   const about = `<div class="pdesc" data-key="about">${desc || (p.description ? `<span>${esc(p.description)}</span>${pen('desc', 'Edit description')}`

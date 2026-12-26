@@ -23,9 +23,12 @@ export function decodeMesh(buf) {
 }
 
 // url: the JSON route (/api/versions/{id}/mesh, springs add ?length=); fallback() loads it when anything about the binary one fails.
-export async function loadMesh(url, fallback) {
+// key: the content hash (mesh_key). With it the server lets the browser keep the answer (f: the format decoded here).
+export async function loadMesh(url, fallback, key) {
   try {
-    const r = await fetch(url.replace(/\/mesh(?=\?|$)/, '/mesh.bin'));
+    let bin = url.replace(/\/mesh(?=\?|$)/, '/mesh.bin');
+    if (key) bin += `${bin.includes('?') ? '&' : '?'}k=${key}&f=2`;
+    const r = await fetch(bin);
     if (!r.ok) throw new Error(`mesh.bin: ${r.status}`);
     return decodeMesh(await r.arrayBuffer());
   } catch (e) {
