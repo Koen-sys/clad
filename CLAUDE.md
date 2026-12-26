@@ -125,6 +125,7 @@ The UI shows whether I'm connected (every `clad` call is a heartbeat; `clad wait
    Answer with `clad say <project> "..."`. After a build the server posts "vN built: ..." in the chat itself and the open viewers load the new version with a "What changed" diff.
 5. For exact numbers use `clad measure <project> face:6 face:9` (distance, closest points, angle),
    `clad measure <project> face:5` (area, radius/diameter, ...), `point:x,y,z@face:3`, `edge:7`, `vertex:2`.
+   Two holes (bore faces or rim circles) also give the center distance (axis to axis); `distance` stays the closest one.
    Indices are the same as in the selections of comments and messages. Measure before guessing dimensions.
    Don't ask the user what you can measure or look up.
    From pictures, infer the shape and rough dimensions, state your assumptions and build a simple working version first.

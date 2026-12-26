@@ -58,7 +58,7 @@ THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 100000);
 camera.up.set(0, 0, 1);
 const controls = new Nav(camera, canvas, $('#viewport'), {
-  active: () => S.view === 'part' || S.view === 'asm',
+  active: () => !$('#proj').hidden && (S.view === 'part' || S.view === 'asm'),
   surfacePoint: ev => surfaceHit(ev),
   pivotPoint: ev => { const p = !S.mesh && S.view !== 'asm' ? null : pickMeasure(ev); if (!p?.point) return null; const v = new THREE.Vector3(...p.point); const r = p.inst && instRec(p.inst); if (r) v.add(r.ofs); return v; },
   leftBusy: ev => S.view === 'asm' && !printlist.on && !!hitInstance(ev) || section.busy() || (asmMove?.busy() ?? false),
@@ -378,7 +378,7 @@ const profile = createSectionProfile({ THREE, scene, camera, canvas, lineMateria
   isOn: () => S.section.on && (S.view === 'part' || S.view === 'asm'), dragging: () => section.dragging() || (asmMove?.dragging() ?? false), getDiag: () => diag, targets: shownMeshes });
 
 // lasso selection (lasso.js)
-const lasso = createLasso({ canvas, viewport: $('#viewport'), view: () => printlist.on ? '' : S.view, mode: () => S.mode, navMode: () => controls.mode, measuring: () => S.measure,
+const lasso = createLasso({ canvas, viewport: $('#viewport'), view: () => $('#proj').hidden || printlist.on ? '' : S.view, mode: () => S.mode, navMode: () => controls.mode, measuring: () => S.measure,
   gizmoBusy: () => section.busy() || (asmMove?.busy() ?? false), hitInstance: ev => hitInstance(ev), toast: m => toast(m, true),
   started: () => { cancelAnimationFrame(hoverRaf); S.hover = null; $('#tip').hidden = true; profile.clearHover(); controls.anim = null; paint(); },
   finish: (poly, shift) => lassoSelect(poly, shift) });
@@ -417,7 +417,8 @@ addEventListener('keydown', ev => {
   $('#lightbox').hidden = true;
 }, true);
 addEventListener('keydown', ev => {
-  if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || ev.ctrlKey || ev.metaKey || ev.altKey || S.view === 'home') return;
+  // #proj is hidden on the start, library and account pages, where S.view may still say 'part' or 'asm'
+  if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || ev.ctrlKey || ev.metaKey || ev.altKey || $('#proj').hidden) return;
   const k = ev.key.toLowerCase();
   if (k === '1') setMode('face'); else if (k === '2' || k === 'e') setMode('edge'); else if (k === '3' || k === 'v') setMode('vertex');
   else if (k === '4' || k === 'p') setMode('point'); else if (k === '5') setMode('part'); else if (k === 's') $('#secbtn').click();
@@ -1021,12 +1022,15 @@ async function measureClick(p) {
   let d, pa, pb, delta, angle = null, par = null, exact = !!r && r.distance != null;
   if (exact) { d = r.distance; pa = r.point_a; pb = r.point_b; delta = r.delta; angle = r.angle_deg; par = r.parallel; }
   else { pa = ptOf(a); pb = ptOf(b); if (!pa || !pb) return showPanel('Measure failed', '', ''); delta = pb.map((v, k) => v - pa[k]); d = Math.hypot(...delta); }
+  const near = d, cc = exact && r.center_distance != null;          // two holes: centre to centre, the end dots move onto the centres
+  if (cc) { d = r.center_distance; pa = r.center_a; pb = r.center_b; delta = r.center_delta; if (r.axis_angle_deg >= 0.1) angle = r.axis_angle_deg; M.cur.splice(0).forEach(disposeDraw); }
   M.cur.push(dimLine(pa, pb, (exact ? '' : '≈ ') + fmt(d) + ' mm'));
-  const rows = [['Distance', fmt(d, 2) + ' mm' + (exact ? '' : ' (approx)')], ['ΔX', fmt(delta[0], 2)], ['ΔY', fmt(delta[1], 2)], ['ΔZ', fmt(delta[2], 2)]];
+  const rows = [[cc ? 'Center distance' : 'Distance', fmt(d, 2) + ' mm' + (exact ? '' : ' (approx)')], ['ΔX', fmt(delta[0], 2)], ['ΔY', fmt(delta[1], 2)], ['ΔZ', fmt(delta[2], 2)]];
+  if (cc) rows.push(['Closest distance', fmt(near, 2) + ' mm']);
   if (angle != null) rows.push(['Angle', fmt(angle, 1) + '°']);
   if (par != null) rows.push(['Parallel', par ? 'yes' : 'no']);
   showPanel(`${pname(a)} ↔ ${pname(b)}`, kvHtml(rows) + (exact ? '' : '<div class="mute">approx: point to point, server measure unavailable</div>'),
-    `Distance ${pname(a)} ↔ ${pname(b)}: ${d.toFixed(2)} mm${exact ? '' : ' (approx)'}${angle != null ? `, angle ${fmt(angle, 1)}°` : ''}`);
+    `${cc ? 'Center distance' : 'Distance'} ${pname(a)} ↔ ${pname(b)}: ${d.toFixed(2)} mm${exact ? '' : ' (approx)'}${angle != null ? `, angle ${fmt(angle, 1)}°` : ''}`);
 }
 
 // poll for new versions (Claude builds), imports, plate changes and comment changes
@@ -1290,7 +1294,7 @@ const asmMenu = createAsmMenu({ instOf: id => instOf(id), open: id => openInst(i
 const openInst = id => { const i = instOf(id); if (i) navigate(`#/${S.project.slug}/part/${i.part}`); };
 function renderXform() {}      // the transform panel was removed: move instances with the triad (T / right-click)
 const asmMove = createAsmMove({ scene, camera, canvas, nav: controls,
-  active: () => S.view === 'asm' && !printlist.on, measuring: () => S.measure, sectionBusy: () => section.busy(),
+  active: () => !$('#proj').hidden && S.view === 'asm' && !printlist.on, measuring: () => S.measure, sectionBusy: () => section.busy(),
   hitInstance: ev => hitInstance(ev), instOf: id => instOf(id), rec: id => instRec(id), selected: () => S.selInst,
   selectInst: (id, p) => selectInst(id, p), patch: (id, body) => patchInst(id, body), menu: (x, y, inst) => openMenu(x, y, inst == null ? [] : [inst], true), closeMenu: () => asmMenu.close(), toast: (m, err) => toast(m, err !== false),
   hasMates: () => true, freeInfo: id => api(`/api/projects/${S.project.slug}/mates/free?instance=${id}`),

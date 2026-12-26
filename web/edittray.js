@@ -153,7 +153,7 @@ tray.addEventListener('dragover', e => { if ([...(e.dataTransfer?.types || [])].
 tray.addEventListener('drop', e => { const im = [...e.dataTransfer.files].filter(f => f.type.startsWith('image/')); if (im.length) { e.preventDefault(); e.stopPropagation(); addFiles(im); } });
 // Esc cancels while the focus is in the tray or nowhere in particular (not while typing a reply or a new comment)
 document.addEventListener('keydown', e => {
-  if (e.key !== 'Escape' || T.id == null || tray.hidden) return;
+  if (e.key !== 'Escape' || T.id == null || tray.hidden || $('#proj').hidden) return;
   const a = document.activeElement;
   if (tray.contains(a) || !a || a === document.body || !/INPUT|TEXTAREA|SELECT/.test(a.tagName)) { e.preventDefault(); e.stopImmediatePropagation(); close(); }
 }, true);
