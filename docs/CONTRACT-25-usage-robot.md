@@ -24,7 +24,8 @@ Times are epoch seconds. Other window keys can occur (`spend_limit`); any window
   antenna with a light, two small hands gripping the edge. Charming and readable at small size, not generic clip art.
 - **Idle**: it stands behind the composer's top edge, at the right, over the `#cstatus` row: only the antenna, eyes and hands show.
   It must not cover messages, the status text (give the text room on the right, ellipsis if long), the "New messages" pill, attached
-  image thumbnails or the Send button. It blinks and glances around now and then.
+  image thumbnails or the Send button. It blinks and glances around now and then. While the
+  Designer is not connected it lies on the ledge instead (CONTRACT-31).
 - **Hover, keyboard focus, or tap**: it jumps up with a springy overshoot (squash and stretch, arms up, a small landing bounce), now showing its body, and the
   bubble pops out above it. Leaving closes it after a short grace period, so the pointer can move onto the bubble. No flicker when the
   robot moves away from under the pointer: the hover target is a fixed hit area. Esc closes; a tap outside closes.

@@ -7,11 +7,13 @@ const $$ = s => [...document.querySelectorAll(s)];
 const A = () => window.CladApp;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-const L = { slug: null, es: null, lastEvt: 0, state: null, got: 0, steps: [], seen: new Map(), shownResult: 0, doneT: 0, dismissed: 0, open: false, err: '', since: null, work: null };
+const L = { slug: null, es: null, lastEvt: 0, state: null, got: 0, steps: [], seen: new Map(), shownResult: 0, doneT: 0, dismissed: 0, open: false, err: '', since: null, work: null, gone: null, t0: 0 };
 const live = window.CladLive = {
   get ok() { return !!L.es && L.es.readyState === 1 && Date.now() - L.lastEvt < 45000; },
   get state() { return L.state; }, paintPill, connect: slug => connect(slug),
   get work() { return $('#cstatus')?.dataset.down ? null : L.work; },      // what the status line says is going on (robotwork.js)
+  // is the Designer away (the #cwarn box)? null while that is not known (robotdead.js)
+  get gone() { return $('#cstatus')?.dataset.down || L.slug !== A()?.S.project?.slug ? null : L.gone; },
 };
 
 // ---------------------------------------------------------------- DOM
@@ -38,7 +40,7 @@ const clock = t => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', 
 // ---------------------------------------------------------------- connection
 function connect(slug) {
   if (L.es) { L.es.close(); L.es = null; }
-  Object.assign(L, { slug, state: null, steps: [], seen: new Map(), lastEvt: 0, shownResult: 0, dismissed: 0, open: false, since: null });
+  Object.assign(L, { slug, state: null, steps: [], seen: new Map(), lastEvt: 0, shownResult: 0, dismissed: 0, open: false, since: null, t0: Date.now() });
   render();
   if (!slug) return;
   const es = new EventSource(`/api/projects/${encodeURIComponent(slug)}/events`);
@@ -212,25 +214,28 @@ function paintPill() {
   } else if (isWork(s)) {
     cls = 'work'; label = 'Designer: working'; status = `The Designer is working: ${s.step || '…'}`;
   } else if (s?.state === 'listening' || p?.waiting) {
-    cls = 'on'; label = 'Designer: listening'; status = 'The Designer is listening';
+    cls = 'on'; label = 'Designer: listening'; status = '';
   } else if (on) {
     cls = 'on'; label = 'Designer connected';
-    status = p?.activity && p.activity_project === S.project.slug ? `The Designer is working: ${p.activity}` : 'The Designer is connected';
-  } else { cls = 'off'; label = 'Designer: not connected'; status = 'The Designer is not connected: messages will wait'; }
+    status = p?.activity && p.activity_project === S.project.slug ? `The Designer is working: ${p.activity}` : '';
+  } else { cls = 'off'; label = 'Designer: not connected'; status = ''; }   // the #cwarn box says it
   if (!isWork(s) && document.querySelector('#msgs .qcard.open')) status = 'The Designer asked a question';
-  pill.className = `pill ${cls}`; pill.title = status;
+  pill.className = `pill ${cls}`; pill.title = status || label;
   if (pill.lastElementChild.textContent !== label) pill.lastElementChild.textContent = label;
   if (cs && !cs.dataset.down) { cs.dataset.st = cls; if (cs.textContent !== status) cs.textContent = status; }
   const work = cls === 'build' ? { slug: S.project.slug, building: true, stage: s.stage }
     : status.startsWith('The Designer is working') ? { slug: S.project.slug } : null;
-  if (JSON.stringify(work) !== JSON.stringify(L.work)) { L.work = work; dispatchEvent(new Event('clad-work')); }
+  // not said before the live state and, on a host project, the presence poll have answered (or 6 s without them)
+  const known = !cs?.dataset.down && L.slug === S.project.slug && (Date.now() - L.t0 > 6000 || (!!s && (!S.project.host || !!S.pres)));
+  const gone = known ? !on && !isWork(s) : null;
   const warn = $('#cwarn');
   if (warn) {
     const admin = window.CladAccount?.user?.is_admin && S.project.host;
     const html = `The Designer isn't connected. Your message will wait until it is. <a href="#/settings">Connect it in Settings</a>${admin ? ', or open Claude Code on this server (<code>clad wait</code>)' : ''}.`;
     if (warn.dataset.h !== html) { warn.dataset.h = html; warn.innerHTML = html; }
-    warn.hidden = on || isWork(s);
+    warn.hidden = gone !== true;
   }
+  if (JSON.stringify([work, gone]) !== JSON.stringify([L.work, L.gone])) { L.work = work; L.gone = gone; dispatchEvent(new Event('clad-work')); }
 }
 live.connected = connected;
 

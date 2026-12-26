@@ -385,10 +385,11 @@ export function setupWork(root, tab, bot, isOpen) {
   window.CladRobot = {                                       // for tests and for looking at one scene
     scenes: Object.keys(SCENES),
     scene(id) { forced = id || null; if (id) enter(id); else { rest(); sync(); } },
-    get now() { return { phase, scene }; },
+    get now() { return { phase: (phase === 'rest' && root.dataset.dead) || phase, scene }; },   // 'fall', 'dead': robotdead.js
   };
   return {
     sync,
+    busy: () => phase !== 'rest',
     opened(on) { if (on && scene) job.textContent = saying = pick(SAYS[scene]); },
     says: () => (phase !== 'work' ? '' : window.CladLive?.work?.building ? ' Building.' : ' Working.'),
   };

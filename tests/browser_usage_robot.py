@@ -1,4 +1,5 @@
-"""Browser checks for the usage limit robot (contract 25). Needs Playwright; starts its own test server (the project venv) on
+"""Browser checks for the usage limit robot (contract 25), playing dead (contract 31), and the chat's status line and
+long messages. The Designer's presence is faked per page (`pg.designer["on"]`). Needs Playwright; starts its own test server (the project venv) on
 127.0.0.1:8857 with temporary data and its own usage JSON file.
 
     CLAD_PW_PYTHON=... CLAD_BROWSERS=... tests/pw.sh tests/browser_usage_robot.py
@@ -65,6 +66,22 @@ GEOM = """() => { const r = s => { const e = document.querySelector(s); if (!e |
     ell: getComputedStyle(cs).textOverflow, cut: cs.scrollWidth > cs.clientWidth} }"""
 
 
+# every value of the robot's data-dead, and whether the warning box was ever shown, from the start of the page
+SEEN = """window.__dead = []; window.__warned = false;
+new MutationObserver(ms => ms.forEach(m => { if (m.target.id === 'robo' && m.attributeName === 'data-dead') { const v = m.target.dataset.dead; if (v || window.__dead.length) window.__dead.push(v); }
+  if (m.target.id === 'cwarn' && !m.target.hidden) window.__warned = true; }))
+  .observe(document, {subtree: true, attributes: true, attributeFilter: ['data-dead', 'hidden']});"""
+DEAD = """() => { const r = s => { const e = document.querySelector(s); if (!e || !e.getClientRects().length) return null;
+    const b = e.getBoundingClientRect(); return {l: b.left, t: b.top, r: b.right, b: b.bottom, w: b.width, h: b.height}; };
+  const cs = document.querySelector('#cstatus'), rg = document.createRange(); rg.selectNodeContents(cs);
+  const seen = s => getComputedStyle(document.querySelector(s)).visibility !== 'hidden';
+  return {rd: r('.rd'), body: r('.rd-body'), status: r('#cstatus'), warn: r('#cwarn'), msgs: r('#msgs'), send: r('#msend'),
+    pill: r('#newpill'), thumb: r('#chatimgs .thumb'), bubble: r('#robo-bubble'), textRight: rg.getBoundingClientRect().right,
+    text: cs.textContent, dot: getComputedStyle(cs, '::before').content, standing: seen('.rb-bot') || seen('.rb-hands'),
+    lit: ['.rd-light', '.rd-awake', '.rd .charge', '.rd-peek'].map(s => getComputedStyle(document.querySelector(s)).opacity),
+    gap: (m => m.scrollHeight - m.scrollTop - m.clientHeight)(document.querySelector('#msgs'))} }"""
+
+
 def overlap(a, b):
     return bool(a and b) and a["l"] < b["r"] and b["l"] < a["r"] and a["t"] < b["b"] and b["t"] < a["b"]
 
@@ -93,9 +110,13 @@ try:
         b = p.chromium.launch(args=["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
         calls = []
 
-        def page(w=1300, h=800, **kw):
+        def page(w=1300, h=800, connected=True, **kw):
             ctx = b.new_context(viewport={"width": w, "height": h}, color_scheme="dark", **kw)
             pg = ctx.new_page()
+            pg.designer = st = {"on": connected}
+            pg.route("**/api/presence", lambda r: r.fulfill(json={"connected": st["on"], "waiting": st["on"], "activity": None,
+                                                                 "last_seen": None, "seconds_ago": None}))
+            pg.add_init_script(SEEN)
             pg.on("pageerror", lambda e: errors.append("pageerror " + str(e)))
             pg.on("console", lambda m: errors.append(m.text) if m.type == "error" and "status of 401" not in m.text else None)
             pg.on("request", lambda r: calls.append(r.url) if "/api/claude/limits" in r.url else None)
@@ -112,6 +133,9 @@ try:
         geom = lambda pg: pg.evaluate(GEOM)
         expanded = lambda pg: pg.get_attribute("#robo-btn", "aria-expanded") == "true"
         text = lambda pg: pg.inner_text("#robo-bubble")
+        dead = lambda pg: pg.evaluate(DEAD)
+        phase = lambda pg, name: pg.wait_for_function(f"window.CladRobot.now.phase === '{name}'", timeout=15000)
+        status = lambda pg: pg.text_content("#cstatus")
 
         def away(pg):
             pg.mouse.move(400, 300)
@@ -140,6 +164,9 @@ try:
             g = geom(pg)
             tag = f"{w}x{h}"
             top = g["bot"]["t"]
+            check(f"{tag} listening: empty status line, no dot, the row stays for the robot",
+                  status(pg) == "" and pg.evaluate("getComputedStyle(document.querySelector('#cstatus'), '::before').content") == "none"
+                  and 33 <= g["status"]["h"] <= 36, [status(pg), g["status"]])
             check(f"{tag} idle: only the head shows, inside the status row", top >= g["status"]["t"] - 2.5 and g["bot"]["b"] - g["stage"]["b"] > 35, g)
             check(f"{tag} idle: no messages covered", top >= g["msgs"]["b"] - 1, g)
             check(f"{tag} idle: status text ends before the robot", g["textRight"] <= g["hands"]["l"] and g["ell"] == "ellipsis", g)
@@ -233,6 +260,11 @@ try:
             time.sleep(2.2)
             check(f"{mood}: open shows both numbers", f"{five}% used" in text(pg) and f"{week}% used" in text(pg), text(pg))
             shot(pg, f"open-{mood}")
+            away(pg)
+            pg.designer["on"] = False
+            phase(pg, "dead")
+            d = dead(pg)
+            check(f"{mood}: plays dead with every light out", not d["standing"] and set(d["lit"]) == {"0"}, d)
             pg.context.close()
 
         # ---- stale and reset
@@ -286,29 +318,162 @@ try:
               running == 0 and g["bot"]["b"] <= g["stage"]["b"] + 1 and pg.is_visible("#robo-bubble"), [running, g["bot"]])
         pg.context.close()
 
-        # ---- connected: no warning box, the robot stands on the composer itself
+        # ---- connected: no warning box, the robot stands on the composer itself; never dead, not even for a moment
         pg = page()
         load(pg)
-        pg.route("**/api/presence", lambda r: r.fulfill(json={"connected": True, "waiting": True, "last_seen": time.time(), "seconds_ago": 0, "activity": None}))
-        pg.wait_for_function("document.querySelector('#cwarn').hidden", timeout=15000)
         away(pg)
         g = geom(pg)
         check("connected: ledge is the composer's top edge", abs(g["robo"]["t"] - g["comp"]["t"]) <= 1, g)
+        seen = pg.evaluate("[window.__dead, window.__warned]")
+        check("connected on load: never dead, the warning never shown", seen == [[], False], seen)
+        pg.evaluate("""() => { const f = window.fetch; window.fetch = (u, o) => String(u).includes('/api/presence')
+            ? Promise.resolve(new Response('{"connected":true,"waiting":false}', {headers: {'Content-Type': 'application/json'}})) : f(u, o); }""")
+        time.sleep(5.5)
+        check("connected (not waiting): empty status line", status(pg) == "" and pg.get_attribute("#pill", "title") == "Designer connected",
+              [status(pg), pg.get_attribute("#pill", "title")])
         shot(pg, "idle-window-connected", crop=False)
         pg.context.close()
 
-        # ---- not connected: the warning box sits between the status row and the composer
-        pg = page(device_scale_factor=3)
+        # ---- not connected: the robot plays dead on the warning box
+        for w, h in ((1300, 800), (900, 600)):
+            tag = f"{w}x{h}"
+            pg = page(w, h, connected=False, device_scale_factor=3)
+            load(pg)
+            phase(pg, "dead")
+            away(pg)
+            d = dead(pg)
+            check(f"{tag} away on load: lies there at once, no fall", pg.evaluate("window.__dead") == ["dead"], pg.evaluate("window.__dead"))
+            check(f"{tag} dead: empty status line and no dot, the warning says it",
+                  d["text"] == "" and d["dot"] == "none" and d["warn"] and "isn't connected" in pg.inner_text("#cwarn"), d)
+            check(f"{tag} dead: whole body on the ledge, the peeking robot gone, lights out",
+                  not d["standing"] and set(d["lit"]) == {"0"} and d["body"]["t"] >= d["rd"]["t"] - .5 and d["body"]["l"] >= d["rd"]["l"] - .5
+                  and d["body"]["r"] <= d["rd"]["r"] + .5 and abs(d["rd"]["b"] - d["warn"]["t"]) <= 1, d)
+            check(f"{tag} dead: row at most 60 px, nothing over the messages, warning or Send, chat at the bottom",
+                  34 < d["status"]["h"] <= 60 and d["rd"]["t"] >= d["msgs"]["b"] - 1 and d["rd"]["t"] >= d["status"]["t"] - 1
+                  and not overlap(d["rd"], d["warn"]) and not overlap(d["rd"], d["send"]) and d["gap"] < 2, d)
+            pg.locator("#right").screenshot(path=str(OUT / f"dead-window-{tag}.png"))
+            g = geom(pg)
+            pg.screenshot(path=str(OUT / f"dead-close-{tag}.png"),
+                          clip={"x": d["rd"]["l"] - 14, "y": d["rd"]["t"] - 12, "width": d["rd"]["w"] + 26, "height": d["rd"]["h"] + 40})
+            pg.evaluate("document.querySelector('#newpill').hidden = false")
+            pg.set_input_files("#chatimgs input[type=file]", files=[{"name": "a.png", "mimeType": "image/png", "buffer": (ROOT / "web/favicon.png").read_bytes()}])
+            time.sleep(1.2)
+            pg.evaluate("document.querySelector('#cstatus').textContent = 'The Designer asked a question'")
+            d = dead(pg)
+            check(f"{tag} dead: clear of the pill, the thumbnail and a status text",
+                  d["pill"] and d["thumb"] and not any(overlap(d["rd"], d[y]) for y in ("pill", "thumb")) and d["textRight"] <= d["body"]["l"], d)
+            pg.hover("#robo-btn")
+            time.sleep(1)
+            d, t = dead(pg), text(pg)
+            line = pg.inner_text(".rb-line")
+            check(f"{tag} dead hover: opens and stays down, with its own line and the numbers",
+                  expanded(pg) and pg.evaluate("window.CladRobot.now.phase") == "dead" and not d["standing"]
+                  and any(x in line for x in ("Shh", "Playing dead", "poke", "No Designer")) and "10% used" in t and "19% used" in t, [line, t])
+            check(f"{tag} dead hover: bubble above the robot and inside the window",
+                  d["bubble"]["b"] <= d["body"]["t"] + 4 and d["bubble"]["t"] >= 0 and d["bubble"]["r"] <= w, d)
+            check(f"{tag} dead: aria label says so", pg.get_attribute("#robo-btn", "aria-label").endswith("The Designer is not connected."),
+                  pg.get_attribute("#robo-btn", "aria-label"))
+            pg.locator("#right").screenshot(path=str(OUT / f"dead-bubble-{tag}.png"))
+            bx = d["bubble"]
+            pg.mouse.move((d["body"]["l"] + d["body"]["r"]) / 2, d["body"]["t"] + 6, steps=4)
+            pg.mouse.move((bx["l"] + bx["r"]) / 2, bx["b"] - 20, steps=12)
+            time.sleep(0.8)
+            check(f"{tag} dead hover: the pointer gets onto the bubble", expanded(pg), "")
+            away(pg)
+            check(f"{tag} dead: bubble closes again", not expanded(pg), "")
+            # peek: one eye, now and then
+            peek = pg.evaluate("""() => { const e = ['.rd-peek', '.rd-shut'].map(s => document.querySelector(s)), a = e.map(x => x.getAnimations()[0]);
+                if (a.some(x => !x)) return null; a.forEach(x => { x.pause(); x.currentTime = 3000 + 9200; });
+                return [a[0].effect.getTiming().duration, ...e.map(x => getComputedStyle(x).opacity)]; }""")
+            check(f"{tag} dead: peeks with one eye every 10 s", peek == [10000, "1", "0"], peek)
+            pg.screenshot(path=str(OUT / f"dead-peek-{tag}.png"),
+                          clip={"x": d["rd"]["l"] - 14, "y": d["rd"]["t"] - 12, "width": d["rd"]["w"] + 26, "height": d["rd"]["h"] + 40})
+            # revive and fall again
+            pg.designer["on"] = True
+            phase(pg, "rest")
+            time.sleep(1)
+            g = geom(pg)
+            check(f"{tag} reconnected: springs back up, row low again",
+                  g["status"]["h"] < 40 and not pg.is_visible(".rd") and pg.is_visible("#robo-btn") and g["bot"]["t"] >= g["status"]["t"] - 2.5
+                  and not pg.evaluate("document.querySelector('#robo').classList.contains('revive')"), g)
+            pg.evaluate("window.__dead = []")
+            pg.designer["on"] = False
+            phase(pg, "fall")
+            pg.evaluate("""() => { window.__a = document.querySelector('#robo').getAnimations({subtree: true}); __a.forEach(a => { a.pause(); a.currentTime = 700; }); }""")
+            time.sleep(0.3)
+            pg.locator("#right").screenshot(path=str(OUT / f"dead-midfall-{tag}.png"))
+            d = dead(pg)
+            check(f"{tag} mid-fall: kept under the messages", d["rd"]["t"] >= d["msgs"]["b"] - 1, d)
+            pg.evaluate("window.__a.forEach(a => a.play())")
+            phase(pg, "dead")
+            check(f"{tag} goes away while watching: falls, then lies", pg.evaluate("window.__dead") == ["fall", "dead"], pg.evaluate("window.__dead"))
+            pg.context.close()
+
+        # ---- another project while away: it just lies there; chat unavailable: not dead, and the text goes again
+        api("/api/projects", {"name": "Second Demo"})
+        pg = page(connected=False)
         load(pg)
-        pg.route("**/api/presence", lambda r: r.fulfill(json={"connected": False, "waiting": False, "last_seen": None, "seconds_ago": None, "activity": None}))
-        pg.wait_for_function("!document.querySelector('#cwarn').hidden", timeout=15000)
-        away(pg)
-        g = geom(pg)
-        warn = pg.evaluate("(() => { const b = document.querySelector('#cwarn').getBoundingClientRect(); return [b.top, b.left] })()")
-        check("warning shown: robot peeks over it, not over its text", abs(g["robo"]["t"] - warn[0]) <= 1 and g["hands"]["b"] <= warn[0] + 7
-              and g["bot"]["t"] >= g["status"]["t"] - 2.5 and g["textRight"] <= g["hands"]["l"], [g, warn])
-        head(pg, "idle-warning")
+        phase(pg, "dead")
+        pg.evaluate("window.__dead = []; location.hash = '#/second-demo'")
+        pg.wait_for_function("window.CLAD.S.project?.slug === 'second-demo' && window.__dead.includes('dead')", timeout=15000)
+        time.sleep(1.5)
+        seen = pg.evaluate("window.__dead")
+        check("project switch while away: lies there without a fall", "fall" not in seen and seen[-1] == "dead", seen)
+        n = len(errors)
+        pg.route("**/messages?after=*", lambda r: r.fulfill(status=500, body="no"))
+        pg.wait_for_function("document.querySelector('#cstatus').textContent === 'Chat is unavailable right now'", timeout=40000)
+        time.sleep(1.5)
+        check("chat unavailable: not dead, no warning box",
+              pg.evaluate("window.CladRobot.now.phase") == "rest" and not pg.is_visible("#cwarn") and not pg.is_visible(".rd"), "")
+        pg.unroute("**/messages?after=*")
+        pg.wait_for_function("document.querySelector('#cstatus').textContent === ''", timeout=40000)
+        phase(pg, "dead")
+        check("chat back: the line is empty again and it lies down", status(pg) == "" and pg.is_visible("#cwarn"), status(pg))
+        del errors[n:]
         pg.context.close()
+
+        # ---- reduced motion: lies there, or stands, without any movement
+        pg = page(reduced_motion="reduce")
+        load(pg)
+        pg.evaluate("window.__dead = []")
+        pg.designer["on"] = False
+        phase(pg, "dead")
+        time.sleep(0.5)
+        n = pg.evaluate("document.querySelector('#robo').getAnimations({subtree: true}).length")
+        check("reduced motion: dead at once, nothing moves", n == 0 and pg.evaluate("window.__dead") == ["dead"] and pg.is_visible(".rd"),
+              [n, pg.evaluate("window.__dead")])
+        pg.context.close()
+
+        # ---- long messages: shown in full, and the chat still follows
+        long = "A long answer from the Designer. " * 40 + "\n\n" + "x" * 300 + "\nThe last line."
+        api("/api/projects/robot-demo/messages", {"text": long, "author": "claude"})
+        for w, h in ((1300, 800), (900, 600)):
+            tag = f"{w}x{h}"
+            pg = page(w, h, device_scale_factor=2)
+            load(pg)
+            m = pg.evaluate("""() => { const box = document.querySelector('#msgs'), t = [...box.querySelectorAll('.msg .mt')].pop();
+                return {full: t.scrollHeight <= t.clientHeight + 1, h: t.clientHeight, more: box.querySelectorAll('.more, .clamp').length,
+                  wide: box.scrollWidth - box.clientWidth, tw: t.scrollWidth - t.clientWidth, gap: box.scrollHeight - box.scrollTop - box.clientHeight}; }""")
+            check(f"{tag} long message: all of it, no button, no sideways scrolling, at the bottom",
+                  m["full"] and m["h"] > 300 and not m["more"] and m["wide"] <= 0 and m["tw"] <= 0 and m["gap"] < 2, m)
+            if w == 1300:
+                box = pg.evaluate("[...document.querySelectorAll('#msgs .msg')].pop().offsetHeight")
+                pg.set_viewport_size({"width": w, "height": int(box) + 420})
+                time.sleep(1)
+                pg.locator("#right").screenshot(path=str(OUT / "long-message.png"))
+                pg.set_viewport_size({"width": w, "height": h})
+                time.sleep(1)
+            pg.evaluate("[...document.querySelectorAll('#msgs .msg .mt')].pop().append('\\nmore'.repeat(12))")
+            time.sleep(1.2)
+            gap = pg.evaluate("(m => m.scrollHeight - m.scrollTop - m.clientHeight)(document.querySelector('#msgs'))")
+            check(f"{tag} long message: follows one that grows", gap < 2, gap)
+            pg.evaluate("document.querySelector('#msgs').scrollTop = 0")
+            time.sleep(0.8)
+            api("/api/projects/robot-demo/messages", {"text": long, "author": "claude"})
+            pg.wait_for_selector("#newpill", state="visible", timeout=30000)
+            top = pg.evaluate("document.querySelector('#msgs').scrollTop")
+            check(f"{tag} scrolled up: stays there, the New messages pill shows", top == 0, top)
+            pg.context.close()
 
         # ---- unavailable
         usage.unlink()
@@ -318,6 +483,13 @@ try:
         check("no usage file: no robot, status row as before",
               not pg.is_visible("#robo-btn") and not pg.evaluate("document.querySelector('#tab-chat').classList.contains('hasrobot')")
               and geom(pg)["robo"] is None, "")
+        row = lambda: pg.evaluate("document.querySelector('#cstatus').getBoundingClientRect().height")
+        check("without the robot, connected: the empty row takes no space", row() == 0, row())
+        pg.context.close()
+        pg = page(connected=False)
+        load(pg, shown=False)
+        pg.wait_for_selector("#cwarn", state="visible")
+        check("without the robot, not connected: no row, the warning box says it", row() == 0 and status(pg) == "", [row(), status(pg)])
         pg.context.close()
 
         # ---- not a host project, and a user who is no admin: hidden, no polling

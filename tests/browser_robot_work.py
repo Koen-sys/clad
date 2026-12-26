@@ -124,10 +124,13 @@ try:
     with sync_playwright() as p:
         b = p.chromium.launch(args=["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
 
-        def page(w=1300, h=800, clock=False, **kw):
+        def page(w=1300, h=800, clock=False, connected=True, **kw):
             ctx = b.new_context(viewport={"width": w, "height": h}, color_scheme="dark", **kw)
             pg = ctx.new_page()
             pg.set_default_timeout(60000)
+            # the Designer's presence is faked: connected, or away (the robot then plays dead, contract 31)
+            pg.route("**/api/presence", lambda r: r.fulfill(json={"connected": connected, "waiting": False, "activity": None,
+                                                                 "last_seen": None, "seconds_ago": None}))
             pg.on("pageerror", lambda e: errors.append("pageerror " + str(e)))
             pg.on("console", lambda m: errors.append(m.text) if m.type == "error" and "status of 4" not in m.text else None)
             if clock:
@@ -359,6 +362,26 @@ try:
         time.sleep(1)
         check("tap at work opens, a second tap closes", opened == "true" and pg.get_attribute("#robo-btn", "aria-expanded") == "false", opened)
         pg.context.close()
+
+        # ---- from playing dead straight to work, and back down when the work ends with the Designer away
+        for w, h in ((1300, 800), (900, 600)):
+            tag = f"{w}x{h}"
+            pg = page(w, h, connected=False)
+            phase(pg, "dead")
+            work()
+            phase(pg, "work")
+            time.sleep(1.2)
+            s, g = state(pg), geom(pg)
+            check(f"{tag} dead, then work: straight up to work", s["atwork"] and s["scenes"] == 1 and "not connected" not in s["label"]
+                  and not pg.is_visible(".rd") and not pg.is_visible("#cwarn") and s["row"] >= 60 and g["gap"] < 2, [s, g["gap"]])
+            time.sleep(1.5)
+            done()
+            phase(pg, "cheer")
+            phase(pg, "dead", 20000)
+            s = state(pg)
+            check(f"{tag} work ends, Designer away: cheer, then down again", not s["atwork"] and not s["scenes"] and s["row"] <= 60
+                  and pg.is_visible(".rd") and pg.is_visible("#cwarn") and s["label"].endswith("The Designer is not connected."), s)
+            pg.context.close()
 
         # ---- reduced motion
         pg = page(reduced_motion="reduce")

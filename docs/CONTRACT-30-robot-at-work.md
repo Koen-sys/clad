@@ -5,11 +5,12 @@ Extends contract 25 (`web/robot.js`, `web/robot.css`). Client only: no server ch
 
 ## When
 Source: the state that `web/live.js` already has (SSE, contract 24): `working`, `building` (with `stage`), else not working. No new polling or requests. Let live.js
-hand it over in the smallest clean way (e.g. a getter on `window.CladLive` plus one event or call when it changes); the robot must agree with the `#cstatus` line at all times.
+hand it over in the smallest clean way (e.g. a getter on `window.CladLive` plus one event or call when it changes); the robot must agree with the `#cstatus` line at all times
+(the line says nothing while the Designer only listens, is connected or is away; away, the robot plays dead: CONTRACT-31).
 Only this project's work counts. The robot stays limited to who sees it today (`eligible()`, data available).
 
 ## The work scene
-At rest the robot only peeks. When work starts it climbs up onto the ledge with a yellow-orange hard hat on (the antenna sticks out through it) and works at a little job site beside it, at its left.
+At rest the robot only peeks (or plays dead while the Designer is not connected, CONTRACT-31). When work starts it climbs up onto the ledge with a yellow-orange hard hat on (the antenna sticks out through it) and works at a little job site beside it, at its left.
 When work ends it finishes the move, does a short cheer (about 1.5 s; a failed build: a puff of smoke and a head shake, about 2 s), takes the hat off and sinks back to peeking.
 
 | Situation | Scene |

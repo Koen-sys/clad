@@ -1,0 +1,70 @@
+/* The robot plays dead (robotdead.js). Only transform and opacity move; the chat status row grows a little to hold it. */
+#tab-chat.hasrobot.playdead #cstatus{height:52px;line-height:20px;padding:25px 126px 6px 12px}
+#tab-chat.hasrobot.playdead.rw-small #cstatus{height:44px;padding:17px 108px 6px 12px}
+
+/* cut off at the ledge, like the rest of the robot */
+.rd{position:absolute;right:4px;bottom:0;width:112px;height:58px;overflow:hidden;pointer-events:none;display:none}
+.playdead .rd{display:block}
+.rw-small .rd{transform:scale(.84);transform-origin:100% 100%}
+.rd svg{display:block;overflow:visible}
+#robo[data-dead=dead] .rb-stage,#robo[data-dead=dead] .rb-hands{visibility:hidden}
+
+.playdead #robo-btn,.playdead #robo-btn:hover,.playdead #robo-btn:active{right:6px;width:110px;height:48px}
+.playdead.rw-small #robo-btn{width:94px;height:40px}
+.playdead .rb-bridge{right:4px;bottom:46px;width:114px;height:24px}
+.playdead.rw-small .rb-bridge{bottom:38px;height:32px}
+.playdead #robo-bubble{bottom:66px;transform-origin:calc(100% - 56px) 100%}
+.playdead #robo-bubble::after{right:52px}
+
+/* drawing: shell, ears and limbs come from robot.css; every light is out */
+#robo .rd .glass{stroke:var(--slate)}
+#robo .rd .charge{opacity:0}
+#robo .rd .stem{stroke-width:2.2}
+#robo .rd .bulb{fill:var(--slate);stroke:var(--mute);stroke-width:1}
+#robo .rd .sole{fill:none;stroke:var(--graphite);stroke-width:1;stroke-linecap:round}
+.rd-x path,.rd-shut path{fill:none;stroke:#d5dae0;stroke-width:2.4;stroke-linecap:round}
+#robo .rd .rd-glow{fill:var(--mood);opacity:.25}
+.rd-awake,.rd-peek,.rd-light{opacity:0}
+#robo .rd .rd-mouth{fill:none;stroke:var(--graphite);stroke-width:1.6;stroke-linecap:round}
+.rd .tongue{fill:#f0707e;stroke:var(--graphite);stroke-width:1;stroke-linejoin:round}
+#robo .rd .rd-tongue .groove{fill:none;stroke:#9c3a48}
+.rd .stalk{fill:none;stroke:var(--ok);stroke-width:1.8;stroke-linecap:round}
+.rd .leaf{fill:var(--ok)}
+.rd .petal{fill:#fff4d6;stroke:var(--graphite);stroke-width:.5}
+.rd .pollen{fill:var(--warn);stroke:var(--graphite);stroke-width:.6}
+.rd-puff{fill:none;stroke:var(--sand);stroke-width:1.6;stroke-linecap:round;opacity:0}
+
+/* lying still, apart from a rare cheat: one eye opens, looks, shuts again */
+#robo[data-dead=dead] .rd-peek{animation:rd-peek 10s 3s infinite}
+#robo[data-dead=dead] .rd-shut{animation:rd-shut 10s 3s infinite}
+.rd-peek{transform-origin:39px 23.5px}
+@keyframes rd-peek{0%,86%,100%{opacity:0;transform:scaleY(.1)}88%,97%{opacity:1;transform:none}99%{opacity:1;transform:scaleY(.1)}}
+@keyframes rd-shut{0%,86%,99.5%,100%{opacity:1}86.5%,99%{opacity:0}}
+
+/* going down: a sway on its feet (.45s), the fall with one bounce, legs up, the light goes out */
+#robo[data-dead=fall] .rb-stage{animation:rd-gone .01s .45s forwards}
+#robo[data-dead=fall] .rb-hands{animation:rd-gone .01s .2s forwards}
+#robo[data-dead=fall] .rb-stage .rb-bot{animation:rd-sway .46s ease-in-out forwards}
+@keyframes rd-gone{to{visibility:hidden}}
+@keyframes rd-sway{0%{transform:translateY(var(--hide))}25%{transform:translateY(34px) rotate(-10deg)}55%{transform:translateY(32px) rotate(9deg)}78%{transform:translateY(34px) rotate(-5deg)}100%{transform:translateY(40px) rotate(20deg)}}
+[data-dead=fall] .rd-body{transform-origin:82px 56px;animation:rd-fall .8s .45s both}
+@keyframes rd-fall{0%{opacity:0;transform:rotate(14deg)}1%{opacity:1;transform:rotate(14deg);animation-timing-function:cubic-bezier(.6,0,1,1)}
+  40%{transform:none;animation-timing-function:ease-out}62%{transform:translateY(-4px) rotate(6deg);animation-timing-function:ease-in}82%{transform:none}91%{transform:rotate(1.5deg)}100%{opacity:1;transform:none}}
+[data-dead=fall] .rd-legs{transform-origin:74px 43px;animation:rd-legs .75s .75s both}
+[data-dead=fall] .rd-legs.near{animation-delay:.83s}
+@keyframes rd-legs{0%{transform:rotate(68deg);animation-timing-function:ease-in-out}55%{transform:rotate(-14deg)}74%{transform:rotate(8deg)}88%{transform:rotate(-3deg)}100%{transform:none}}
+[data-dead=fall] .rd-awake{animation:rd-out .01s .77s backwards}
+[data-dead=fall] :is(.rd-x,.rd-tongue){animation:rd-in .01s .77s backwards}
+@keyframes rd-out{from{opacity:1}to{opacity:1}}
+@keyframes rd-in{from{opacity:0}to{opacity:0}}
+[data-dead=fall] .rd-light{animation:rd-light 1s .8s steps(1) backwards}
+@keyframes rd-light{0%{opacity:1}30%{opacity:.15}42%{opacity:.9}58%{opacity:.1}70%{opacity:.6}84%,100%{opacity:0}}
+[data-dead=fall] .rd-flower{transform-origin:66px 31px;animation:rd-flower .35s 1.55s cubic-bezier(.3,1.7,.5,1) backwards}
+@keyframes rd-flower{from{opacity:0;transform:scale(.2)}}
+[data-dead=fall] .rd-puff{animation:rd-puff .45s .77s ease-out}
+.rd-puff.l{--dx:-4px}.rd-puff.r{--dx:4px}
+@keyframes rd-puff{0%{opacity:.9;transform:none}100%{opacity:0;transform:translate(var(--dx),-3px)}}
+
+/* the Designer is back: it springs up into its peeking pose */
+#robo.revive:not(.up) .rb-stage .rb-bot{animation:rd-revive .6s cubic-bezier(.3,.7,.4,1) both}
+@keyframes rd-revive{0%{transform:translateY(76px)}45%{transform:translateY(39px) scale(.92,1.08)}68%{transform:translateY(50px) scale(1.08,.92)}86%{transform:translateY(42px)}100%{transform:translateY(var(--hide))}}

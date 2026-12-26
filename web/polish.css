@@ -35,8 +35,6 @@
 #msgs{gap:5px;padding:10px}
 .msg{padding:5px 9px;border-radius:9px;line-height:1.32;font-size:13px}
 .msg .mt{white-space:pre-wrap}
-.msg.clamp:not(.open) .mt{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
-.msg .more{border:0;background:none;color:var(--acc);padding:0;font-size:12px;margin-top:2px;cursor:pointer}
 .msg .tm{margin-top:1px;line-height:1.2}
 .msg img{margin-top:4px}
 #tab-chat{position:relative}
@@ -46,3 +44,6 @@
 .tokrow{display:flex;flex-direction:column;gap:0;margin-top:6px}.tokrow span:last-child{font-size:12px}
 .msg.system{padding:1px 4px;font-size:11px}.msg.system .tm{display:none}
 .msg{white-space:normal}.msg.user .rcpt{display:block}
+/* an empty status line (contract 31): no dot, and no row at all unless the robot stands in it */
+#cstatus:empty::before{content:none}
+#tab-chat:not(.hasrobot) #cstatus:empty{display:none}

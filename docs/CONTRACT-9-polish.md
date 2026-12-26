@@ -80,7 +80,7 @@ Make this the default scheme for both part view and assembly view.
 
 ### (10) Compact chat
 - Make the message bubbles more compact: a smaller line-height and smaller padding.
-- Clamp long Claude messages to about 4 lines with "Show more".
+- Long messages are shown in full (the "Show more" clamp is gone: see CONTRACT-31).
 
 ### Layout and testing
 - Keep the fit-to-screen layout (no page scroll) and the existing style.
