@@ -49,7 +49,7 @@ TOOLS = [
                                                 "additionalProperties": {"type": "array", "items": {"type": "string"}}}},
                       "required": ["groups"]}},
     {"name": "measure", "description": "Exact measurement of the latest version of a part. One ref gives its properties (area, radius, ...), "
-                    "two refs give the distance and angle between them. Refs: face:6, edge:7, vertex:2, point:x,y,z@face:3.",
+                    "two refs give the distance and angle between them (two holes: also the center distance). Refs: face:6, edge:7, vertex:2, point:x,y,z@face:3.",
      "input_schema": {"type": "object", "additionalProperties": False,
                       "properties": {"part": {"type": "string"},
                                      "refs": {"type": "array", "items": {"type": "string"}}},
@@ -139,7 +139,7 @@ TOOLS = [
      "input_schema": {"type": "object", "additionalProperties": False,
                       "properties": {"slug": {"type": "string"}}, "required": ["slug"]}},
     {"name": "library_measure",
-     "description": "Exact measurement on a library component, like `measure`: one ref gives properties, two refs the distance and angle.",
+     "description": "Exact measurement on a library component, like `measure`: one ref gives properties, two refs the distance and angle (two holes: also the center distance).",
      "input_schema": {"type": "object", "additionalProperties": False,
                       "properties": {"slug": {"type": "string"},
                                      "refs": {"type": "array", "items": {"type": "string"}}},
@@ -173,7 +173,7 @@ TOOLS = [
      "input_schema": {"type": "object", "additionalProperties": False, "properties": {}}},
     {"name": "measure_assembly",
      "description": "Exact measurement on assembly instances in world coordinates, like `measure`: one ref gives its properties, "
-                    "two give distance and angle. Refs: INSTANCE:face:5, INSTANCE:edge:3, INSTANCE:vertex:2.",
+                    "two give distance and angle (two holes: also the center distance). Refs: INSTANCE:face:5, INSTANCE:edge:3, INSTANCE:vertex:2.",
      "input_schema": {"type": "object", "additionalProperties": False,
                       "properties": {"refs": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 2}},
                       "required": ["refs"]}},
