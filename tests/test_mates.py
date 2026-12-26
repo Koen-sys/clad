@@ -175,8 +175,13 @@ def test_fixed_instance_and_asm_move_refused(admin, service, rig):
     assert r.status_code == 409 and "Fixed by mates" in r.text
     r = service.patch(f"/api/projects/{s}/assembly/instances/{i['Car']}", json={"at": [1, 2, 3]})
     assert r.status_code == 409 and "mate" in r.text
-    # the grounded root may move: the group follows
-    r = service.patch(f"/api/projects/{s}/assembly/instances/{i['Rail']}", json={"at": [100, 0, 0]})
+    # the grounded root is locked against UI moves (PATCH or drive); the Designer places it with ?place=1 and the group follows
+    r = admin.patch(f"/api/projects/{s}/assembly/instances/{i['Rail']}", json={"at": [100, 0, 0]})
+    assert r.status_code == 409 and "Grounded" in r.text
+    r = admin.post(f"/api/projects/{s}/mates/drive", json={"instance": i["Rail"], "target": {k: 0 for k in assembly.FIELDS}})
+    assert r.status_code == 409 and "Grounded" in r.text
+    assert admin.get(f"/api/projects/{s}/mates/free", params={"instance": i["Rail"]}).json()["fixed"] is True
+    r = service.patch(f"/api/projects/{s}/assembly/instances/{i['Rail']}", params={"place": 1}, json={"at": [100, 0, 0]})
     assert r.status_code == 200
     inst = {x["id"]: x for x in service.get(f"/api/projects/{s}/assembly").json()["instances"]}
     assert inst[i["Car"]]["tx"] == pytest.approx(100, abs=1e-3)

@@ -3,7 +3,7 @@
 // Changes are saved with one PATCH when the drag ends. Instances positioned by mates (set by the agent, never shown in the UI)
 // move only along their free directions: the preview is constrained to the free axes the server reports (GET mates/free), the
 // whole moving chain follows, and the release commits through POST mates/drive (which clamps at the travel limits). Fully
-// constrained instances show "Fixed by mates". Unmated instances and the grounded root keep the free PATCH behaviour.
+// constrained instances show "Fixed by mates", the grounded root "Grounded". Unmated instances and an ungrounded root keep the free PATCH behaviour.
 import * as THREE from 'three';
 import { TransformControls } from 'three/addons/TransformControls.js';
 
@@ -97,7 +97,7 @@ export function createAsmMove(ctx) {
     if (pending && !dragging) {
       if (Math.hypot(ev.clientX - pending.ev0[0], ev.clientY - pending.ev0[1]) < 5) return;
       const inf0 = infoOf(pending.id);
-      if (inf0 && inf0.fixed) { pending = null; ctx.toast('Fixed by mates', false); return; }
+      if (inf0 && inf0.fixed) { pending = null; ctx.toast(inf0.root ? 'Grounded: holds the assembly in place' : 'Fixed by mates', false); return; }
       dragging = pending; pending = null; ctx.nav.enabled = false;
       try { canvas.setPointerCapture(dragging.pid); } catch {}
       ctx.selectInst(dragging.id, false);
@@ -167,7 +167,7 @@ export function createAsmMove(ctx) {
   function startTriad() {
     const i = ctx.instOf(ctx.selected()); if (!i) return;
     const inf = infoOf(i.id);
-    if (inf && inf.fixed) { fixedTriad = true; ctx.toast('Fixed by mates', false); return; }
+    if (inf && inf.fixed) { fixedTriad = true; ctx.toast(inf.root ? 'Grounded: holds the assembly in place' : 'Fixed by mates', false); return; }
     t0 = { id: ctx.selected(), from: KEYS.map(k => i[k]), p: proxy.position.clone() };
   }
   function delta(t = t0) {

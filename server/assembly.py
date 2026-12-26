@@ -621,7 +621,7 @@ def register(app, m):
         return instance_json(con, p, [r for r in inst_rows(con, p["id"]) if r["id"] == iid][0])
 
     @app.patch("/api/projects/{ref}/assembly/instances/{iid}")
-    def patch_instance(ref: str, iid: int, body: InstPatch, quiet: bool = False):
+    def patch_instance(ref: str, iid: int, body: InstPatch, quiet: bool = False, place: bool = False):
         with m.db() as con:
             p = m.project_row(con, ref)
             r = inst_row(con, p, iid)
@@ -637,6 +637,8 @@ def register(app, m):
                     raise HTTPException(409, f"instance {iid} is positioned by mates: {lst}. Use `clad mate set <id> --value ...` "
                                              "to move it along its free directions, `clad mate rm <id>` to unmate it, or `clad ground "
                                              "<inst>` / move the grounded root instead.")
+                if r["ground"] and not place and mates.group_size(con, p, iid) > 1:
+                    raise HTTPException(409, "Grounded: this part holds the assembly in place (the Designer can move it)")
             for k, v in t.items():
                 con.execute(f"UPDATE instances SET {k}=? WHERE id=?", (v, iid))
             if body.name is not None and body.name.strip():
