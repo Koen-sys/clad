@@ -422,8 +422,9 @@ addEventListener('keydown', ev => {
   if (k === '1') setMode('face'); else if (k === '2' || k === 'e') setMode('edge'); else if (k === '3' || k === 'v') setMode('vertex');
   else if (k === '4' || k === 'p') setMode('point'); else if (k === '5') setMode('part'); else if (k === 's') $('#secbtn').click();
   else if (k === 'm') setMeasure(!S.measure);
-  else if (k === 'escape' && !escTaken) { clearMeasures(); S.selection = []; if (S.view === 'asm') selectInst(null, true); S.focusComment = null; S.highlightCheck = null; renderChips(); paint(); renderComments(); }
+  else if (k === 'escape' && !escTaken) clearSelection();
 });
+function clearSelection() { clearMeasures(); S.selection = []; if (S.view === 'asm') selectInst(null, true); S.focusComment = null; S.highlightCheck = null; renderChips(); paint(); renderComments(); }
 
 // ---------------------------------------------------------------- pins
 function anchorPoint(sel) {
@@ -948,7 +949,7 @@ function setMeasure(on) {
   S.measure = on; $('#measbtn').classList.toggle('on', on); canvas.style.cursor = on ? 'crosshair' : '';
   if (!on) clearMeasures(); else if (M.text) $('#measpanel').hidden = false;
   S.hover = null; paint();
-  $('#hint').textContent = on ? 'Measure: click a vertex, edge or face, then a second one · 3rd click starts over · Esc clears' : HINT_PART;
+  $('#hint').textContent = on ? 'Measure: click a vertex, edge or face, then a second one · 3rd click starts over · Esc clears' : S.view === 'asm' ? HINT_ASM : HINT_PART;
 }
 $('#measbtn').onclick = () => setMeasure(!S.measure);
 // While measuring, a click on anything but the model (empty viewport, any other page element) turns measure off (and clears it).
@@ -960,7 +961,7 @@ $('#measbtn').onclick = () => setMeasure(!S.measure);
     if (!md || !S.measure) { md = null; return; }
     const [x, y, tg, gz] = md; md = null;
     if (ev.button !== 0 || Math.hypot(ev.clientX - x, ev.clientY - y) > 4) return;
-    if (tg.closest?.('#measbtn, #measpanel, .secchip')) return;
+    if (tg.closest?.('#measbtn, #measpanel, .secchip, .asmmenu')) return;
     if (tg === canvas) {
       if (S.view !== 'part' && S.view !== 'asm') return;
       if (gz) return;
@@ -1263,18 +1264,24 @@ function toggleInsts(ids) {
   S.selection = [...S.selection.filter(s => !ids.includes(s.inst)), ...(off ? [] : wholeSel(ids))];
   showSel(off ? S.selInst : ids[0]);
 }
-// the right-click menu of components, from the 3D view and the parts list: for the selection they are part of, else they are selected
-function openMenu(x, y, ids) {
-  if (S.view !== 'asm' || printlist.on || !ids.length) return;       // the printlist has its own right-click
-  if (!ids.every(id => selInsts().includes(id))) {
+// the right-click menu. From the 3D view (`view`) it has the tools too and never changes a selection: the component under the
+// pointer is selected only when nothing is. From the parts list: for the selection the row is part of, else the row is selected.
+function openMenu(x, y, ids, view) {
+  if (printlist.on || (S.view !== 'asm' && S.view !== 'part')) return;       // the printlist has its own right-click
+  const asm = S.view === 'asm';
+  if (asm && ids.length && !(view ? selInsts().length : ids.every(id => selInsts().includes(id)))) {
     S.selection = [...S.selection.filter(s => s.kind === 'section'), ...wholeSel(ids)];
     showSel(ids[0]);
   }
   $('#tip').hidden = true;
-  asmMenu.show(x, y, selInsts());
+  asmMenu.show(x, y, asm ? selInsts() : [], view);
 }
 const asmMenu = createAsmMenu({ instOf: id => instOf(id), open: id => openInst(id), del: id => removeInst(id), triad: () => asmMove.setTriad(true),
   setVisible: want => setVisible(want),
+  state: () => ({ mode: S.mode, section: S.section.on, measure: S.measure, selected: !!S.selection.length || S.view === 'asm' && S.selInst != null,
+    hidden: S.view === 'asm' && S.project.assembly.instances.some(i => !i.visible) }),
+  mode: m => setMode(m), clear: () => clearSelection(), section: () => $('#secbtn').click(), measure: () => setMeasure(!S.measure),
+  fit: () => setView('fit', true), showAll: () => $('#showall').click(),
   print: ids => {
     const url = `/print.html#/${S.project.slug}/~${ids.join(',')}`;
     const w = openWindow(url, `clad-print-${S.project.slug}`);
@@ -1285,7 +1292,7 @@ function renderXform() {}      // the transform panel was removed: move instance
 const asmMove = createAsmMove({ scene, camera, canvas, nav: controls,
   active: () => S.view === 'asm' && !printlist.on, measuring: () => S.measure, sectionBusy: () => section.busy(),
   hitInstance: ev => hitInstance(ev), instOf: id => instOf(id), rec: id => instRec(id), selected: () => S.selInst,
-  selectInst: (id, p) => selectInst(id, p), patch: (id, body) => patchInst(id, body), menu: openMenu, closeMenu: () => asmMenu.close(), toast: (m, err) => toast(m, err !== false),
+  selectInst: (id, p) => selectInst(id, p), patch: (id, body) => patchInst(id, body), menu: (x, y, inst) => openMenu(x, y, inst == null ? [] : [inst], true), closeMenu: () => asmMenu.close(), toast: (m, err) => toast(m, err !== false),
   hasMates: () => true, freeInfo: id => api(`/api/projects/${S.project.slug}/mates/free?instance=${id}`),
   drive: (id, target) => driveInst({ instance: id, target }), driveValues: values => driveInst({ values }),
   preview: (id, D, chain = []) => {

@@ -1,4 +1,4 @@
-"""Contract 32: select components in the assembly, the right-click menu, Print on one bed.
+"""Contract 32 + amendment 1: select components in the assembly, the right-click menu of the 3D view and the parts list, Print on one bed.
 usage: python tests/browser_asm_menu.py [screens dir]     env: CLAD_URL (default http://127.0.0.1:8871), CLAD_DATA, CLAD_WORK
 Needs a test server with a slicer. Builds its own small project and deletes it at the end. Never point it at the live server."""
 import json, os, subprocess, sys, tempfile, time, urllib.request
@@ -104,11 +104,31 @@ with sync_playwright() as p:
         if not pg.locator("#partslist .gbody").count():
             pg.locator("#partslist .grow").first.click(); wait()
 
-    def title():
-        return pg.inner_text(".asmmenu .mt")
+    def title():                               # heading of the first group
+        return pg.inner_text(".asmmenu .mt >> nth=0")
 
-    def items():
-        return pg.locator(".asmmenu [role=menuitem]").all_inner_texts()
+    def items():                               # items of the first group
+        return pg.locator(".asmmenu [role=group] >> nth=0").locator("[role^=menuitem]").all_inner_texts()
+
+    def heads():
+        return ev("[...document.querySelectorAll('.asmmenu [role=group]')].map(g => g.getAttribute('aria-label'))")
+
+    def right(at):
+        pg.mouse.click(*at, button="right"); wait()
+
+    def pick_item(a, text=None):               # a right-click on empty space, then that item
+        right(empty_xy())
+        (pg.locator(f".asmmenu [data-a={a}]").filter(has_text=text) if text else pg.locator(f".asmmenu [data-a={a}]")).click(); wait()
+
+    def checked():
+        return pg.locator(".asmmenu [aria-checked=true]").all_inner_texts()
+
+    def corner():                              # bottom right of the canvas
+        r = pg.locator("#c").bounding_box()
+        return r["x"] + r["width"] - 3, r["y"] + r["height"] - 90
+
+    def right_drag(at):
+        pg.mouse.move(*at); pg.mouse.down(button="right"); pg.mouse.move(at[0] + 90, at[1] - 40, steps=6); pg.mouse.up(button="right"); wait()
 
     def inside():
         m, v = menu.bounding_box(), pg.viewport_size
@@ -157,45 +177,119 @@ with sync_playwright() as p:
         head.click(modifiers=["Shift"]); wait()
         check("and all out again", selected() == [], selected())
 
-        print("== menu")
+        print("== menu on empty space")
         clear()
-        click(b1, "Control")
-        click(b1, button="right")
-        check("menu on one component", menu.is_visible() and title() == b1["name"], (menu.is_visible(),))
+        right(empty_xy())
+        check("opens on empty space, nothing selected", menu.is_visible() and heads() == ["Select", "Tools"], menu.is_visible() and heads())
+        check("no component group, no Print", pg.locator(".asmmenu [data-a=print], .asmmenu [data-a=clear]").count() == 0)
+        check("select modes and tools", pg.locator(".asmmenu [role^=menuitem]").all_inner_texts() == ["Face", "Edge", "Vertex", "Point", "Part", "Section", "Measure", "Zoom to fit"], pg.locator(".asmmenu [role^=menuitem]").all_inner_texts())
+        check("the current mode is marked", checked() == ["Face"], checked())
+        focus = "document.activeElement.textContent"
+        check("the menu has the focus, no item", ev("document.activeElement.getAttribute('role')") == "menu")
+        pg.screenshot(path=str(OUT / "menu-empty.png"))
+        pg.keyboard.press("ArrowDown")
+        check("arrow down: the first item", ev(focus) == "Face", ev(focus))
+        pg.keyboard.press("ArrowRight")
+        check("arrow right: the next", ev(focus) == "Edge", ev(focus))
+        pg.keyboard.press("Enter"); wait(0.2)
+        check("Enter picks it", not menu.is_visible() and ev("CLAD.S.mode") == "edge", ev("CLAD.S.mode"))
+        right(empty_xy()); pg.keyboard.press("ArrowUp")
+        check("arrow up first: the last item", ev(focus) == "Zoom to fit", ev(focus))
+        pg.keyboard.press("m"); wait(0.2)
+        check("view shortcuts are off in the menu", not ev("CLAD.S.measure"))
+        esc()
+        check("Escape closes it", not menu.is_visible())
+
+        print("== select modes and tools")
+        for m in ("Vertex", "Point", "Part", "Edge", "Face"):
+            pick_item("mode", m)
+            check(f"mode {m}", ev("CLAD.S.mode") == m.lower() and pg.inner_text("#modes button.on") == m, ev("CLAD.S.mode"))
+        pick_item("measure")
+        check("Measure on", ev("CLAD.S.measure"))
+        right(empty_xy())
+        check("opens while measuring, Measure marked", menu.is_visible() and ev("CLAD.S.measure") and "Measure" in checked(), checked())
+        pg.click(".asmmenu [data-a=measure]"); wait()
+        check("Measure off", not ev("CLAD.S.measure"))
+        pick_item("section")
+        check("Section on", ev("CLAD.S.section.on"))
+        right(empty_xy())
+        check("Section marked", "Section" in checked(), checked())
+        pg.click(".asmmenu [data-a=section]"); wait()
+        check("Section off", not ev("CLAD.S.section.on"))
+        pg.mouse.move(*xy(b1)); pg.mouse.wheel(0, -600); wait(0.8)
+        cam = ev("CLAD.camera.position.toArray()")
+        pick_item("fit"); wait(0.8)
+        check("Zoom to fit", ev("CLAD.camera.position.toArray()") != cam)
+        ev("CLAD.setView('top')"); wait(0.8)
+
+        print("== right-click and the selection")
+        clear()
+        click(p2, button="right")
+        check("nothing selected, on a component: it is selected", ev("CLAD.S.selection.map(s => [s.kind, s.inst])") == [["part", p2["id"]]] and title() == p2["name"], ev("CLAD.S.selection"))
         check("its items", items() == ["Print", "Hide", "Show only this", "Move with triad", "Open part", "Remove from assembly"], items())
+        check("then the other groups", heads() == [p2["name"], "Select", "Tools"], heads())
+        check("no Print together for one", pg.locator(".asmmenu").get_by_text("Print together").count() == 0)
         check("roles", menu.get_attribute("role") == "menu")
         pg.screenshot(path=str(OUT / "menu-one.png"))
         esc()
-        check("Escape closes it, the selection stays", not menu.is_visible() and selected() == ids(b1), selected())
-        click(b2, "Control"); click(p1, "Control")
+        check("Escape closes it, the selection stays", not menu.is_visible() and selected() == ids(p2), selected())
+        click(b1, button="right")
+        check("on an unselected component: the selection stays", selected() == ids(p2) and title() == p2["name"], (title(), selected()))
+        esc()
+        right(empty_xy())
+        check("on empty space with one selected: it stays", selected() == ids(p2) and title() == p2["name"], (title(), selected()))
+        esc(); clear()
+        click(b1)                                    # a face pick counts as selected
+        right(empty_xy())
+        check("a picked face counts", title() == b1["name"] and ev("CLAD.S.selection.map(s => s.kind)") == ["face"], (title(), ev("CLAD.S.selection")))
+        esc(); clear()
+        click(b1, "Control"); click(b2, "Control"); click(p1, "Control")
+        before = ev("JSON.stringify(CLAD.S.selection)")
+        right(empty_xy())
+        check("3 selected, empty space", title() == "3 parts selected" and ev("JSON.stringify(CLAD.S.selection)") == before, (title(), selected()))
+        check("Print together, nothing destructive", items() == ["Print together", "Hide", "Show only these"], items())
+        check("Clear selection is offered", pg.locator(".asmmenu [data-a=clear]").count() == 1)
+        pg.screenshot(path=str(OUT / "menu-empty-3.png"))
+        esc()
+        click(b3, button="right")
+        check("3 selected, on an unselected component", title() == "3 parts selected" and ev("JSON.stringify(CLAD.S.selection)") == before and selected() == ids(b1, b2, p1), (title(), selected()))
+        esc()
         click(b2, button="right")
-        check("on a selected component: the whole selection", menu.is_visible() and title() == "3 components" and selected() == ids(b1, b2, p1), (selected(),))
-        check("its items, nothing destructive", items() == ["Print together on one bed", "Hide", "Show only these"], items())
-        pg.screenshot(path=str(OUT / "menu-several-3d.png"))
-        pg.keyboard.press("ArrowDown"); pg.keyboard.press("ArrowDown")
-        focus = "document.activeElement.textContent"
-        check("arrow keys move", ev(focus) == "Show only these", ev(focus))
-        pg.keyboard.press("ArrowDown")
-        check("and wrap", ev(focus) == "Print together on one bed", ev(focus))
-        pg.keyboard.press("m"); wait(0.2)
-        check("view shortcuts are off in the menu", not ev("CLAD.S.measure"))
+        check("3 selected, on a selected one", title() == "3 parts selected" and ev("JSON.stringify(CLAD.S.selection)") == before, (title(), selected()))
         pg.mouse.click(*empty_xy()); wait()
         check("a click elsewhere closes it", not menu.is_visible())
         clear()
         click(b1, "Control"); click(b2, "Control")
-        click(p2, button="right")
-        check("on another component: that one is selected first", title() == p2["name"] and selected() == ids(p2) and rows() == ids(p2), (title(), selected()))
-        esc()
-        cam = ev("CLAD.camera.position.toArray()")
-        x, y = xy(b1)
-        pg.mouse.move(x, y); pg.mouse.down(button="right"); pg.mouse.move(x + 90, y - 40, steps=6); pg.mouse.up(button="right"); wait()
-        check("right-drag pans and opens no menu", not menu.is_visible() and ev("CLAD.camera.position.toArray()") != cam and selected() == ids(p2), selected())
+        pick_item("clear")
+        check("Clear selection", selected() == [] and rows() == [] and ev("CLAD.S.selInst") is None, (selected(), rows()))
+
+        print("== right-drag")
+        click(b1, "Control")
+        for label, at in (("on a component", xy(b2)), ("on empty space", empty_xy())):
+            cam = ev("CLAD.camera.position.toArray()")
+            right_drag(at)
+            check(f"right-drag {label} pans, no menu", not menu.is_visible() and ev("CLAD.camera.position.toArray()") != cam and selected() == ids(b1), selected())
         ev("CLAD.setView('top')"); wait(0.8)
-        click(b3, button="right")
-        pg.keyboard.press("Enter"); wait(0.1)
-        check("Enter activates an item", not menu.is_visible())
+
+        print("== inside the window")
+        right(corner())
+        check("bottom right of the view", menu.is_visible() and inside(), menu.bounding_box())
+        esc()
+        ev("document.querySelector('#c').dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: innerWidth - 2, clientY: innerHeight - 2}))")
+        wait()
+        check("at the corner of the window", menu.is_visible() and inside(), menu.bounding_box())
+        esc()
         for w in ctx.pages[1:]:
             w.close()
+        pg.set_viewport_size({"width": 1000, "height": 520}); wait(1.0)
+        right(corner())
+        check("1000x520: the whole menu, inside", menu.is_visible() and inside() and heads()[-2:] == ["Select", "Tools"], menu.bounding_box())
+        pg.screenshot(path=str(OUT / "menu-small-window.png"))
+        esc()
+        pg.set_viewport_size({"width": 1000, "height": 260}); wait(1.0)
+        ev("document.querySelector('#c').dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 600, clientY: 200}))"); wait()
+        check("a very low window: it scrolls", inside() and menu.evaluate("m => m.scrollHeight > m.clientHeight"), menu.bounding_box())
+        esc()
         pg.set_viewport_size({"width": 1000, "height": 520}); wait(1.0)
         pg.locator("#partslist .grow").first.wait_for()
         ev("document.querySelector('#left').scrollTop = 9999"); wait(0.3)
@@ -215,7 +309,8 @@ with sync_playwright() as p:
         unfold()
         row(b1).click(); wait(); row(b2).click(modifiers=["Control"]); wait()
         row(b2).click(button="right"); wait()
-        check("list menu for the selection", title() == "2 components" and selected() == ids(b1, b2), (title(), selected()))
+        check("list menu for the selection", title() == "2 parts selected" and selected() == ids(b1, b2), (title(), selected()))
+        check("the list menu has only the component group", len(heads()) == 1 and items() == ["Print together", "Hide", "Show only these"], (heads(), items()))
         pg.screenshot(path=str(OUT / "menu-list.png"))
         pg.click(".asmmenu [data-a=vis]"); wait(2)
         vis = lambda: sorted(i["id"] for i in insts() if i["visible"])
@@ -227,10 +322,13 @@ with sync_playwright() as p:
         check("Show", vis() == all_ids, vis())
         row(b2).click(button="right"); pg.click(".asmmenu [data-a=only]"); wait(2)
         check("Show only these", vis() == ids(b1, b2), vis())
-        pg.click("#showall"); wait(2)
-        check("Show all still works", vis() == all_ids, vis())
+        pick_item("showAll"); wait(1.5)
+        check("Show all parts from the menu", vis() == all_ids, vis())
+        right(empty_xy())
+        check("and not offered when all are shown", pg.locator(".asmmenu [data-a=showAll]").count() == 0)
+        esc()
         unfold(); head.click(button="right"); wait()
-        check("right-click on a part with several instances: all of them", title() == "3 components" and selected() == ids(b1, b2, b3), (title(), selected()))
+        check("right-click on a part with several instances: all of them", title() == "3 parts selected" and selected() == ids(b1, b2, b3), (title(), selected()))
         esc()
 
         print("== printlist on (contract 33): right-click is its own")
@@ -239,6 +337,8 @@ with sync_playwright() as p:
         check("printlist is on", ev("CladPrintlist.on"))
         click(b1, button="right")
         check("no menu in 3D", not menu.is_visible())
+        right(empty_xy())
+        check("nor on empty space", not menu.is_visible())
         unfold()
         row(b1).click(button="right"); wait()
         check("no menu in the list", not menu.is_visible())
@@ -319,6 +419,31 @@ with sync_playwright() as p:
         click(p1, button="right")
         pg.click(".asmmenu [data-a=open]"); wait(1.5)
         check("Open part", ev("location.hash").endswith("/part/pin") and not menu.is_visible(), ev("location.hash"))
+
+        print("== part view")
+        wait(1.5)
+        r = pg.locator("#c").bounding_box()
+        middle = (r["x"] + r["width"] / 2, r["y"] + r["height"] / 2)
+        for label, at in (("on the part", middle), ("on empty space", empty_xy())):
+            right(at)
+            check(f"part view menu {label}: no component group", menu.is_visible() and heads() == ["Select", "Tools"] and pg.locator(".asmmenu [data-a=print], .asmmenu [data-a=showAll]").count() == 0, menu.is_visible() and heads())
+            esc()
+        right(middle)
+        pg.screenshot(path=str(OUT / "menu-part-view.png"))
+        pg.locator(".asmmenu [data-a=mode]").filter(has_text="Part").click(); wait()
+        check("mode from the part view", ev("CLAD.S.mode") == "part")
+        pg.mouse.click(*middle); wait()
+        right(empty_xy())
+        check("Clear selection in the part view", ev("CLAD.S.selection.length") == 1 and pg.locator(".asmmenu [data-a=clear]").count() == 1, ev("CLAD.S.selection"))
+        pg.click(".asmmenu [data-a=clear]"); wait()
+        check("cleared", ev("CLAD.S.selection.length") == 0)
+        pick_item("measure")
+        check("Measure in the part view", ev("CLAD.S.measure"))
+        pick_item("measure")
+        check("and off", not ev("CLAD.S.measure"))
+        cam = ev("CLAD.camera.position.toArray()")
+        right_drag(middle)
+        check("part view: right-drag pans, no menu", not menu.is_visible() and ev("CLAD.camera.position.toArray()") != cam)
 
         check("no console errors", not errs, errs[:6])
     finally:

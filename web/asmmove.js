@@ -205,8 +205,9 @@ export function createAsmMove(ctx) {
   canvas.addEventListener('contextmenu', ev => {
     ev.preventDefault();
     const show = up => {
-      if (!ctx.active() || (rdown && Math.hypot(up.clientX - rdown[0], up.clientY - rdown[1]) > 4)) return;
-      const h = ctx.hitInstance(up); if (h) ctx.menu(up.clientX, up.clientY, [h.inst]);
+      const from = rdown; rdown = null;
+      if (from && Math.hypot(up.clientX - from[0], up.clientY - from[1]) > 4) return;
+      ctx.menu(up.clientX, up.clientY, ctx.hitInstance(up)?.inst);       // anywhere: empty space and the part view too
     };
     if (ev.buttons & 2) addEventListener('pointerup', show, { once: true });     // fired on the press: wait, it may be a pan
     else show(ev);

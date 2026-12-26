@@ -55,3 +55,22 @@ components together on **one** print bed.
   except material; two parts of which one needs supports -> 1 plate with one_plate, 2 without; too much -> clear failure; two materials -> 400.
 - Browser: `tests/browser_asm_menu.py` in the style of `browser_category_follow.py` (own server and data, never port 8801): Ctrl+click in 3D and list, right-click keeps the
   selection / selects another, right-drag opens no menu, menu near the edge, Print opens the right address, window shows the right quantities, one plate result.
+
+## Amendment 1 (user, 2026-12-26): one menu for the whole 3D view. Replaces "Menu" above where they differ
+User: "I mean i can rightclick anywhere on the 3d view. It shows a set of tools or selection options and when some parts are selected, an option is added
+to the list called "print together" which makes it so the selected parts are taken to the 3d printer slicer together on one bed."
+
+- Right-click **anywhere in the 3D view** opens the menu, also on empty space, in the assembly and in the part view. Right-drag still pans without a menu;
+  Printlist on = no menu. It also opens while measuring (it is a way to turn Measure off).
+- **A right-click never changes an existing selection.** Only when nothing is selected and a component is under the pointer is that component selected first
+  (whole part), so its actions are at hand.
+- Content, in groups with a thin line between them:
+  1. Only in the assembly with components selected, first in the list: a small heading ("3 parts selected", or the name of the one), then
+     **Print together** (two or more) or **Print** (one), Hide / Show, Show only these / this; for one component also Move with triad, Open part, Remove from assembly.
+  2. Heading "Select": Face, Edge, Vertex, Point, Part (radio items, the current mode marked), and Clear selection when anything is selected (same as Escape does).
+  3. Heading "Tools": Section, Measure (marked when on), Zoom to fit; in the assembly also Show all parts when some are hidden.
+- The items call what the toolbar and the keys already use (`setMode`, `setMeasure`, `#secbtn`, `setView('fit')`, `#showall`), no second implementation.
+- Rows are compact; the select modes may stand on one row as small buttons so that the menu stays short. It never leaves the window; in a very low window it scrolls.
+- "Selected" = `selInsts()`: components of which a face, edge or point is picked count too.
+- Parts list: right-click on a row keeps its present behaviour with only group 1, with the new label "Print together".
+- The first focus must not look like a chosen item after a mouse right-click: focus the menu itself; the arrow keys then go to the first item.
