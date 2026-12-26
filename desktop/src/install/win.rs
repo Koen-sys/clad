@@ -11,6 +11,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::core::{GUID, HSTRING, Interface};
 
+use crate::browser::Browser;
 use crate::{paths, version};
 
 const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\CladDesktop";
@@ -90,7 +91,7 @@ fn set_value(name: &str, value: &str) {
     };
 }
 
-pub fn shortcuts(exe: &Path, icon: &Path) -> Result<(), String> {
+pub fn shortcuts(_: &Browser, exe: &Path, icon: &Path) -> Result<(), String> {
     for (file, args) in links()? {
         if let Some(dir) = file.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;

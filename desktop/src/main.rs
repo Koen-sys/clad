@@ -8,10 +8,9 @@ compile_error!("the test-server feature must never be part of a release build");
 
 mod browser;
 mod install;
-#[cfg(unix)]
-mod look;
 mod paths;
 mod popup;
+mod prefs;
 mod ui;
 mod update;
 mod version;
@@ -50,6 +49,11 @@ fn open(change_address: bool) -> Result<(), String> {
     } else {
         install::install()?
     };
+    // an update only replaces the program: the desktop file may still be an earlier version's
+    #[cfg(unix)]
+    if installed {
+        install::refresh_shortcut(&browser);
+    }
     browser.open(change_address)?;
     if installed {
         popup::at_start(&browser);

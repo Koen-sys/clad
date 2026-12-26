@@ -208,7 +208,8 @@ fn start_asking(server: &Server, user: &User, key: &Ed25519KeyPair) -> Started {
         user.starts()
     );
     let line = popups(user).pop().unwrap();
-    for arg in ["--user-data-dir=", "--window-size=420,300", "--class=clad-desktop"] {
+    let class = format!("--class={}", user.window_id());
+    for arg in ["--user-data-dir=", "--window-size=420,300", &class] {
         assert!(line.contains(arg), "{line}");
     }
     let url = line.split(' ').next().unwrap().trim_start_matches("--app=http://");
@@ -558,19 +559,16 @@ fn a_download_installs_itself_opens_and_is_removed_again() {
     assert!(out.status.success(), "{}", text(&out));
     assert!(wait_for(|| user.starts().lines().count() == 1));
     let (base, starts) = (user.base(), user.starts());
-    let url = base
-        .join("connect.html")
-        .to_str()
-        .unwrap()
-        .replace('%', "%25")
-        .replace(' ', "%20");
+    let url = url_path(&base.join("connect.html"));
     assert!(starts.starts_with(&format!("--app=file://{url} ")), "{starts}");
     assert!(
         starts.contains(&format!("--user-data-dir={}/profile", base.display())),
         "{starts}"
     );
     assert!(
-        starts.contains("--class=clad-desktop") && !starts.contains("gpu") && !starts.contains("sandbox"),
+        starts.contains(&format!("--class={} ", user.window_id()))
+            && !starts.contains("gpu")
+            && !starts.contains("sandbox"),
         "{starts}"
     );
     let entry_path = user.home().join(".local/share/applications/clad-desktop.desktop");
@@ -578,7 +576,10 @@ fn a_download_installs_itself_opens_and_is_removed_again() {
     let exe = user.installed().to_str().unwrap().replace('%', "%%");
     assert!(entry.contains(&format!("Exec=\"{exe}\"\n")), "{entry}");
     assert!(entry.contains(&format!("Exec=\"{exe}\" --change-address\n")), "{entry}");
-    assert!(entry.contains("StartupWMClass=clad-desktop\n"), "{entry}");
+    assert!(
+        entry.contains(&format!("StartupWMClass={}\n", user.window_id())),
+        "{entry}"
+    );
     assert!(std::path::Path::new(&format!("{}/clad.png", base.display())).exists());
     if let Ok(out) = std::process::Command::new("desktop-file-validate")
         .arg(&entry_path)
@@ -681,7 +682,9 @@ fn snap_and_flatpak_browsers_get_a_folder_they_can_read() {
     let data = user.home().join(".var/app/org.chromium.Chromium/data/clad-desktop");
     assert!(data.join("connect.html").exists());
     assert!(
-        user.starts().starts_with("run org.chromium.Chromium --app=file://"),
+        user.starts().starts_with(
+            "run --env=CHROME_WEB_APP_DESKTOP_ID_PREFIX=org.chromium.Chromium. org.chromium.Chromium --app=file://"
+        ),
         "{}",
         user.starts()
     );
@@ -691,7 +694,98 @@ fn snap_and_flatpak_browsers_get_a_folder_they_can_read() {
 
 #[cfg(unix)]
 #[test]
-fn the_profile_gets_the_gtk_look_once_and_only_when_unused() {
+fn the_desktop_file_follows_the_browser() {
+    let user = User::new("desktop");
+    let flatpak = user.add_browser("flatpak");
+    std::fs::write(
+        &flatpak,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = info ] && {{ [ \"$2\" = com.brave.Browser ]; exit; }}\necho \"$*\" >> \"{}/starts.log\"\n",
+            user.root.display()
+        ),
+    )
+    .unwrap();
+    let start = |program: &std::path::Path, arg: Option<&str>| {
+        let before = user.starts().lines().count();
+        let out = run(user.command(program).args(arg));
+        assert!(out.status.success(), "{}", text(&out));
+        if arg.is_none() {
+            assert!(wait_for(|| user.starts().lines().count() > before));
+        }
+    };
+    let apps = user.home().join(".local/share/applications");
+    let names = || -> Vec<String> {
+        let entries = std::fs::read_dir(&apps).unwrap();
+        entries.map(|e| e.unwrap().file_name().into_string().unwrap()).collect()
+    };
+    let data = user.home().join(".var/app/com.brave.Browser/data/clad-desktop");
+    let id = format!(
+        "com.brave.Browser.brave-_{}-Default",
+        url_path(&data.join("connect.html")).replace('/', "_")
+    );
+    let flat = apps.join(format!("{id}.desktop"));
+
+    // flatpak: the file's name, StartupWMClass, --class and --env belong together
+    start(std::path::Path::new(BIN), None);
+    let started = user.starts();
+    assert!(
+        started.starts_with("run --env=CHROME_WEB_APP_DESKTOP_ID_PREFIX=com.brave.Browser. com.brave.Browser --app="),
+        "{started}"
+    );
+    assert!(started.contains(&format!(" --class={id} ")), "{started}");
+    assert_eq!(names(), [format!("{id}.desktop")]);
+    let good = std::fs::read_to_string(&flat).unwrap();
+    assert!(good.contains(&format!("\nStartupWMClass={id}\n")), "{good}");
+
+    // what 1.0.2 wrote is replaced at a plain start
+    let old = good.replace(&format!("StartupWMClass={id}"), "StartupWMClass=clad-desktop");
+    let usual = apps.join("clad-desktop.desktop");
+    std::fs::remove_file(&flat).unwrap();
+    std::fs::write(&usual, &old).unwrap();
+    start(&user.installed(), None);
+    assert_eq!(names(), [format!("{id}.desktop")]);
+    assert_eq!(std::fs::read_to_string(&flat).unwrap(), good);
+
+    // one the user removed stays away; --install writes it
+    std::fs::remove_file(&flat).unwrap();
+    start(&user.installed(), None);
+    assert!(names().is_empty(), "{:?}", names());
+    start(&user.installed(), Some("--install"));
+    assert_eq!(names(), [format!("{id}.desktop")]);
+
+    // the browser changes from flatpak to native, and back
+    std::fs::remove_file(&flatpak).unwrap();
+    let chromium = user.add_browser("chromium");
+    start(&user.installed(), None);
+    assert_eq!(names(), ["clad-desktop.desktop"]);
+    let native = std::fs::read_to_string(&usual).unwrap();
+    assert!(
+        native.contains(&format!("\nStartupWMClass={}\n", user.window_id())),
+        "{native}"
+    );
+    // a native 1.0.2 file too
+    std::fs::write(&usual, native.replace(&user.window_id(), "clad-desktop")).unwrap();
+    start(&user.installed(), None);
+    assert_eq!(std::fs::read_to_string(&usual).unwrap(), native);
+    std::fs::remove_file(chromium).unwrap();
+    std::fs::write(
+        &flatpak,
+        "#!/bin/sh\n[ \"$1\" != info ] || [ \"$2\" = com.brave.Browser ]\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&flatpak, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    assert!(run(&mut user.command(&user.installed())).status.success());
+    assert_eq!(names(), [format!("{id}.desktop")]);
+
+    // uninstall removes both names
+    std::fs::write(&usual, old).unwrap();
+    start(&user.installed(), Some("--uninstall"));
+    assert!(names().is_empty(), "{:?}", names());
+}
+
+#[cfg(unix)]
+#[test]
+fn the_profile_allows_downloads_and_gets_the_gtk_look_once_and_only_when_unused() {
     let user = User::new("look");
     user.add_browser("chromium");
     let profile = user.base().join("profile");
@@ -702,16 +796,36 @@ fn the_profile_gets_the_gtk_look_once_and_only_when_unused() {
         let out = run(&mut user.command(program));
         assert!(out.status.success() && text(&out).is_empty(), "{}", text(&out));
     };
-    let gtk = r#"{"browser":{"custom_chrome_frame":true},"extensions":{"theme":{"system_theme":1}}}"#;
+    let downloads = r#""profile":{"content_settings":{"exceptions":{"mixed_script":{"http://*,*":{"setting":1}}}}}"#;
 
-    // a new profile has it before the first start
+    // a new profile has both before the first start
     start(std::path::Path::new(BIN));
-    assert_eq!(read(), gtk);
-    // once: a theme the user picks later stays
-    let picked = r#"{"extensions":{"theme":{"system_theme":0}}}"#;
-    std::fs::write(&file, picked).unwrap();
+    assert_eq!(
+        read(),
+        format!(
+            r#"{{"browser":{{"custom_chrome_frame":true}},"extensions":{{"theme":{{"system_theme":1}}}},{downloads}}}"#
+        )
+    );
+    // a profile that had the look before gets the download setting; a theme the user picked stays
+    std::fs::write(
+        &file,
+        r#"{"extensions":{"theme":{"system_theme":0}},"profile":{"name":"x"}}"#,
+    )
+    .unwrap();
     start(&user.installed());
-    assert_eq!(read(), picked);
+    assert_eq!(
+        read(),
+        r#"{"extensions":{"theme":{"system_theme":0}},"profile":{"content_settings":{"exceptions":{"mixed_script":{"http://*,*":{"setting":1}}}},"name":"x"}}"#
+    );
+    // once it is there, the file is not written again, and a value the user set stays
+    for kept in [
+        format!("{{ {downloads} }}"),
+        format!("{{ {} }}", downloads.replace(":1}", ":2}")),
+    ] {
+        std::fs::write(&file, &kept).unwrap();
+        start(&user.installed());
+        assert_eq!(read(), kept);
+    }
 
     // an existing profile keeps its other settings (and numbers as they were)
     std::fs::remove_file(&marker).unwrap();
@@ -731,7 +845,9 @@ fn the_profile_gets_the_gtk_look_once_and_only_when_unused() {
     start(&user.installed());
     assert_eq!(
         read(),
-        r#"{"browser":{"custom_chrome_frame":true,"other":[1,"a"]},"extensions":{"theme":{"id":"x","system_theme":1}},"n":1.3442700665858088e+16}"#
+        format!(
+            r#"{{"browser":{{"custom_chrome_frame":true,"other":[1,"a"]}},"extensions":{{"theme":{{"id":"x","system_theme":1}}}},"n":1.3442700665858088e+16,{downloads}}}"#
+        )
     );
     assert_eq!(
         std::fs::read_dir(profile.join("Default")).unwrap().count(),
@@ -747,7 +863,7 @@ fn the_profile_gets_the_gtk_look_once_and_only_when_unused() {
         assert_eq!(read(), broken);
         assert!(!marker.exists());
     }
-    assert!(wait_for(|| user.starts().lines().count() == 7), "{}", user.starts());
+    assert!(wait_for(|| user.starts().lines().count() == 9), "{}", user.starts());
 
     assert!(run(user.command(&user.installed()).arg("--uninstall")).status.success());
     assert!(!user.base().exists());
@@ -767,6 +883,20 @@ fn a_download_installs_itself_and_is_removed_again() {
         user.home().join("Desktop/Clad.lnk"),
     ];
     assert!(links.iter().all(|l| l.exists()));
+    let profile = user.base().join("profile");
+    let preferences = profile.join("Default/Preferences");
+    assert!(std::fs::read_to_string(&preferences).unwrap().contains("mixed_script"));
+    // in use (the lockfile is held): left alone; a leftover one does not block
+    std::fs::write(&preferences, "{}").unwrap();
+    let held =
+        std::os::windows::fs::OpenOptionsExt::share_mode(std::fs::OpenOptions::new().write(true).create(true), 0)
+            .open(profile.join("lockfile"))
+            .unwrap();
+    assert!(run(&mut user.command(&user.installed())).status.success());
+    assert_eq!(std::fs::read_to_string(&preferences).unwrap(), "{}");
+    drop(held);
+    assert!(run(&mut user.command(&user.installed())).status.success());
+    assert!(std::fs::read_to_string(&preferences).unwrap().contains("mixed_script"));
     assert!(run(user.command(&download).arg("--install")).status.success());
     assert!(run(user.command(&user.installed()).arg("--uninstall")).status.success());
     assert!(links.iter().all(|l| !l.exists()));

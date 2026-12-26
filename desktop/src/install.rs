@@ -72,7 +72,7 @@ pub fn install() -> Result<Browser, String> {
     }
     let icon = base.join(ICON.0);
     fs::write(&icon, ICON.1).map_err(fail("write", &icon))?;
-    shortcuts(&exe, &icon)?;
+    shortcuts(&browser, &exe, &icon)?;
     Ok(browser)
 }
 
@@ -119,28 +119,76 @@ fn exec_arg(s: &str) -> String {
     format!("\"{}\"", quoted.replace('\\', "\\\\"))
 }
 
+/// Every name the desktop file can have: the usual one, and a flatpak browser's (see Browser::window_id).
 #[cfg(unix)]
-fn desktop_file() -> Result<PathBuf, String> {
-    Ok(paths::share()?.join("applications/clad-desktop.desktop"))
+fn desktop_files() -> Result<Vec<PathBuf>, String> {
+    let apps = paths::share()?.join("applications");
+    let mut files = vec![apps.join("clad-desktop.desktop")];
+    for id in browser::FLATPAK {
+        let flatpak = Browser {
+            kind: Kind::Flatpak,
+            program: id.to_string(),
+        };
+        files.push(apps.join(format!("{}.desktop", flatpak.window_id()?)));
+    }
+    Ok(files)
 }
 
 #[cfg(unix)]
-fn shortcuts(exe: &Path, icon: &Path) -> Result<(), String> {
+fn shortcuts(browser: &Browser, exe: &Path, icon: &Path) -> Result<(), String> {
+    desktop_entry(browser, exe, icon, true)
+}
+
+/// Brings an existing desktop file up to date at a start; one the user removed stays away. A failure never stops the start.
+#[cfg(unix)]
+pub fn refresh_shortcut(browser: &Browser) {
+    let (Ok(base), Ok(exe), Ok(files)) = (paths::base(), paths::installed_exe(), desktop_files()) else {
+        return;
+    };
+    if files.iter().any(|f| f.exists()) {
+        let _ = desktop_entry(browser, &exe, &base.join(ICON.0), false);
+    }
+}
+
+/// Writes the desktop file (unless `always`, only if it differs) and removes it under any other name.
+#[cfg(unix)]
+fn desktop_entry(browser: &Browser, exe: &Path, icon: &Path, always: bool) -> Result<(), String> {
     let (exe, icon) = exe
         .to_str()
         .zip(icon.to_str())
         .ok_or("The home folder's name is not valid UTF-8.")?;
-    let file = desktop_file()?;
-    let apps = file.parent().expect("has a parent");
-    fs::create_dir_all(apps).map_err(fail("create", apps))?;
+    // (nothing in it needs escaping: file_url percent-encodes a backslash)
+    let class = browser.window_id()?;
+    let name = match browser.kind {
+        Kind::Flatpak => format!("{class}.desktop"),
+        _ => "clad-desktop.desktop".to_string(),
+    };
+    let apps = paths::share()?.join("applications");
+    let file = apps.join(name);
+    fs::create_dir_all(&apps).map_err(fail("create", &apps))?;
     let run = exec_arg(exe);
     let entry = format!(
         "[Desktop Entry]\nType=Application\nVersion=1.0\nName=Clad\nComment=Connect to a Clad server\nExec={run}\n\
-         Icon={icon}\nTerminal=false\nCategories=Graphics;\nStartupWMClass=clad-desktop\nActions=change-address;\n\n\
+         Icon={icon}\nTerminal=false\nCategories=Graphics;\nStartupWMClass={class}\nActions=change-address;\n\n\
          [Desktop Action change-address]\nName=Change address\nExec={run} --change-address\n"
     );
-    fs::write(&file, entry).map_err(fail("write", &file))?;
-    refresh(apps);
+    let mut changed = false;
+    if always || fs::read(&file).ok().as_deref() != Some(entry.as_bytes()) {
+        let temp = apps.join(format!("clad-desktop.tmp-{}", std::process::id()));
+        fs::write(&temp, entry)
+            .and_then(|()| fs::rename(&temp, &file))
+            .map_err(|e| {
+                let _ = fs::remove_file(&temp);
+                fail("write", &file)(e)
+            })?;
+        changed = true;
+    }
+    for other in desktop_files()?.iter().filter(|f| **f != file) {
+        changed |= fs::remove_file(other).is_ok();
+    }
+    if changed {
+        refresh(&apps);
+    }
     Ok(())
 }
 
@@ -201,9 +249,10 @@ pub fn uninstall() -> Result<String, String> {
 
 #[cfg(unix)]
 fn remove_shortcuts(_exe: &Path) -> Result<(), String> {
-    let file = desktop_file()?;
-    let _ = fs::remove_file(&file);
-    refresh(file.parent().expect("has a parent"));
+    for file in desktop_files()? {
+        let _ = fs::remove_file(file);
+    }
+    refresh(&paths::share()?.join("applications"));
     Ok(())
 }
 

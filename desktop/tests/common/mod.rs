@@ -22,6 +22,11 @@ pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// A test folder's path as it is in a file:// URL.
+pub fn url_path(path: &Path) -> String {
+    path.to_str().unwrap().replace('%', "%25").replace(' ', "%20")
+}
+
 pub fn key() -> Ed25519KeyPair {
     let pkcs8 = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap();
     Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap()
@@ -89,6 +94,15 @@ impl User {
         .unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         path
+    }
+
+    /// The window name of a native Chromium: from the connect page's path as the browser is given it.
+    #[cfg(unix)]
+    pub fn window_id(&self) -> String {
+        format!(
+            "chrome-_{}-Default",
+            url_path(&self.base().join("connect.html")).replace(['/', '~'], "_")
+        )
     }
 
     pub fn command(&self, program: &Path) -> Command {

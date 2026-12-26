@@ -121,3 +121,16 @@ the local main and must not get into this branch.
 - Tests: cli.rs with the fake release server and a fake browser that records its arguments, then plays the page over HTTP: newer version = popup and nothing installed; Update; Later and
   the day after; closed; wrong token, Host, Origin; bad signature = no popup; offline; two starts. browser_desktop.py: every tool opens in the same window, no second page
   appears, ways back, unsaved changes, with and without display-mode, normal tab as before; the popup page in a real window, with pictures. Max 20 runs per test.
+
+## 9. Downloads without "keep?", and the app's own name in Alt+Tab (user, 2026-12-26: "When downloading something it asks if I want to keep the file due to security" and "when doing alt+tab in linux fedora, it doesnt show up as clad but as brave browser")
+- **Downloads.** Why: Clad is served over plain http, so Chromium holds back .3mf/.step/.stl/.zip as insecure. How: `<profile>/Default/Preferences` gets
+  `profile.content_settings.exceptions.mixed_script["http://*,*"] = {"setting": 1}` before the browser starts, Linux and Windows (`src/prefs.rs`, was `look.rs`).
+  Added at any start where the key is missing (also existing profiles); a value already there stays. Skipped while a browser uses the profile
+  (SingletonLock; Windows: a `lockfile` that cannot be removed). Only the app's own profile; no command line switches. The GTK look stays Linux only and once.
+- **Alt+Tab.** Why: on Wayland current Chromium-based browsers ignore `--class` for `--app` windows and make the app id from the executable and the page's path.
+  How: that id (`Browser::window_id`) is used for `--class` and `StartupWMClass`. Flatpak: GNOME wants the desktop file named `<flatpak id>.…`, so the browser is
+  started with `CHROME_WEB_APP_DESKTOP_ID_PREFIX=<flatpak id>.` and the file is `<window id>.desktop`. An update only replaces the program, so each start of the
+  installed program rewrites a differing desktop file (never recreates a removed one). Uninstall removes every name.
+- Version 1.0.3.
+- Tests: cli.rs (both settings, existing profile, not rewritten, user's value, in use, broken file; desktop file for native and flatpak, 1.0.2 file, removed file,
+  browser change, uninstall) and unit tests of the window id. Max 20 runs per test.

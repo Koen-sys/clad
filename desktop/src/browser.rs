@@ -5,6 +5,14 @@ use std::process::{Command, Stdio};
 use crate::paths;
 
 const PAGE: &str = include_str!("../connect.html");
+#[cfg(unix)]
+pub const FLATPAK: [&str; 5] = [
+    "com.google.Chrome",
+    "org.chromium.Chromium",
+    "com.brave.Browser",
+    "com.microsoft.Edge",
+    "com.vivaldi.Vivaldi",
+];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
@@ -71,29 +79,42 @@ impl Browser {
         if change_address {
             url.push_str("#change");
         }
-        #[cfg(unix)]
-        crate::look::gtk(&dir.join("profile"));
+        crate::prefs::apply(&dir.join("profile"));
         self.show(&url, &[])
+    }
+
+    /// The name of the app window (X11 class and Wayland app id), and so the desktop file's StartupWMClass.
+    #[cfg(unix)]
+    pub fn window_id(&self) -> Result<String, String> {
+        Ok(window_id(self.kind, &self.program, &self.dir()?.join("connect.html")))
     }
 
     /// Opens `url` as an app window, with this program's own profile.
     pub fn show(&self, url: &str, more: &[&str]) -> Result<(), String> {
         let dir = self.dir()?;
+        #[cfg(unix)]
+        let class = self.window_id()?;
+        #[cfg(windows)]
+        let class = "clad-desktop";
         let mut command = match self.kind {
             Kind::Flatpak => {
                 let mut c = Command::new("flatpak");
-                c.args(["run", &self.program]);
+                // GNOME matches a flatpak's window only to a desktop file named "<flatpak id>.…"
+                let prefix = format!("--env=CHROME_WEB_APP_DESKTOP_ID_PREFIX={}.", self.program);
+                c.args(["run", &prefix, &self.program]);
                 c
             }
             _ => Command::new(&self.program),
         };
         let mut profile = std::ffi::OsString::from("--user-data-dir=");
         profile.push(dir.join("profile"));
-        // --class gives the window the name in StartupWMClass (X11 class and Wayland app id). No GPU or security switches.
+        // --class gives the window the name in StartupWMClass; where Wayland ignores it, the name is the same anyway (see
+        // window_id). No GPU or security switches.
         command
             .arg(format!("--app={url}"))
             .arg(profile)
-            .args(["--class=clad-desktop", "--no-first-run", "--no-default-browser-check"])
+            .arg(format!("--class={class}"))
+            .args(["--no-first-run", "--no-default-browser-check"])
             .args(more)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -125,6 +146,36 @@ impl Browser {
             #[cfg(windows)]
             _ => false,
         }
+    }
+}
+
+/// The app id Chromium itself gives an --app window of a file on Wayland: from the executable and the URL's path.
+/// Browsers that ignore --class there show that one, so it is the one used everywhere.
+#[cfg(unix)]
+fn window_id(kind: Kind, program: &str, page: &Path) -> String {
+    let name = match kind {
+        Kind::Flatpak => program,
+        _ => Path::new(program)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(program),
+    };
+    let exe = [
+        ("brave", "brave"),
+        ("Brave", "brave"),
+        ("edge", "msedge"),
+        ("Edge", "msedge"),
+    ]
+    .into_iter()
+    .chain([("vivaldi", "vivaldi"), ("Vivaldi", "vivaldi")])
+    .find_map(|(part, exe)| name.contains(part).then_some(exe))
+    .unwrap_or("chrome");
+    let url = file_url(page);
+    let path = url.trim_start_matches("file://").replace('/', "_");
+    let id = format!("{exe}-_{path}-Default");
+    match kind {
+        Kind::Flatpak => format!("{program}.{id}"),
+        _ => id,
     }
 }
 
@@ -165,13 +216,6 @@ pub fn find() -> Option<Browser> {
         "microsoft-edge-stable",
         "vivaldi",
         "vivaldi-stable",
-    ];
-    const FLATPAK: [&str; 5] = [
-        "com.google.Chrome",
-        "org.chromium.Chromium",
-        "com.brave.Browser",
-        "com.microsoft.Edge",
-        "com.vivaldi.Vivaldi",
     ];
     let path = std::env::var_os("PATH").unwrap_or_default();
     for name in NATIVE {
@@ -281,6 +325,36 @@ pub fn file_url(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn window_ids_are_chromiums_own() {
+        let page = Path::new("/home/u/sp ace/~x/.local/share/clad-desktop/connect.html");
+        let path = "_home_u_sp%20ace_~x_.local_share_clad-desktop_connect.html";
+        for (program, exe) in [
+            ("/usr/bin/brave-browser", "brave"),
+            ("/usr/bin/google-chrome-stable", "chrome"),
+            ("/usr/bin/chromium", "chrome"),
+            ("/usr/bin/microsoft-edge", "msedge"),
+            ("/usr/bin/vivaldi-stable", "vivaldi"),
+        ] {
+            assert_eq!(window_id(Kind::Native, program, page), format!("{exe}-_{path}-Default"));
+        }
+        assert_eq!(
+            window_id(Kind::Snap, "/snap/bin/brave", page),
+            format!("brave-_{path}-Default")
+        );
+        for (id, exe) in [("com.brave.Browser", "brave"), ("com.microsoft.Edge", "msedge")] {
+            assert_eq!(
+                window_id(Kind::Flatpak, id, page),
+                format!("{id}.{exe}-_{path}-Default")
+            );
+        }
+        assert_eq!(
+            window_id(Kind::Flatpak, "org.chromium.Chromium", page),
+            format!("org.chromium.Chromium.chrome-_{path}-Default")
+        );
+    }
 
     #[test]
     fn file_urls_are_encoded() {

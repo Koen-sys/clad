@@ -1,6 +1,6 @@
 [package]
 name = "clad-desktop"
-version = "1.0.2"
+version = "1.0.3"
 edition = "2024"
 rust-version = "1.89"
 description = "Desktop launcher for a Clad server: opens it in an installed Chromium-based browser in app mode"
@@ -13,10 +13,8 @@ test-server = []
 [dependencies]
 ring = "0.17"
 semver = "1"
-ureq = { version = "3", default-features = false, features = ["rustls"] }
-
-[target.'cfg(unix)'.dependencies]
 serde_json = { version = "1", features = ["float_roundtrip"] }
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [

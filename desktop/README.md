@@ -29,8 +29,13 @@ http 8801, https 443, https 8801 and http 80. Then log in as in the browser. Nex
 Print, simulation, generative design and render open in the same window: the project name at the top leads back to where
 you were, the home icon to all projects.
 
+Downloads (3MF, STEP, STL, zip) are saved without the browser's "insecure download" question: the app's own profile allows
+downloads over http. Your normal browser is unchanged.
+
 On Linux the window has your desktop's own title bar (the browser's "GTK" appearance). It is set once; if you pick
 another theme in the app's browser settings, yours stays.
+
+With a Flatpak browser, a Clad icon you pinned may have to be pinned again after version 1.0.3.
 
 **Change the address**: Linux: right-click the Clad icon > Change address. Windows: Start menu > "Clad - change address".
 
