@@ -51,6 +51,7 @@ _lock = threading.RLock()
 _S = {}                          # project id -> state dict
 _subs = {}                       # project id -> {(loop, queue)}
 _waiting = {}                    # project id (or "*") -> number of `clad wait` calls in flight
+_wait_gen = 0                    # raised by drop_waits: calls from before it are no longer counted
 _meta = {}                       # project id -> slug
 _J = {}                          # project id -> job of the current request, host session only (contract 24)
 _H = {}                          # project id -> batch hold {"ids": set, "batch_id", "started_at", "touched", "stuck", "step", "part"} (contract 14)
@@ -239,7 +240,14 @@ def _part_info(pid, slug):
 
 
 def _host_waiting(pid):
-    return _waiting.get(pid, 0) + _waiting.get("*", 0) > 0
+    return _waiting.get(pid, 0) + _waiting.get("*", 0) > 0 or _app.designer_ready()
+
+
+def drop_waits():
+    """The session on this server is gone: its `clad wait` calls still in flight say nothing any more."""
+    global _wait_gen
+    _wait_gen += 1
+    _waiting.clear()
 
 
 def listening(pid):
@@ -533,6 +541,11 @@ def subscriber_count(pid=None):
 def _presence_event(pids):
     for pid in pids:
         publish(pid, "presence", {"state": state_json(pid)})
+
+
+def presence_changed():
+    """The host session's readiness changed: tell every open project."""
+    _presence_event(list(_subs))
 
 
 # ------------------------------------------------------------------ read receipts and reading steps
@@ -1146,7 +1159,8 @@ def _after(method, path, query, agent, body, resp, pre):
 
 class Middleware:
     """Pure ASGI (no response buffering, so SSE streams untouched). Only requests that matter are inspected:
-    anything non-GET, anything from the CLI (X-Clad-Agent), and /api/wait."""
+    anything non-GET, anything from the CLI (X-Clad-Agent), and /api/wait. A watcher's wait is left alone: it delivers
+    events without counting as presence, reading or working."""
 
     def __init__(self, app):
         self.app = app
@@ -1159,6 +1173,8 @@ class Middleware:
         agent = headers.get(b"x-clad-agent", b"").lower() == b"claude" \
             and not auth._cookie_of(scope.get("headers", []))        # a browser session is never the host session
         is_wait = path == "/api/wait"
+        if is_wait and re.search(rb"(?:^|&)watcher=(1|true|yes|on)(?:&|$)", scope.get("query_string", b""), re.I):
+            return await self.app(scope, receive, send)
         if not (is_wait or method in ("POST", "PUT", "PATCH", "DELETE") or (agent and method == "GET")) \
                 or path.endswith("/events") or path.endswith("/activity"):
             return await self.app(scope, receive, send)
@@ -1171,6 +1187,7 @@ class Middleware:
             if proj:
                 from urllib.parse import unquote
                 wkeys = (await asyncio.to_thread(_resolve, f"/api/projects/{unquote(proj)}/x"))[0] or "*"
+            gen = _wait_gen
             _waiting[wkeys] = _waiting.get(wkeys, 0) + 1
             await asyncio.to_thread(_presence_event, [wkeys] if wkeys != "*" else list(_subs))
         buf = {"req": b"", "resp": b"", "status": 0}
@@ -1192,9 +1209,10 @@ class Middleware:
             await self.app(scope, recv, snd)
         finally:
             if is_wait:
-                _waiting[wkeys] = max(0, _waiting.get(wkeys, 1) - 1)
-                if not _waiting[wkeys]:
-                    _waiting.pop(wkeys, None)
+                if gen == _wait_gen:
+                    _waiting[wkeys] = max(0, _waiting.get(wkeys, 1) - 1)
+                    if not _waiting[wkeys]:
+                        _waiting.pop(wkeys, None)
                 try:
                     await asyncio.shield(asyncio.to_thread(_presence_event, [wkeys] if wkeys != "*" else list(_subs)))
                 except BaseException:

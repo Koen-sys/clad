@@ -109,6 +109,7 @@ use the project's only part (build: the part whose work-dir part.py was given) o
   clad inbox [PROJECT]                       unread chat messages + unseen comments (marks them read)
   clad say PROJECT TEXT                      post a chat message as claude
   clad wait [-p PROJECT] [-t SECONDS]        block until the user writes (exit 0 events, 2 timeout)
+  clad wait --watcher ...                    the same for a script that waits for the session: not counted as connected
   clad activity PROJECT TEXT [--part SLUG] [--comments 3,4] | --done   show a step of what claude is doing in the UI
   clad measure PROJECT A [B] [-v N]          exact measurement: A/B = face:3 edge:7 vertex:2 point:x,y,z@face:3
 
@@ -512,7 +513,7 @@ def cmd_ask(a):
 def cmd_wait(a):
     if a.project and not_host(a.project):
         sys.exit(1)                  # not 2 (= timeout, wait again): there will never be events
-    q = f"?timeout={a.timeout}" + (f"&project={a.project}" if a.project else "")
+    q = f"?timeout={a.timeout}" + (f"&project={a.project}" if a.project else "") + ("&watcher=1" if a.watcher else "")
     end = time.time() + a.timeout
     while True:                      # a restarting server is waited out (not an instant error loop)
         try:
@@ -1875,6 +1876,8 @@ def main():
     s.add_argument("-o", "--option", action="append"); s.add_argument("--comment", type=int); s.add_argument("--part")
     s.add_argument("--wait", type=int, metavar="SECONDS"); s.set_defaults(f=cmd_ask)
     s = sub.add_parser("wait"); s.add_argument("-p", "--project"); s.add_argument("-t", "--timeout", type=int, default=60)
+    s.add_argument("--watcher", action="store_true",
+                   help="for a script that waits on the session's behalf: gets the events, but does not count as connected or listening")
     s.set_defaults(f=cmd_wait)
     s = sub.add_parser("activity"); s.add_argument("project"); s.add_argument("text", nargs="?")
     s.add_argument("--clear", action="store_true"); s.add_argument("--done", action="store_true")

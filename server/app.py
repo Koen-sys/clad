@@ -451,9 +451,15 @@ def project_json(con, p):
 
 
 # ------------------------------------------------------------------ presence
-PRESENCE = {"last_seen": None, "activity": None, "activity_project": None, "activity_at": 0.0, "waiting": 0}
+PRESENCE = {"last_seen": None, "activity": None, "activity_project": None, "activity_at": 0.0, "waiting": 0,
+            "ready_until": 0.0, "reported": None,   # the watcher's last report (see report_ready)
+            "gen": 0}                               # raised when waits in flight stop counting
 CONNECTED_WINDOW = 120
 ACTIVITY_TTL = 600
+READY_TTL = 45          # a `ready` report counts this long; a watcher that stops reporting has died
+_clock = time.monotonic
+_ready_lock = threading.Lock()
+_ready_timer = None
 
 
 class PresenceIn(BaseModel):
@@ -461,12 +467,49 @@ class PresenceIn(BaseModel):
     project: str | None = None
     activity: str | None = None
     clear_activity: bool = False
+    ready: bool | None = None        # from the process watching the host session: can it take a message right now?
+
+
+def designer_ready():
+    """The watcher says the host session is ready: it counts as connected and waiting. Used by presence_json and activity."""
+    return _clock() < PRESENCE["ready_until"]
+
+
+def report_ready(ready):
+    global _ready_timer
+    with _ready_lock:
+        was = PRESENCE["reported"]
+        if was and not designer_ready():
+            was = None                          # the last "ready" ran out
+        PRESENCE["ready_until"] = _clock() + READY_TTL if ready else 0.0
+        PRESENCE["reported"] = ready
+        changed = was is not ready
+        if changed and not ready:               # gone at once: what its earlier calls and waits left behind is stale
+            PRESENCE.update(last_seen=None, activity=None, activity_project=None, waiting=0, gen=PRESENCE["gen"] + 1)
+            activity.drop_waits()
+        if _ready_timer:
+            _ready_timer.cancel()
+        _ready_timer = None
+        if ready:                               # open browsers hear about an expiry too
+            _ready_timer = threading.Timer(READY_TTL + 0.1, expire_ready)
+            _ready_timer.daemon = True
+            _ready_timer.start()
+    if changed:
+        activity.presence_changed()
+
+
+def expire_ready():
+    with _ready_lock:
+        if not PRESENCE["reported"] or designer_ready():
+            return
+        PRESENCE["reported"] = None
+    activity.presence_changed()
 
 
 def presence_json():
     now = time.time()
     ls = PRESENCE["last_seen"]
-    waiting = PRESENCE["waiting"] > 0
+    waiting = PRESENCE["waiting"] > 0 or designer_ready()
     act = PRESENCE["activity"]
     if act and now - PRESENCE["activity_at"] > ACTIVITY_TTL:
         PRESENCE["activity"] = PRESENCE["activity_project"] = act = None
@@ -477,6 +520,9 @@ def presence_json():
 
 @app.post("/api/presence")
 def post_presence(body: PresenceIn):
+    if body.ready is not None:                  # a report about the session, not a sign of life from it
+        report_ready(body.ready)
+        return presence_json()
     PRESENCE["last_seen"] = time.time()
     if body.clear_activity:
         PRESENCE["activity"] = PRESENCE["activity_project"] = None
@@ -1770,13 +1816,15 @@ def pending_events(project=None):
 
 
 @app.get("/api/wait")
-async def wait_for_events(project: str | None = None, timeout: float = 60):
+async def wait_for_events(project: str | None = None, timeout: float = 60, watcher: bool = False):
     timeout = max(0.0, min(float(timeout), 600.0))
     if project:
         with db() as con:
             project_row(con, project)
-    PRESENCE["waiting"] += 1
-    PRESENCE["last_seen"] = time.time()
+    gen = PRESENCE["gen"]
+    if not watcher:                  # a watcher's polling says nothing about the session it watches
+        PRESENCE["waiting"] += 1
+        PRESENCE["last_seen"] = time.time()
     try:
         end = time.time() + timeout
         while True:
@@ -1787,8 +1835,9 @@ async def wait_for_events(project: str | None = None, timeout: float = 60):
                 return {"events": []}
             await asyncio.sleep(1)
     finally:
-        PRESENCE["waiting"] -= 1
-        PRESENCE["last_seen"] = time.time()
+        if not watcher and gen == PRESENCE["gen"]:
+            PRESENCE["waiting"] -= 1
+            PRESENCE["last_seen"] = time.time()
 
 
 # ------------------------------------------------------------------ thumbnails

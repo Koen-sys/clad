@@ -107,7 +107,7 @@ bellows, plungers) has a real shape for every length in its range. Both are buil
 `clad ask <project> "question" [-o "option" ...] [--comment ID] [--part SLUG] [--wait SECONDS]` posts a question card (one concise question, max ~400 chars, no 2-sentence limit)
 and prints its id; options are 2 to 6 short buttons. The answer (a clicked option or any typed message while the question is open) wakes `clad wait` like any message and shows in `clad inbox` as
 "answer to question #Q: ...". `--wait` blocks for the answer (exit 2 on timeout). Over MCP the tool is `ask_user`. A question with `--comment` counts like a reply for batch completion.
-The UI shows whether I'm connected (every `clad` call is a heartbeat; `clad wait` counts as listening).
+The UI shows whether I'm connected (every `clad` call is a heartbeat; `clad wait` counts as listening). A script that waits on the session's behalf uses `clad wait --watcher`, which does not count, and reports `POST /api/presence {"ready": true|false}` instead (lasts 45 s).
 1. Greet with `clad say <project> "..."`, then loop on `clad wait -p <project> -t 120`.
    Exit 0 = events (the user wrote a chat message or a comment), exit 2 = timeout: just wait again.
 2. On events run `clad inbox <project>`: it prints the messages and comments with the selected geometry and

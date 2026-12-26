@@ -1,7 +1,7 @@
 # Contract 31: the robot plays dead, a quiet status line, full messages
 
 User request, 2026-12-26: remove Show more / Show less in the chat, remove "The designer is listening", and let the robot play dead
-when the Designer isn't connected. Client only. Extends contracts 25 and 30; replaces the clamping line of contract 9.
+when the Designer isn't connected. Client only, apart from "Real presence" at the end. Extends contracts 25 and 30; replaces the clamping line of contract 9.
 
 ## Chat
 - Every message is shown in full (no clamp, no button). Long words wrap; the chat never scrolls sideways. Auto-scroll and the
@@ -22,3 +22,11 @@ when the Designer isn't connected. Client only. Extends contracts 25 and 30; rep
   "The Designer is not connected."
 - `window.CladRobot.now.phase` is `fall` or `dead`. Only transform and opacity move in the drawing; `prefers-reduced-motion`: a still
   picture, no peeking.
+
+## Real presence
+A watcher that wakes the host session polls for it, so its polling says nothing about the session itself.
+- `GET /api/wait?watcher=1` (`clad wait --watcher`): the same events, but no presence, no read receipts, no working state.
+- `POST /api/presence {"ready": bool}` (service only). `true`: connected and listening for 45 s; not a heartbeat.
+  `false`: not connected at once; the heartbeat, activity text and waits in flight are dropped. A later `clad` call counts
+  as usual. Without a new report the readiness runs out. Every change is pushed as the `presence` event.
+- Without these, everything behaves as before (plain `clad wait` counts as listening).

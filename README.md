@@ -30,6 +30,9 @@ and builds a new version. Comments stay attached to the right geometry across ve
 ## Phase 1b: start page, live Claude, chat, measuring
 - **Presence:** the UI shows whether Claude is connected (any `clad` call, or a running `clad wait`) and what it is
   doing (`clad activity`).
+  A script that waits on behalf of the session on the server (to wake it) uses `clad wait --watcher`, which does not
+  count as connected, and reports whether that session can take a message with `POST /api/presence` `{"ready": true|false}`
+  (service access only; a report lasts 45 s).
 - **Chat per project:** you write messages (optionally with selections and a screenshot); Claude answers with
   `clad say`. Build results appear as system messages.
 - **Live mode:** `clad wait` blocks (long-poll, `/api/wait`) until you write a message or comment; `clad inbox` reads them.
