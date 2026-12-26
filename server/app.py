@@ -1688,7 +1688,7 @@ class MessageIn(BaseModel):
     version_id: int | None = None
     selections: list[dict] = []
     snapshot: str | None = None
-    reply_to: int | None = None         # answer to a question message (default: the most recent open question)
+    reply_to: int | None = None         # answer to a question message (default without selections: the most recent open question)
 
 
 class ReadIn(BaseModel):
@@ -1755,7 +1755,7 @@ def create_message(ref: str, body: MessageIn):
                 if not q:
                     raise HTTPException(400, "reply_to is not a question of this project")
                 reply_to = q["id"]
-            else:
+            elif not sels:                          # pointing at geometry is a request of its own: the question stays open
                 reply_to = asks.open_question(con, p["id"])
         cur = con.execute("""INSERT INTO messages(project_id, author, text, selections, version_id, read_by_claude, created, reply_to)
                              VALUES(?,?,?,?,?,?,?,?)""",

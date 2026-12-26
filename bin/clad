@@ -392,13 +392,26 @@ def cmd_failed(a):
     print(r.get("error") or r.get("log"))
 
 
+def msg_where(m):
+    return f" (v{m['version_num']}{' of ' + m['part'] if m.get('part') else ''})" if m.get("version_num") else ""
+
+
+def answer_where(m):
+    """Part/version of an answer, only when it carries something to look at."""
+    return msg_where(m) if m.get("description") or m.get("snapshot_path") or m.get("image_paths") else ""
+
+
 def show_msg(m):
     if m.get("reply_to"):
         q = (m.get("question_text") or "").replace("\n", " ")
-        print(f"[{m['project']}] {m['author']} answer to question #{m['reply_to']}: {m['text']}" + (f"\n    (question: {q})" if q else ""))
-        return
-    where = f" (v{m['version_num']}{' of ' + m['part'] if m.get('part') else ''})" if m.get("version_num") else ""
-    print(f"[{m['project']}] {m['author']} message #{m['id']}{where}: {m['text']}")
+        print(f"[{m['project']}] {m['author']}{answer_where(m)} answer to question #{m['reply_to']}: {m['text']}" + (f"\n    (question: {q})" if q else ""))
+    else:
+        print(f"[{m['project']}] {m['author']} message #{m['id']}{msg_where(m)}: {m['text']}")
+    show_attached(m)
+
+
+def show_attached(m):
+    """What the user pointed at: selection, snapshot, images."""
     for d in m.get("description", []):
         print(f"    → {d}")
     if m.get("snapshot_path"):
@@ -503,7 +516,8 @@ def cmd_ask(a):
         for x in die_on_error(call("GET", f"/api/projects/{a.project}/messages?after={m['id']}")):
             if x.get("reply_to") == m["id"] and x["author"] == "user":
                 call("POST", f"/api/messages/{x['id']}/read", {})
-                print(f"answer to question #{m['id']}: {x['text']}")
+                print(f"{answer_where(x)} answer to question #{m['id']}: {x['text']}".lstrip())
+                show_attached(x)
                 return
         time.sleep(2)
     print(f"no answer after {a.wait}s")

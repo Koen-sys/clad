@@ -105,8 +105,8 @@ bellows, plungers) has a real shape for every length in its range. Both are buil
 ## Live mode (preferred while the user has the project open)
 **Questions.** All questions to the user go into the project's Clad chat with `clad ask` (options when there are obvious choices, `--comment ID` when it's about an edit). Never ask in the terminal, with AskUserQuestion, or via Remote Control about Clad work. After asking, continue with the parts of the task that don't depend on the answer, then `clad wait`.
 `clad ask <project> "question" [-o "option" ...] [--comment ID] [--part SLUG] [--wait SECONDS]` posts a question card (one concise question, max ~400 chars, no 2-sentence limit)
-and prints its id; options are 2 to 6 short buttons. The answer (a clicked option or any typed message while the question is open) wakes `clad wait` like any message and shows in `clad inbox` as
-"answer to question #Q: ...". `--wait` blocks for the answer (exit 2 on timeout). Over MCP the tool is `ask_user`. A question with `--comment` counts like a reply for batch completion.
+and prints its id; options are 2 to 6 short buttons. The answer (a clicked option, or any typed message without a selection while the question is open) wakes `clad wait` like any message and shows in `clad inbox` as
+"answer to question #Q: ...". A message with a selection is an ordinary message (it may be an unrelated request) and the question stays open. `--wait` blocks for the answer (exit 2 on timeout). Over MCP the tool is `ask_user`. A question with `--comment` counts like a reply for batch completion.
 The UI shows whether I'm connected (every `clad` call is a heartbeat; `clad wait` counts as listening). A script that waits on the session's behalf uses `clad wait --watcher`, which does not count, and reports `POST /api/presence {"ready": true|false}` instead (lasts 45 s).
 1. Greet with `clad say <project> "..."`, then loop on `clad wait -p <project> -t 120`.
    Exit 0 = events (the user wrote a chat message or a comment), exit 2 = timeout: just wait again.

@@ -1,8 +1,9 @@
 """Questions from Claude to the user, asked inside the project's chat (all Clad agents: host session via `clad ask`, MCP via ask_user).
 
 A question is a chat message with author 'claude' and kind 'question' (columns: kind, options JSON, comment_id, ask_part).
-The user's answer is a normal user message with `reply_to` = the question id (an option click, or a typed message while a
-question is open: it links to the most recent open question). A question is open while no message has reply_to = its id.
+The user's answer is a normal user message with `reply_to` = the question id (an option click, or a typed message without
+a selection while a question is open: it links to the most recent open question). A message with a selection is an ordinary
+message unless it names reply_to. A question is open while no message has reply_to = its id.
 """
 import json
 import time
