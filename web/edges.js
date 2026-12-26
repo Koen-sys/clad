@@ -70,6 +70,13 @@ function* build(g) {
   return levels;
 }
 
+// the geometry record is dropped: free its levels and forget it
+export function disposeEdges(g) {
+  const at = queue.findIndex(j => j.g === g); if (at >= 0) queue.splice(at, 1);
+  built.get(g)?.forEach(l => l.dispose()); built.delete(g);
+  for (const e of live) if (e.userData.lod === g) live.delete(e);
+}
+
 // run queued builds for about `ms`
 function work(ms) {
   const start = performance.now();

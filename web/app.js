@@ -10,7 +10,7 @@ import { icon } from './icons.js';
 import { createSectionProfile } from './sectionprofile.js';
 import { createLasso, collect, mergeLasso, selKey } from './lasso.js';
 import { createFrames } from './ondemand.js';
-import { instanceEdges, chooseEdgeLevels } from './edges.js';
+import { instanceEdges, chooseEdgeLevels, disposeEdges } from './edges.js';
 import { setPlanes, hideTiny } from './lean.js';
 import { accelerate } from './bvh.js';
 import { screenCandidates } from './pickfast.js';
@@ -95,11 +95,19 @@ function clearWorld() {
   for (const o of [...world.children]) { world.remove(o); o.geometry?.dispose(); if (o === edgeLines) disposeLineMat(o.material); }
   overlay.clear();
   clearMeasures(); clearDims();
+  partMesh = capMesh = edgeLines = vertPoints = faceOfTri = null; vertRange = [];      // they keep the mesh alive
+}
+
+// meshload.js already gives typed arrays: used as they are. The JSON fallback has plain ones, converted in place so that they can go.
+function typedMesh(mesh) {
+  if (!(mesh.positions instanceof Float32Array)) mesh.positions = new Float32Array(mesh.positions);
+  if (!(mesh.indices instanceof Uint32Array)) mesh.indices = new Uint32Array(mesh.indices);
+  return mesh;
 }
 
 function buildScene(mesh, report) {
   clearWorld();
-  const pos = new Float32Array(mesh.positions), idx = new Uint32Array(mesh.indices);
+  const { positions: pos, indices: idx } = typedMesh(mesh);
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.setIndex(new THREE.BufferAttribute(idx, 1));
@@ -651,8 +659,10 @@ $('#banner').onclick = () => { S.followLatest = true; go(S.project.slug, S.part.
 async function loadComments(force) {
   if (!S.project) return;
   if (!S.part && S.view !== 'asm') return;
+  const slug = S.project.slug;
   const [list0, drafts] = await Promise.all(['status=open', 'status=draft'].map(q => api(S.view === 'asm' ? `/api/projects/${S.project.slug}/comments?all=1${q && '&' + q}`
     : `${partApi()}/comments?${[S.versionId ? 'version=' + S.versionId : '', q].filter(Boolean).join('&')}`)));
+  if (S.project?.slug !== slug) return;
   const list = [...list0, ...drafts];         // drafts (Edits tray) get pins too
   const sig = JSON.stringify(list);
   if (!force && sig === S.lastSig) return;
@@ -675,8 +685,8 @@ async function route() {
   const left = () => location.hash.replace(/^#\/?/, '').split('/').filter(Boolean)[0] !== slug;      // went elsewhere meanwhile
   let project; try { project = await getProject(slug); } catch { return left() ? undefined : showHome(); }
   if (left()) return;
+  if (!sameProject) { releaseProject(); S.part = null; S.asm = null; gUser.clear(); }
   S.project = project;
-  if (!sameProject) { S.part = null; S.selInst = null; S.asm = null; S.versionId = null; S.mesh = null; S.check = null; S.selection = []; gUser.clear(); }
   pollChat();
   const kind = seg[1];
   const legacyV = kind && /^v\d+$/.test(kind) ? kind : null;
@@ -707,25 +717,26 @@ async function showPart(ps, vparam, sameProject) {
   $('#tab-comments').hidden = C.tab !== 'comments'; $('[data-tab=comments]').hidden = false;
   $('#hint').textContent = HINT_PART;
   const samePart = S.part?.slug === ps.slug && sameProject;
+  const tok = ++partTok, stale = () => tok !== partTok || S.view !== 'part';      // left, or another part was asked for
   const part = await api(`/api/projects/${S.project.slug}/parts/${ps.slug}`);
-  if (S.view !== 'part') return;                   // back on the start page meanwhile
+  if (stale()) return;
   S.part = part;
   setCrumb(S.part.name);
   const vs = S.part.versions;
   if (!vs.length) {
-    S.versionId = null; S.mesh = null; clearWorld(); renderVersions(); $('#buildinfo').textContent = '';
+    S.versionId = null; S.mesh = null; S.meshVid = null; clearWorld(); renderVersions(); $('#buildinfo').textContent = '';
     $('#stats').innerHTML = `<span class="mute">Nothing built yet: the Designer builds with <code>clad build ${esc(S.project.slug)} part.py --part ${esc(S.part.slug)}</code>.</span>`;
     $('#downloads').innerHTML = ''; $('#tokrow').hidden = true; S.comments = []; renderComments(); return;
   }
   const want = vparam ? vs.find(x => x.num === +vparam.slice(1)) : vs.at(-1);
   const ver = want || vs.at(-1);
   S.followLatest = ver.id === vs.at(-1).id;
-  if (ver.id !== S.versionId || !samePart) {
+  S.versionId = ver.id;
+  if (ver.id !== S.meshVid || !samePart) {      // meshVid: what is in the scene (a load can fail or be left)
     const keepCam = samePart && S.mesh;
-    S.versionId = ver.id;
     const [meta, mesh] = await Promise.all([api(`/api/versions/${ver.id}`), import('./meshload.js').then(m => m.loadMesh(`/api/versions/${ver.id}/mesh`, () => api(`/api/versions/${ver.id}/mesh`)))]);
-    if (S.view !== 'part') { S.versionId = null; return; }
-    S.version = meta; S.mesh = mesh; S.selection = []; S.hover = null; S.highlightCheck = null; S.focusComment = null;
+    if (stale()) return;
+    S.version = meta; S.mesh = mesh; S.meshVid = ver.id; S.selection = []; S.hover = null; S.highlightCheck = null; S.focusComment = null;
     buildScene(mesh, meta.report); renderChips();
     if (!keepCam) { setView('iso'); if (S.section.on) { section.forget(); section.setOn(true); } }
     maybeThumb(ver.id);
@@ -735,7 +746,20 @@ async function showPart(ps, vparam, sameProject) {
   renderVersions(); renderPart(); await loadComments(true);
 }
 
+// Leaving for the start page or another project: the viewer lets go of everything of the old one, and loads that are
+// still running find their token stale (nothing of theirs is put back or drawn).
+function releaseProject() {
+  asmTok++; partTok++;
+  asmMove.setTriad(false); showCheckBox(null); hlClear();
+  for (const r of [...asmRecs]) removeRec(r);
+  pruneGeo([]); clearWorld();
+  Object.assign(S, { mesh: null, meshVid: null, version: null, versionId: null, comments: [], lastSig: '', psig: '', check: null, checkSel: null,
+    selInst: null, selection: [], hover: null, focusComment: null, highlightCheck: null });
+  renderer.renderLists.dispose();
+}
+
 function showHome() {                         // the start page is home.js
+  releaseProject();
   S.view = 'home'; S.part = null; document.body.classList.remove('asm');
   $('#proj').hidden = true; $('#home').hidden = false; $('#crumb').textContent = ''; $('#buildinfo').textContent = '';
   S.project = null; S.versionId = null; renderPresence(); window.CladHome.show();
@@ -1033,7 +1057,8 @@ async function measureClick(p) {
 async function pollProject() {
   if (!S.project || $('#proj').hidden || xformBusy) return;
   try {
-    const p = await getProject(S.project.slug);
+    const slug = S.project.slug, p = await getProject(slug);
+    if (S.project?.slug !== slug) return;
     if (S.view === 'part') {
       const mine = p.parts.find(x => x.slug === S.part?.slug);
       S.project = p;
@@ -1062,7 +1087,8 @@ setInterval(() => { if (!document.hidden && !(window.CladLive?.ok && ++liveTickP
 const asmGroup = new THREE.Group(), asmDeco = new THREE.Group(); scene.add(asmGroup, asmDeco);
 asmGroup.visible = false;
 const asmRecs = [];                          // {inst, vid, group, mesh3, cap, edges, geo, mesh, faceOfTri, vertRange, base, M, ofs}
-const AGEO = new Map();
+const AGEO = new Map();         // geoKey and mesh_key -> promise of a geometry record; only what the shown assembly uses is kept
+let partTok = 0;
 const PALETTE = [0x9fb4d0, 0xa8c9a0, 0xd8b98a, 0xc59fc0, 0x93c9c4, 0xd6a3a3];
 let asmTok = 0, xformBusy = false, checkBox = null;
 const colorOf = part => PALETTE[Math.max(0, S.project.parts.findIndex(x => x.id === part?.id)) % PALETTE.length];   // by position: parts.idx can repeat
@@ -1085,8 +1111,9 @@ function loadAsmGeo(inst) {
   if (AGEO.has(id)) return AGEO.get(id);
   if (key && AGEO.has(key)) { AGEO.set(id, AGEO.get(key)); return AGEO.get(id); }
   const json = () => api(inst.mesh);                       // "~": a spring length that is not built yet has only the JSON stand-in
-  AGEO.set(id, (String(id).endsWith('~') ? json() : import('./meshload.js').then(m => m.loadMesh(inst.mesh, json))).then(mesh => {
-    const pos = new THREE.BufferAttribute(new Float32Array(mesh.positions), 3), idx = new THREE.BufferAttribute(new Uint32Array(mesh.indices), 1);
+  const loading = (String(id).endsWith('~') ? json() : import('./meshload.js').then(m => m.loadMesh(inst.mesh, json))).then(mesh => {
+    typedMesh(mesh);
+    const pos = new THREE.BufferAttribute(mesh.positions, 3), idx = new THREE.BufferAttribute(mesh.indices, 1);
     const geo = new THREE.BufferGeometry(); geo.setAttribute('position', pos); geo.setIndex(idx); geo.computeVertexNormals();
     const faceOfTri = new Int32Array(idx.count / 3);
     const vertRange = mesh.faceRanges.map(([start, count], fid) => {
@@ -1099,11 +1126,22 @@ function loadAsmGeo(inst) {
     });
     const seg = [];
     for (const e of mesh.edges) for (let i = 0; i < e.points.length - 1; i++) seg.push(...e.points[i], ...e.points[i + 1]);
-    const edge = new THREE.BufferGeometry(); edge.setAttribute('position', new THREE.Float32BufferAttribute(seg, 3));
-    return { mesh, geo, pos, idx, nor: geo.attributes.normal, thread: threadAttributes(mesh), edge, edge2: segGeometry(new Float32Array(seg)), faceOfTri, vertRange };
-  }));
-  if (key) AGEO.set(key, AGEO.get(id));
-  return AGEO.get(id);
+    return { mesh, geo, pos, idx, nor: geo.attributes.normal, thread: threadAttributes(mesh), edge2: segGeometry(new Float32Array(seg)), faceOfTri, vertRange };
+  });
+  AGEO.set(id, loading);
+  if (key) AGEO.set(key, loading);
+  loading.catch(() => { for (const [k, p] of AGEO) if (p === loading) AGEO.delete(k); });      // a failed load is tried again next time
+  return loading;
+}
+// drop every entry `insts` do not use, and free what no kept entry and no record uses
+function pruneGeo(insts) {
+  const used = new Set(insts.flatMap(i => [geoKey(i), i.mesh_key])), dropped = new Set();
+  for (const [k, p] of AGEO) if (!used.has(k)) { dropped.add(p); AGEO.delete(k); }
+  for (const p of AGEO.values()) dropped.delete(p);
+  for (const p of dropped) p.then(g => {
+    if (asmRecs.some(r => r.mesh === g.mesh)) return;
+    g.geo.dispose(); g.edge2.dispose(); disposeEdges(g);
+  }, () => {});
 }
 
 function makeRec(inst, g, part) {
@@ -1164,7 +1202,7 @@ function asmDecor() {
 
 async function showAsm(sameProject) {
   const was = S.view;
-  if (was === 'part') { clearWorld(); S.mesh = null; S.versionId = null; }
+  if (was === 'part') { clearWorld(); S.mesh = null; S.meshVid = null; S.versionId = null; }
   S.view = 'asm'; document.body.classList.add('asm'); S.part = null;
   S.selection = []; S.hover = null; S.focusComment = null; S.comments = []; S.lastSig = '';
   $('#lp-part').hidden = true; $('#lp-asm').hidden = false; $('#asmbar').hidden = false; $('#toolbar').hidden = false;
@@ -1175,15 +1213,19 @@ async function showAsm(sameProject) {
   $('#hint').textContent = HINT_ASM; $('#plseg').hidden = false;
   $('#buildinfo').textContent = '';
   setCrumb(null); renderChips();
-  const newCam = S.camAsm !== S.project.slug; S.camAsm = S.project.slug;
+  const newCam = S.camAsm !== S.project.slug;
   $('#partslist').style.paddingTop = '';
+  const slug = S.project.slug;
   await renderAsm();
+  if (S.view !== 'asm' || S.project?.slug !== slug) return;      // left while it loaded
+  S.camAsm = slug;
   if (newCam || was === 'part') setView(newCam ? 'iso' : 'fit');
   selectPending();
   await loadComments(true);
 }
 
 async function renderAsm() {
+  if (!S.project || S.view !== 'asm') return;
   const tok = ++asmTok, P = S.project, insts = P.assembly.instances;
   S.psig = asmSig(P);
   const live = id => insts.some(i => i.id === id);     // nothing stays selected that was removed meanwhile
@@ -1203,6 +1245,7 @@ async function renderAsm() {
   renderPartsList(); renderAsmExport(); renderCheck();
   if (S.dims) rebuildDims();
   need.forEach((i, k) => { const part = P.parts.find(x => x.id === i.part_id); if (part && !part.thumbnail && part.latest?.id === i.version_id && !i.flex?.compression_mm) plateThumb(part, geos[k]); });
+  pruneGeo(need);      // older versions, other spring lengths, removed instances
 }
 
 // ---- painting
@@ -1306,7 +1349,9 @@ const asmMove = createAsmMove({ scene, camera, canvas, nav: controls,
 async function driveInst(body) {
   xformBusy = true;
   try {
-    const r = await api(`/api/projects/${S.project.slug}/mates/drive`, { method: 'POST', body });
+    const slug = S.project.slug;
+    const r = await api(`/api/projects/${slug}/mates/drive`, { method: 'POST', body });
+    if (S.project?.slug !== slug) return null;
     const list = S.project.assembly.instances;
     for (const i of r.instances || []) { const k = list.findIndex(x => x.id === i.id); if (k >= 0) list[k] = i; }
     S.project.assembly.bbox = unionBBox(list);
@@ -1318,7 +1363,9 @@ async function driveInst(body) {
 async function patchInst(id, body) {
   xformBusy = true;
   try {
-    const r = await api(`/api/projects/${S.project.slug}/assembly/instances/${id}`, { method: 'PATCH', body });
+    const slug = S.project.slug;
+    const r = await api(`/api/projects/${slug}/assembly/instances/${id}`, { method: 'PATCH', body });
+    if (S.project?.slug !== slug) return;
     const list = S.project.assembly.instances, k = list.findIndex(x => x.id === id);
     if (k >= 0) list[k] = r;
     S.project.assembly.bbox = unionBBox(list);
@@ -1343,7 +1390,11 @@ async function setVisible(want) {
 $('#isobtn').onclick = () => S.selInst == null ? toast('Select an instance first', true) : setVisible(i => i.id === S.selInst);
 $('#showall').onclick = () => setVisible(() => true);
 const getProject = slug => printlist.keep(() => api(`/api/projects/${slug}`));
-async function reloadProject() { S.project = await getProject(S.project.slug); await renderAsm(); }
+async function reloadProject() {
+  const slug = S.project?.slug; if (!slug) return;
+  const p = await getProject(slug);
+  if (S.project?.slug === slug) { S.project = p; await renderAsm(); }
+}
 
 // ---- printlist (printlist.js): a colour filter over the assembly
 const printlist = createPrintlist({ S, api, recs: asmRecs, instOf: id => instOf(id), hit: ev => hitInstance(ev, S.section.on), overlay, hint: HINT_ASM,
@@ -1365,7 +1416,7 @@ function renderAsmExport() {
 async function runCheck() {
   const slug = S.project.slug;
   let c; try { c = await api(`/api/projects/${slug}/assembly/check`); } catch (e) { $('#icheck').innerHTML = `<li class="mute">Check failed: ${esc(e.message)}</li>`; return; }
-  if (S.view !== 'asm' || S.project.slug !== slug) return;
+  if (S.view !== 'asm' || S.project?.slug !== slug) return;
   S.check = c; S.checkSel = null; showCheckBox(null); renderCheck(); paint();
 }
 function showCheckBox(bb) {
@@ -1542,12 +1593,13 @@ function plateThumb(part, g) {
       const l = new THREE.DirectionalLight(0xffffff, 1.6); l.position.set(1, 2, 3); tcam.add(l); tscene.add(tcam);
     }
     const m = new THREE.Mesh(g.geo, new THREE.MeshStandardMaterial({ color: 0xcfc8bf, roughness: 0.65 }));
-    const l = new THREE.LineSegments(g.edge, new THREE.LineBasicMaterial({ color: 0x2b303a }));
+    const seg = new THREE.BufferGeometry(); seg.setAttribute('position', new THREE.BufferAttribute(g.edge2.attributes.instanceStart.data.array, 3));
+    const l = new THREE.LineSegments(seg, new THREE.LineBasicMaterial({ color: 0x2b303a }));
     tscene.add(m, l); g.geo.computeBoundingBox();
     const c = g.geo.boundingBox.getCenter(new THREE.Vector3()), d = g.geo.boundingBox.getSize(new THREE.Vector3()).length() || 50;
     tcam.position.copy(c).addScaledVector(new THREE.Vector3(1, -1.2, 0.9).normalize(), d * 1.6); tcam.lookAt(c);
     tr.render(tscene, tcam); const data = tr.domElement.toDataURL('image/png');
-    tscene.remove(m, l); m.material.dispose();
+    tscene.remove(m, l); m.material.dispose(); l.material.dispose(); seg.dispose(); g.geo.dispose();      // nothing stays on the thumbnail renderer
     api(`/api/versions/${vid}/thumbnail`, { method: 'POST', body: { image: data } }).catch(() => {});
   } catch {}
 }
