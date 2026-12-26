@@ -226,6 +226,7 @@ pub fn uninstall() -> Result<String, String> {
         ICON.0,
         STATE,
         "gtk-look",
+        "told-restart",
         "connect.html",
         "update.lock",
         "last-check",

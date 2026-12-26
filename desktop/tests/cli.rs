@@ -783,6 +783,28 @@ fn the_desktop_file_follows_the_browser() {
     assert!(names().is_empty(), "{:?}", names());
 }
 
+/// A process with this among its arguments, as a running browser has its profile. It waits until it is dropped.
+#[cfg(unix)]
+struct Running(std::process::Child);
+
+#[cfg(unix)]
+impl Running {
+    fn with(argument: &str) -> Running {
+        let mut c = std::process::Command::new("sh");
+        c.args(["-c", "read line", "sh", argument])
+            .stdin(std::process::Stdio::piped());
+        Running(c.spawn().unwrap())
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn the_profile_allows_downloads_and_gets_the_gtk_look_once_and_only_when_unused() {
@@ -796,14 +818,16 @@ fn the_profile_allows_downloads_and_gets_the_gtk_look_once_and_only_when_unused(
         let out = run(&mut user.command(program));
         assert!(out.status.success() && text(&out).is_empty(), "{}", text(&out));
     };
-    let downloads = r#""profile":{"content_settings":{"exceptions":{"mixed_script":{"http://*,*":{"setting":1}}}}}"#;
+    let allowed = r#""content_settings":{"exceptions":{"automatic_downloads":{"http://*,*":{"setting":1}},"mixed_script":{"http://*,*":{"setting":1}}}}"#;
+    let downloads = format!(r#""profile":{{{allowed}}}"#);
+    let no_question = r#""download":{"prompt_for_download":false}"#;
 
-    // a new profile has both before the first start
+    // a new profile has all of them before the first start
     start(std::path::Path::new(BIN));
     assert_eq!(
         read(),
         format!(
-            r#"{{"browser":{{"custom_chrome_frame":true}},"extensions":{{"theme":{{"system_theme":1}}}},{downloads}}}"#
+            r#"{{"browser":{{"custom_chrome_frame":true}},{no_question},"extensions":{{"theme":{{"system_theme":1}}}},{downloads}}}"#
         )
     );
     // a profile that had the look before gets the download setting; a theme the user picked stays
@@ -815,12 +839,18 @@ fn the_profile_allows_downloads_and_gets_the_gtk_look_once_and_only_when_unused(
     start(&user.installed());
     assert_eq!(
         read(),
-        r#"{"extensions":{"theme":{"system_theme":0}},"profile":{"content_settings":{"exceptions":{"mixed_script":{"http://*,*":{"setting":1}}}},"name":"x"}}"#
+        format!(
+            r#"{{{no_question},"extensions":{{"theme":{{"system_theme":0}}}},"profile":{{{allowed},"name":"x"}}}}"#
+        )
     );
-    // once it is there, the file is not written again, and a value the user set stays
+    // once they are there, the file is not written again, and values the user set stay
     for kept in [
-        format!("{{ {downloads} }}"),
-        format!("{{ {} }}", downloads.replace(":1}", ":2}")),
+        format!("{{ {no_question},{downloads} }}"),
+        format!(
+            "{{ {},{} }}",
+            no_question.replace("false", "true"),
+            downloads.replace(":1}", ":2}")
+        ),
     ] {
         std::fs::write(&file, &kept).unwrap();
         start(&user.installed());
@@ -834,21 +864,53 @@ fn the_profile_allows_downloads_and_gets_the_gtk_look_once_and_only_when_unused(
         r#"{"browser":{"custom_chrome_frame":false,"other":[1,"a"]},"extensions":{"theme":{"id":"x"}},"n":1.3442700665858088e16}"#,
     )
     .unwrap();
-    // in use: left alone, and tried again at the next start
+    // in use (the lock and a process with this profile): left alone, and tried again at the next start
     let lock = profile.join("SingletonLock");
     std::os::unix::fs::symlink("somewhere-1", &lock).unwrap();
     let before = read();
+    let told = user.base().join("told-restart");
+    let ours = format!("--user-data-dir={}", profile.display());
+    // as its own argument, and in one with the others, as Chromium's processes have it
+    for argument in [ours.clone(), format!("browser --type=renderer {ours} --lang=en")] {
+        let _browser = Running::with(&argument);
+        start(&user.installed());
+        assert_eq!(read(), before, "{argument}");
+        assert!(!marker.exists());
+    }
+    // the user was asked to start Clad again, and is not asked twice on one day
+    let asked = std::fs::read_to_string(&told).unwrap();
+    std::fs::write(&told, format!("{}", asked.parse::<u64>().unwrap() - 100)).unwrap();
+    let earlier = std::fs::read_to_string(&told).unwrap();
+    {
+        let _browser = Running::with(&ours);
+        start(&user.installed());
+        assert_eq!(std::fs::read_to_string(&told).unwrap(), earlier);
+        // nothing to ask when the running browser has the setting
+        std::fs::remove_file(&told).unwrap();
+        std::fs::write(&file, format!("{{{downloads}}}")).unwrap();
+        start(&user.installed());
+        assert!(!told.exists());
+        std::fs::write(&file, &before).unwrap();
+    }
+    // a lock left over from a crash does not block, nor does a browser with another profile
+    let others = [
+        format!("{ours}-other"),
+        format!("{ours}/inner"),
+        format!("{ours} 2"),
+        format!("browser {ours}2 --lang=en"),
+        "--user-data-dir=/somewhere/else".to_string(),
+    ];
+    let _others: Vec<Running> = others.iter().map(|a| Running::with(a)).collect();
     start(&user.installed());
-    assert_eq!(read(), before);
-    assert!(!marker.exists());
-    std::fs::remove_file(&lock).unwrap();
-    start(&user.installed());
+    assert!(std::fs::symlink_metadata(&lock).is_ok(), "the lock is the browser's");
+    assert!(!told.exists());
     assert_eq!(
         read(),
         format!(
-            r#"{{"browser":{{"custom_chrome_frame":true,"other":[1,"a"]}},"extensions":{{"theme":{{"id":"x","system_theme":1}}}},"n":1.3442700665858088e+16,{downloads}}}"#
+            r#"{{"browser":{{"custom_chrome_frame":true,"other":[1,"a"]}},{no_question},"extensions":{{"theme":{{"id":"x","system_theme":1}}}},"n":1.3442700665858088e+16,{downloads}}}"#
         )
     );
+    std::fs::remove_file(&lock).unwrap();
     assert_eq!(
         std::fs::read_dir(profile.join("Default")).unwrap().count(),
         1,
@@ -863,7 +925,7 @@ fn the_profile_allows_downloads_and_gets_the_gtk_look_once_and_only_when_unused(
         assert_eq!(read(), broken);
         assert!(!marker.exists());
     }
-    assert!(wait_for(|| user.starts().lines().count() == 9), "{}", user.starts());
+    assert!(wait_for(|| user.starts().lines().count() == 12), "{}", user.starts());
 
     assert!(run(user.command(&user.installed()).arg("--uninstall")).status.success());
     assert!(!user.base().exists());
@@ -885,7 +947,10 @@ fn a_download_installs_itself_and_is_removed_again() {
     assert!(links.iter().all(|l| l.exists()));
     let profile = user.base().join("profile");
     let preferences = profile.join("Default/Preferences");
-    assert!(std::fs::read_to_string(&preferences).unwrap().contains("mixed_script"));
+    let new = std::fs::read_to_string(&preferences).unwrap();
+    for key in ["mixed_script", "automatic_downloads", r#""prompt_for_download":false"#] {
+        assert!(new.contains(key), "{new}");
+    }
     // in use (the lockfile is held): left alone; a leftover one does not block
     std::fs::write(&preferences, "{}").unwrap();
     let held =
