@@ -280,7 +280,7 @@ try:
         away(pg)
         pg.hover("#robo-btn")
         time.sleep(1)
-        check("at the limit", "100% used" in text(pg) and "Limit reached" in text(pg) and "resets in under 1m" in text(pg), text(pg))
+        check("at the limit: asleep", "100% used" in text(pg) and "Back in under 1m" in text(pg) and "resets in under 1m" in text(pg), text(pg))
         time.sleep(5)
         check("window resets while watching", "0% used" in text(pg) and "has reset" in text(pg) and "100%" not in text(pg)
               and pg.get_attribute("#robo", "data-mood") == "cheerful", text(pg))

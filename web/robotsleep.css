@@ -1,0 +1,134 @@
+/* The robot asleep (robotsleep.js). Only transform and opacity move; the chat status row grows a little to hold the bed. */
+#tab-chat.hasrobot.inbed #cstatus{height:60px;line-height:20px;padding:33px 130px 6px 12px}
+#tab-chat.hasrobot.inbed.rw-small #cstatus{height:50px;padding:23px 110px 6px 12px}
+
+/* cut off at the ledge, like the rest of the robot */
+.rs{position:absolute;right:4px;bottom:0;width:116px;height:60px;overflow:hidden;pointer-events:none;display:none}
+.inbed .rs{display:block}
+.rw-small .rs{transform:scale(.83);transform-origin:100% 100%}
+.rs svg{display:block;overflow:visible}
+.inbed .rb-stage,.inbed .rb-hands{visibility:hidden}
+
+.inbed #robo-btn,.inbed #robo-btn:hover,.inbed #robo-btn:active{right:6px;width:112px;height:52px}
+.inbed.rw-small #robo-btn{width:94px;height:43px}
+.inbed .rb-bridge{right:4px;bottom:50px;width:116px;height:26px}
+.inbed.rw-small .rb-bridge{bottom:41px;height:35px}
+.inbed #robo-bubble{bottom:70px;transform-origin:calc(100% - 30px) 100%}
+.inbed #robo-bubble::after{right:26px}
+
+/* drawing: shell, ears and limbs come from robot.css. These styles alone are the sleeping picture. */
+.rs-wood{fill:color-mix(in srgb,var(--peach) 66%,var(--slate));stroke:var(--graphite);stroke-width:1}
+.rs-grain{fill:none;stroke:#0b0d1055;stroke-width:1.2;stroke-linecap:round}
+.rs-sheet{fill:var(--sand);stroke:var(--graphite);stroke-width:1}
+.rs-pillow{fill:#fffaf4;stroke:var(--mute);stroke-width:1}
+.rs-quilt{fill:color-mix(in srgb,var(--info) 62%,var(--slate));stroke:var(--graphite);stroke-width:1;stroke-linejoin:round}
+.rs-patch{fill:color-mix(in srgb,var(--info) 80%,var(--sand));stroke:var(--sand);stroke-width:.8;stroke-dasharray:1.600 1.600;opacity:.75}
+.rs-fold{fill:var(--sand);stroke:var(--graphite);stroke-width:1;stroke-linejoin:round}
+.rs-bot{transform:translate(83px,30px) rotate(13deg) scale(.86) translate(-32px,-25.5px)}
+.rs-sit,.rs-open,.rs-peek,.rs-ant,.rs-pom-lit{opacity:0}
+#robo .rs .glass{stroke:var(--slate)}
+#robo .rs .charge{opacity:.25}
+.rs-shut{fill:none;stroke:var(--sand);stroke-width:2.4;stroke-linecap:round}
+#robo .rs .rs-glow{fill:var(--mood);opacity:.25}
+.rs-mouth{fill:var(--graphite);transform-origin:32px 36.5px}
+.rs-hat{fill:var(--accent);stroke:var(--graphite);stroke-width:1.2;stroke-linejoin:round}
+.rs-stripe{fill:none;stroke:var(--sand);stroke-width:3;stroke-linecap:round}
+.rs-band{fill:none;stroke:var(--sand);stroke-width:4.2;stroke-linecap:round}
+.rs-pom{fill:color-mix(in srgb,var(--mood) 45%,var(--sand));stroke:var(--graphite);stroke-width:1}
+.rs-pom-glow{fill:var(--mood);opacity:.16}
+.rs-pom-lit{fill:var(--mood)}
+#robo .rs .rs-ant .halo{animation:none}
+.rs-z{fill:none;stroke:var(--info);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.rs-z3{stroke-width:1.9}
+
+/* the bubble is open: it opens one eye */
+.up .rs-peek{opacity:1}
+.up .rs-shut{clip-path:inset(-4px -4px -4px 50%)}
+
+/* asleep: slow breathing under the blanket, the night light, z's drifting up */
+.rs-breath{transform-origin:9px 55px}
+#robo[data-sleep=asleep] .rs-breath{animation:rs-breath 4.4s ease-in-out infinite}
+@keyframes rs-breath{50%{transform:scaleY(1.08)}}
+#robo[data-sleep=asleep] .rs-head{animation:rs-nod 4.4s ease-in-out infinite}
+@keyframes rs-nod{50%{transform:translateY(-1.6px)}}
+#robo[data-sleep=asleep] .rs-mouth{animation:rs-snore 4.4s ease-in-out infinite}
+@keyframes rs-snore{50%{transform:scale(1.35)}}
+#robo[data-sleep=asleep] .rs-pom-glow{animation:rs-night 4.4s ease-in-out infinite}
+@keyframes rs-night{50%{opacity:.34}}
+#robo[data-sleep=asleep] .rs-z{animation:rs-z 3.9s linear infinite backwards}
+#robo[data-sleep=asleep] .rs-z2{animation-delay:1.3s}
+#robo[data-sleep=asleep] .rs-z3{animation-delay:2.6s}
+@keyframes rs-z{0%{opacity:0;transform:translate(6px,5px)}20%,70%{opacity:1}100%{opacity:0;transform:translate(-4px,-3px)}}
+
+/* going to bed (2.8s): the bed comes up, it rises from its peeking place, yawns, climbs in, pulls the blanket up, the light dims */
+#robo[data-sleep=tobed] :is(.rs-bed,.rs-blanket){animation:rs-bed .42s cubic-bezier(.3,1.5,.5,1) both}
+@keyframes rs-bed{from{opacity:0;transform:translateY(30px)}}
+#robo[data-sleep=tobed] .rs-bot{animation:rs-climb 2.8s both}
+@keyframes rs-climb{
+  0%{transform:translate(72px,53.5px) rotate(0deg) scale(1) translate(-32px,-25.5px);animation-timing-function:ease-out}
+  14%,25%{transform:translate(72px,26px) rotate(0deg) scale(1) translate(-32px,-25.5px);animation-timing-function:ease-in-out}
+  33%,47%{transform:translate(72px,25px) rotate(-9deg) scale(1) translate(-32px,-25.5px);animation-timing-function:ease-in-out}
+  53%{transform:translate(73px,30px) rotate(0deg) scale(1.02,.94) translate(-32px,-25.5px);animation-timing-function:ease-out}
+  61%{transform:translate(80px,20px) rotate(10deg) scale(.92) translate(-32px,-25.5px);animation-timing-function:ease-in}
+  70%{transform:translate(83px,33px) rotate(15deg) scale(.9,.8) translate(-32px,-25.5px)}
+  76%,100%{transform:translate(83px,30px) rotate(13deg) scale(.86) translate(-32px,-25.5px)}}
+#robo[data-sleep=tobed] .rs-sit{animation:rs-sit 2.8s linear}
+@keyframes rs-sit{0%,58%{opacity:1}68%,100%{opacity:0}}
+#robo[data-sleep=tobed] .rs-arm.l{animation:rs-stretch-l 2.8s ease-in-out}
+#robo[data-sleep=tobed] .rs-arm.r{animation:rs-stretch-r 2.8s ease-in-out}
+.rs-arm.l{transform-origin:21px 49px}.rs-arm.r{transform-origin:43px 49px}
+@keyframes rs-stretch-l{0%,23%{transform:none}33%,45%{transform:rotate(128deg)}54%,100%{transform:none}}
+@keyframes rs-stretch-r{0%,23%{transform:none}33%,45%{transform:rotate(-128deg)}54%,100%{transform:none}}
+#robo[data-sleep=tobed] .rs-mouth{animation:rs-yawn 2.8s ease-in-out}
+@keyframes rs-yawn{0%,22%{transform:scale(1,.6)}34%,45%{transform:scale(2.1,2.7)}54%,100%{transform:none}}
+#robo[data-sleep=tobed] .rs-open{animation:rs-drowse 2.8s linear}
+@keyframes rs-drowse{0%,27%{opacity:1;transform:none}31%,45%{opacity:0}50%,66%{opacity:1;transform:none}74%{opacity:1;transform:scaleY(.45)}80%{opacity:1;transform:none}88%{opacity:1;transform:scaleY(.12)}90%,100%{opacity:0}}
+.rs-open{transform-origin:32px 23.5px}
+#robo[data-sleep=tobed] .rs-shut{animation:rs-closed 2.8s steps(1)}
+@keyframes rs-closed{0%{opacity:0}30%{opacity:1}48%{opacity:0}90%,100%{opacity:1}}
+#robo[data-sleep=tobed] .rs-cap{animation:rs-cap 2.8s ease-in both}
+@keyframes rs-cap{0%,50%{opacity:0;transform:translate(6px,-20px)}58%{opacity:1;transform:translate(0,1.5px)}62%,100%{opacity:1;transform:none}}
+#robo[data-sleep=tobed] .rs-breath{animation:rs-pull 2.8s cubic-bezier(.4,0,.3,1) both}
+@keyframes rs-pull{0%,69%{transform:scale(.56,.4)}84%{transform:scale(1.03,1.05)}91%,100%{transform:none}}
+#robo[data-sleep=tobed] .rs-hold{animation:rs-hold 2.8s steps(1)}
+@keyframes rs-hold{0%{opacity:0}82%,100%{opacity:1}}
+#robo[data-sleep=tobed] .rs-pom-lit{animation:rs-dim 2.8s linear}
+@keyframes rs-dim{0%,82%{opacity:1}100%{opacity:0}}
+#robo[data-sleep=tobed] .rs-pom-glow{animation:rs-dimglow 2.8s linear}
+@keyframes rs-dimglow{0%,82%{opacity:.5}}
+#robo[data-sleep=tobed] .rs-ant{animation:rs-antoff 2.8s steps(1)}
+@keyframes rs-antoff{0%{opacity:1}55%,100%{opacity:0}}
+#robo[data-sleep=wake] .rs-ant{animation:rs-anton .01s .8s forwards}
+@keyframes rs-anton{to{opacity:1}}
+#robo[data-sleep=tobed] .rs-zs{animation:rs-late 2.8s steps(1)}
+@keyframes rs-late{0%{opacity:0}99%,100%{opacity:1}}
+
+/* waking (1.5s): eyes open, a stretch, out of bed, the bed goes, down to its peeking place */
+#robo[data-sleep=wake] .rs-zs{display:none}
+#robo[data-sleep=wake] .rs-shut{opacity:0}
+#robo[data-sleep=wake] .rs-open{opacity:1;animation:rs-blink-open 1.5s linear}
+@keyframes rs-blink-open{0%{transform:scaleY(.1)}8%{transform:none}13%{transform:scaleY(.1)}18%,100%{transform:none}}
+#robo[data-sleep=wake] .rs-bot{animation:rs-getup 1.5s ease-in-out both}
+@keyframes rs-getup{
+  0%,12%{transform:translate(83px,30px) rotate(13deg) scale(.86) translate(-32px,-25.5px)}
+  32%{transform:translate(74px,26px) rotate(-8deg) scale(1) translate(-32px,-25.5px)}
+  52%{transform:translate(72px,26.5px) rotate(6deg) scale(.97,1.05) translate(-32px,-25.5px)}
+  70%{transform:translate(72px,28px) rotate(0deg) scale(1) translate(-32px,-25.5px);animation-timing-function:ease-in}
+  100%{transform:translate(72px,53.5px) rotate(0deg) scale(1) translate(-32px,-25.5px)}}
+#robo[data-sleep=wake] .rs-sit{animation:rs-up 1.5s linear both}
+@keyframes rs-up{0%,14%{opacity:0}26%,100%{opacity:1}}
+#robo[data-sleep=wake] .rs-arm.l{animation:rs-wake-l 1.5s ease-in-out}
+#robo[data-sleep=wake] .rs-arm.r{animation:rs-wake-r 1.5s ease-in-out}
+@keyframes rs-wake-l{0%,18%{transform:none}38%,56%{transform:rotate(132deg)}72%,100%{transform:none}}
+@keyframes rs-wake-r{0%,18%{transform:none}38%,56%{transform:rotate(-132deg)}72%,100%{transform:none}}
+#robo[data-sleep=wake] .rs-mouth{animation:rs-wake-yawn 1.5s ease-in-out}
+@keyframes rs-wake-yawn{0%,20%{transform:none}36%,54%{transform:scale(1.9,2.4)}68%,100%{transform:none}}
+#robo[data-sleep=wake] .rs-cap{animation:rs-capoff .5s .55s ease-in forwards}
+@keyframes rs-capoff{to{opacity:0;transform:translate(14px,-12px) rotate(8deg)}}
+#robo[data-sleep=wake] .rs-breath{animation:rs-push .45s .1s ease-in forwards}
+@keyframes rs-push{to{transform:scale(.56,.4)}}
+#robo[data-sleep=wake] .rs-hold{display:none}
+#robo[data-sleep=wake] :is(.rs-bed,.rs-blanket){animation:rs-gone .4s 1.05s ease-in forwards}
+@keyframes rs-gone{to{opacity:0;transform:translateY(30px)}}
+
+.rw-paused .rs *{animation-play-state:paused!important}

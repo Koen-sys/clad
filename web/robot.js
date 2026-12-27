@@ -1,5 +1,6 @@
 import { setupDead } from './robotdead.js';
 import { setupWork } from './robotwork.js';
+import { setupSleep, SLEEPY } from './robotsleep.js';
 // The usage robot (contract 25): it peeks over the chat composer and, on hover, focus or tap, jumps up and shows how much of
 // the Claude plan's limits is used. Admins only, on host projects (the host session works on those). Data: GET /api/claude/limits.
 const $ = s => document.querySelector(s);
@@ -10,6 +11,7 @@ const MOODS = {                                              // by the highest `
   focused: ['Over half used. I am paying attention.', 'Steady pace, captain. Beep.', 'Goggles on. Spending wisely.', 'Cruising. One eye on the meter.'],
   worried: ['Uh oh. The meter is getting full.', 'I am sweating oil over here.', 'Careful now. Not much room left.', 'Small questions are my friends.'],
   exhausted: ['Almost out. Please speak softly.', 'Running on fumes and hope.', 'So... very... full. Nap soon.', 'Bzzt. Very little left.'],
+  sleep: SLEEPY,
   dead: ['I am not here. Shh.', 'Playing dead until the Designer is back.', 'Do not poke the robot.', 'No Designer, no robot. Sorry.'],
 };
 const moodOf = u => u >= 95 ? 'exhausted' : u >= 80 ? 'worried' : u >= 50 ? 'focused' : 'cheerful';
@@ -75,6 +77,7 @@ const btn = q('#robo-btn'), bubble = q('#robo-bubble'), wins = q('.rb-wins');
 let data = null, skew = 0, asked = 0, busy = false, open = false, line = '', lineMood = '', leaveT = 0, hovering = false, touch = false;
 const work = setupWork(root, tab, { LEGS, TORSO, ANTENNA, SKULL, VISOR, EYES, MOUTH, CHEEKS, EXTRA }, () => open);
 const dead = setupDead(root, tab, { TORSO, SKULL, VISOR });
+const sleep = setupSleep(root, tab, { TORSO, ANTENNA, SKULL, VISOR });
 const serverNow = () => Date.now() / 1000 + skew;
 const set = (el, text) => { if (el.textContent !== text) el.textContent = text; };
 
@@ -110,17 +113,18 @@ function values() {                                          // a window past it
 function paint() {
   const show = eligible() && !!data?.available;
   if (root.hidden === show) { root.hidden = !show; tab.classList.toggle('hasrobot', show); }
-  if (!show) { setOpen(false, true); work.sync(); dead.sync(); return; }
+  if (!show) { setOpen(false, true); work.sync(); sleep.sync(null); dead.sync(); return; }
   const list = values(), top = Math.max(...list.map(w => w.used)), mood = moodOf(top);
   root.dataset.mood = mood;
   q('.charge').style.transform = `scaleX(${top / 100})`;
   work.sync();
-  dead.sync(work.busy());
-  const label = `Usage limit robot. ${list.map(w => `${w.label}: ${w.used}% used`).join(', ')}.${work.says()}${dead.is ? ' The Designer is not connected.' : ''}`;
+  sleep.sync(list, work.busy());
+  dead.sync(work.busy() || sleep.is);
+  const label = `Usage limit robot. ${list.map(w => `${w.label}: ${w.used}% used`).join(', ')}.${work.says()}${dead.is ? ' The Designer is not connected.' : ''}${sleep.asleep ? ' Sleeping until the limit resets.' : ''}`;
   if (btn.getAttribute('aria-label') !== label) btn.setAttribute('aria-label', label);
-  const kind = dead.is ? 'dead' : mood;
+  const kind = sleep.asleep ? 'sleep' : dead.is ? 'dead' : mood;
   if (kind !== lineMood) { lineMood = kind; const all = MOODS[kind]; line = all[Math.floor(Math.random() * all.length)]; }
-  set(q('.rb-line'), top >= 100 && !dead.is ? 'Limit reached. Wake me after the reset.' : line);
+  set(q('.rb-line'), sleep.asleep ? `${line} Back in ${span(sleep.until - serverNow())}.` : top >= 100 && !dead.is ? 'Limit reached. Wake me after the reset.' : line);
 
   const keys = list.map(w => w.key).join();
   if (wins.dataset.keys !== keys) {
