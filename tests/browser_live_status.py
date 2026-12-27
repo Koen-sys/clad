@@ -193,6 +193,20 @@ try:
         check("8 finished: pill, status line and typing line agree",
               s["pill"] != "Designer: working" and "working" not in s["status"] and not s["typing"], s)
         pg.screenshot(path=str(OUT / "live-8-finished.png"))
+        # 9. presence per project: a report about this project's own session counts instead of the server-wide one
+        def presence():
+            return pg.evaluate("""() => ({pill: document.querySelector('#pill').textContent.trim(),
+                warn: !document.querySelector('#cwarn').hidden, gone: window.CladLive.gone})""")
+
+        def reported(name, everywhere, here, connected):
+            api("/api/presence", {"ready": everywhere})
+            api("/api/presence", {"ready": here, "project": "live-demo"})
+            time.sleep(6.5)                                  # past the presence poll of the page
+            s = presence()
+            check(name, s["warn"] is not connected and s["gone"] is not connected and ("not connected" in s["pill"]) is not connected, s)
+
+        reported("9 this project's session is blocked", True, False, False)
+        reported("9 this project's session is ready, the global value is not", False, True, True)
         check("no console errors", not [e for e in errors if "422" not in e], errors[:6])
         b.close()
 finally:

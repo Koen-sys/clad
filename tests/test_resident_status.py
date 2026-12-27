@@ -23,10 +23,10 @@ def iso(ts=None):
 class Transcript:
     """A synthetic resident session: main file and agent files."""
 
-    def __init__(self, root):
+    def __init__(self, root, sid=SID):
         self.root, self.n = root, 0
-        self.main = root / f"{SID}.jsonl"
-        self.sub = root / SID / "subagents"
+        self.main = root / f"{sid}.jsonl"
+        self.sub = root / sid / "subagents"
         self.sub.mkdir(parents=True)
         self.main.touch()
 
@@ -380,3 +380,34 @@ def test_recorded_lines_do_not_open_a_turn(tr):
         assert resident.snapshot()["turn_open"] is False, text
     tr.bash("Checking the part")                 # Claude answers after all
     assert resident.snapshot()["turn_open"] is True
+
+
+def test_agent_launched_before_the_message_is_read_keeps_it_working(service, proj, tr):
+    """Seen live: an agent is launched, the message is read some seconds later, the turn ends: it showed "Done"."""
+    slug, pid, _ = proj
+    tr.user()
+    tr.launch(("aaa", "Early bird", slug))
+    time.sleep(0.05)
+    ask(service, slug, "also this")
+    tr.end(pending=1)
+    s = settled(pid)
+    assert s["state"] == "working" and [a["description"] for a in s["agents"]] == ["Early bird"]
+    tr.notify("aaa")
+    tr.user("A subagent finished")
+    tr.end()
+    assert settled(pid)["state"] != "working"
+
+
+def test_agent_launched_within_the_poll_interval_before_the_read_counts(service, proj, tr, monkeypatch):
+    """The transcript is read at most once a second: an agent launched just before the read is not seen yet at that moment."""
+    slug, pid, _ = proj
+    monkeypatch.setattr(resident, "POLL", 1.0)
+    tr.user()
+    resident.available()                        # polled: the next second reads nothing
+    tr.launch(("aaa", "Just started", slug))
+    ask(service, slug, "and this")
+    tr.end(pending=1)
+    time.sleep(1.05)
+    state(pid)
+    time.sleep(1.05)
+    assert [a["description"] for a in state(pid)["agents"]] == ["Just started"] and state(pid)["state"] == "working"

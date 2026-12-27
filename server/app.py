@@ -469,6 +469,8 @@ READY_TTL = 45          # a `ready` report counts this long; a watcher that stop
 _clock = time.monotonic
 _ready_lock = threading.Lock()
 _ready_timer = None
+PROJECT_READY = {}      # slug -> (ready, until, timer): reports about one project's own session, over the global one
+PROJECT_READY_MAX = 64
 
 
 class PresenceIn(BaseModel):
@@ -515,6 +517,37 @@ def expire_ready():
     activity.presence_changed()
 
 
+def project_ready(slug):
+    """True / False while a report about this project's session counts, else None."""
+    e = PROJECT_READY.get(slug)
+    return e[0] if e and _clock() < e[1] else None
+
+
+def report_project_ready(slug, ready):
+    with _ready_lock:
+        was = project_ready(slug)
+        old = PROJECT_READY.pop(slug, None)
+        if old:
+            old[2].cancel()
+        while len(PROJECT_READY) >= PROJECT_READY_MAX:            # the oldest report goes
+            PROJECT_READY.pop(next(iter(PROJECT_READY)))[2].cancel()
+        timer = threading.Timer(READY_TTL + 0.1, expire_project_ready, (slug,))      # open browsers hear about the expiry
+        timer.daemon = True
+        PROJECT_READY[slug] = (ready, _clock() + READY_TTL, timer)
+        timer.start()
+    if was is not ready:
+        activity.presence_changed(slug)
+
+
+def expire_project_ready(slug):
+    with _ready_lock:
+        e = PROJECT_READY.get(slug)
+        if not e or _clock() < e[1]:
+            return
+        del PROJECT_READY[slug]
+    activity.presence_changed(slug)
+
+
 def presence_json():
     now = time.time()
     ls = PRESENCE["last_seen"]
@@ -530,7 +563,10 @@ def presence_json():
 @app.post("/api/presence")
 def post_presence(body: PresenceIn):
     if body.ready is not None:                  # a report about the session, not a sign of life from it
-        report_ready(body.ready)
+        if body.project is None:
+            report_ready(body.ready)
+        elif 0 < len(body.project) <= 100:
+            report_project_ready(body.project, body.ready)
         return presence_json()
     PRESENCE["last_seen"] = time.time()
     if body.clear_activity:

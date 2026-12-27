@@ -32,7 +32,8 @@ and builds a new version. Comments stay attached to the right geometry across ve
   doing (`clad activity`).
   A script that waits on behalf of the session on the server (to wake it) uses `clad wait --watcher`, which does not
   count as connected, and reports whether that session can take a message with `POST /api/presence` `{"ready": true|false}`
-  (service access only; a report lasts 45 s).
+  (service access only; a report lasts 45 s). With `"project": "<slug>"` the report is about that project's own session
+  and counts instead of the server-wide one for that project.
 - **Chat per project:** you write messages (optionally with selections and a screenshot); Claude answers with
   `clad say`. Build results appear as system messages.
 - **Live mode:** `clad wait` blocks (long-poll, `/api/wait`) until you write a message or comment; `clad inbox` reads them.
@@ -280,6 +281,7 @@ deleted (the printer's access code is now encrypted with a key derived from it, 
 | `CLAD_URL` | `http://127.0.0.1:8801` | Server the CLI talks to |
 | `CLAD_PUBLIC_URL` | unset | Public base URL of this server (e.g. `https://clad.example.com`). The server reports it in `/healthz`; the CLI uses it for printed links (its own `CLAD_PUBLIC_URL` wins, else the server's, else `CLAD_URL`). Also the https origin users need to connect their own Claude from other computers |
 | `CLAD_CLAUDE_TRANSCRIPTS` | unset | Directory of Claude Code session transcripts. Together with `CLAD_RESIDENT_SESSION` (session id) or `CLAD_RESIDENT_SESSION_FILE` (file holding the id) it turns on token accounting for the Claude Code session on this server; otherwise tokens are null |
+| `CLAD_PROJECT_SESSIONS_FILE` | unset | JSON file naming one Claude Code session per project, written by a dispatcher: `{"version": 1, "projects": {"<slug>": {"project_id": 8, "session_id": "<uuid>"}}}`. For a listed project the live status, subagents and token counts come from that session (transcripts under `CLAD_CLAUDE_TRANSCRIPTS`); an entry with another project id is ignored. Projects not listed use the resident session |
 | `CLAD_USAGE_FILE` | unset | JSON file with the host owner's Claude plan usage (5-hour and weekly window), written by the host's Claude Code status line. Turns on the usage robot over the chat (admins only, on host projects: their own and unowned ones). While the Designer works or a part builds, the robot puts on a hard hat and works too: it shovels, hammers, saws or reads the plan, and welds, stacks, measures and tightens a bolt through the build stages. While the Designer is not connected the robot plays dead. In Docker, mount the file's directory read-only: the file is replaced atomically |
 | `CLAD_CCX` | `ccx` on PATH | CalculiX solver binary for simulations (Docker image: `/usr/bin/ccx`; Debian/Ubuntu: `apt-get install calculix-ccx`) |
 | `CLAD_SIM_WAIT` | `240` | Seconds the Designer's `sim_run` tool waits for a run (queue included) before answering "still running" |
@@ -429,4 +431,5 @@ You can see, live, that Claude is working on a part.
 - Tokens per version (`tokens` in the version JSON, `tokens_total` per part, `clad status PROJECT`, `clad parts`):
   only work by the Claude Code session on this server is counted: its transcript (`CLAD_CLAUDE_TRANSCRIPTS`, `CLAD_RESIDENT_SESSION` or
   `CLAD_RESIDENT_SESSION_FILE`; all three must be set, there are no defaults) is summed over the window from work pickup to the build. It is an approximation when the
-  session works on several projects at once; without a readable transcript (Docker) the tokens are null.
+  session works on several projects at once; a project with a session of its own (`CLAD_PROJECT_SESSIONS_FILE`) counts that
+  session since the project's previous version instead. Without a readable transcript (Docker) the tokens are null.

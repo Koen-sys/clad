@@ -5,13 +5,17 @@
   `<session>/subagents/*.jsonl`) is summed over the window (work_started, build_finished]. work_started is the start of
   the current work state in server/activity.py, or the end of the previous build of that project, whichever is later.
   This is an approximation: when the resident works on several projects at once, its usage is counted by time, not by
-  project. Only numbers and timestamps are read; message contents are never kept or logged.
+  project. A project with a session of its own (CLAD_PROJECT_SESSIONS_FILE, written by the dispatcher) counts that
+  session and its subagents instead: everything since the project's previous version, whatever the clock of the job says.
+  Only numbers and timestamps are read; message contents are never kept or logged.
   Disabled (tokens = null) when the transcript is missing or unreadable (Docker), for work done over MCP and for
   projects the session does not handle (not a host project).
 * Transcripts are parsed incrementally (file offset per file); lines of the same message id keep the last usage.
 """
 import json
 import os
+import re
+import stat
 import threading
 import time
 from datetime import datetime
@@ -88,8 +92,46 @@ def transcript_location():
     return Path(root), sid
 
 
-def transcript_files():
-    loc = transcript_location()
+# ------------------------------------------------------------------ one session per project
+SESSIONS_MAX_BYTES = 1 << 20
+_sessions = {"sig": None, "projects": {}}           # the parsed sessions file; read again only when the file changes
+
+
+def _project_entries():
+    f = os.environ.get("CLAD_PROJECT_SESSIONS_FILE")
+    if not f:
+        return {}
+    try:
+        st = os.stat(f)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > SESSIONS_MAX_BYTES:       # never block on a pipe
+            return {}
+        sig = (f, st.st_mtime_ns, st.st_ino, st.st_size)
+        with _lock:
+            if _sessions["sig"] != sig:
+                with open(f, "rb") as fh:
+                    data = json.loads(fh.read(SESSIONS_MAX_BYTES))
+                ok = isinstance(data, dict) and data.get("version") == 1 and isinstance(data.get("projects"), dict)
+                _sessions.update(sig=sig, projects=data["projects"] if ok else {})
+            return _sessions["projects"]
+    except (OSError, ValueError, RecursionError):
+        return {}
+
+
+def project_session(pid, slug):
+    """(transcripts root, session id) of the project's own session, or None. An entry made for another project id is
+    stale (the project was deleted and the slug used again)."""
+    root = os.environ.get("CLAD_CLAUDE_TRANSCRIPTS")
+    e = _project_entries().get(slug) if root and slug else None
+    if not isinstance(e, dict) or type(e.get("project_id")) is not int or e["project_id"] != pid:
+        return None
+    sid = e.get("session_id")
+    if not isinstance(sid, str) or not re.fullmatch(r"[A-Za-z0-9][\w-]{0,99}", sid):
+        return None
+    return Path(root), sid
+
+
+def transcript_files(loc=None):
+    loc = loc or transcript_location()
     if not loc:
         return []
     base, sid = loc
@@ -103,7 +145,7 @@ def transcript_files():
     return out
 
 
-def _scan(path):
+def _scan(path, sid):
     st = _T["files"].setdefault(str(path), [0, None])
     try:
         size = path.stat().st_size
@@ -133,25 +175,27 @@ def _scan(path):
         if ts is None:
             continue
         key = (m.get("id") or d.get("uuid") or f"{path}:{st[0]}") + "|" + str(d.get("requestId") or "")
-        _T["msgs"][key] = (ts, int(u.get("input_tokens") or 0), int(u.get("output_tokens") or 0),
+        _T["msgs"][(sid, key)] = (ts, int(u.get("input_tokens") or 0), int(u.get("output_tokens") or 0),
                            int(u.get("cache_read_input_tokens") or 0), int(u.get("cache_creation_input_tokens") or 0))
     st[0] += end
 
 
-def transcript_sum(t0, t1):
-    """Usage of all assistant messages with t0 < timestamp <= t1, or None when no transcript is readable."""
+def transcript_sum(t0, t1, loc=None):
+    """Usage of one session's assistant messages with t0 < timestamp <= t1 (default: the resident's), or None when
+    its transcript is not readable."""
     with _lock:
-        files = transcript_files()
+        loc = loc or transcript_location()
+        files = transcript_files(loc) if loc else []
         if not files:
             return None
         try:
             for f in files:
-                _scan(f)
+                _scan(f, loc[1])
         except OSError:
             return None
         tot = zero()
-        for ts, i, o, cr, cw in _T["msgs"].values():
-            if t0 < ts <= t1:
+        for (sid, _), (ts, i, o, cr, cw) in _T["msgs"].items():
+            if sid == loc[1] and t0 < ts <= t1:
                 tot["in"] += i
                 tot["out"] += o
                 tot["cr"] += cr
@@ -172,6 +216,18 @@ def resident_delta(pid, work_started, now=None):
         return None
 
 
+def session_delta(pid, loc, last_version, now=None):
+    """Usage of the project's own session since its previous version (`last_version`: when that one was stored)."""
+    now = now or time.time()
+    with _lock:
+        start = max(last_version or 0, _last_end.get(pid, 0))
+        _last_end[pid] = now
+    try:
+        return transcript_sum(start, now, loc)
+    except Exception:
+        return None
+
+
 # ------------------------------------------------------------------ entry point for a build
 def for_build(pid, project, work_started):
     """Usage tuple (in, out, cr, cw) for the version being committed, or four Nones. `project`: its row."""
@@ -182,6 +238,10 @@ def for_build(pid, project, work_started):
         with app.db() as con:
             if not auth.is_host(con, project):
                 return (None,) * 4
+            own = project_session(pid, project["slug"])
+            last = con.execute("SELECT MAX(created) FROM versions WHERE project_id=?", (pid,)).fetchone()[0] if own else None
+        if own:
+            return _db_vals(session_delta(pid, own, last))
         return _db_vals(resident_delta(pid, work_started))
     except Exception:
         return (None,) * 4

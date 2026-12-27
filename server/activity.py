@@ -101,27 +101,36 @@ def _over_mcp():
 
 # ------------------------------------------------------------------ jobs: the host session's current request (contract 24)
 def _resident(pid):
-    """True when the host session may handle the project and its transcript can be read."""
-    return _is_host(pid) and resident.available()
+    """True when a session on this server may handle the project and its transcript can be read."""
+    return _is_host(pid) and resident.available(pid, _slug(pid))
+
+
+def _snap(pid):
+    return resident.snapshot(pid, _slug(pid))
 
 
 def _mentions(prompt, pid):
-    slug = _slug(pid)
-    return bool(slug) and re.search(rf"(?<![\w-]){re.escape(slug)}(?![\w-])", prompt) is not None
+    return resident.mentions(prompt, _slug(pid))
 
 
 def _project_agents(pid, snap):
-    """Running agents of this project: its slug is in the prompt, or no slug of a project with an open job is."""
+    """Running agents of this project. In a session of its own: all of them. In the shared one: its slug is in the
+    prompt, or no slug of a project with an open job is."""
+    if snap["own"]:
+        return list(snap["agents"])
     others = [p for p in list(_J) if p != pid]
     return [a for a in snap["agents"] if _mentions(a["prompt"], pid) or not any(_mentions(a["prompt"], p) for p in others)]
 
 
 def _agents(pid, job, snap):
-    return [a for a in _project_agents(pid, snap) if a["started_at"] >= job["since"]]
+    agents = [a for a in _project_agents(pid, snap) if a["started_at"] >= job["since"]]
+    if any(a.get("old") for a in agents):
+        job["handover"] = True           # the old session does this job: the project's own one has no turn to end it
+    return agents
 
 
 def _busy(pid, job, snap=None):
-    snap = snap or resident.snapshot()
+    snap = snap or _snap(pid)
     return snap["turn_open"] or bool(_agents(pid, job, snap))
 
 
@@ -138,7 +147,7 @@ def _ensure_job(pid, started_at=None):
         return _J[pid]
     if not _resident(pid):
         return None
-    snap = resident.snapshot()
+    snap = _snap(pid)
     agents = _project_agents(pid, snap)
     if not (snap["turn_open"] or agents):
         return None
@@ -164,11 +173,13 @@ def _pickup(pid, mids, cids):
             r = con.execute("SELECT text FROM messages WHERE id=?", (max(mids),)).fetchone()
             title = _one_line(r["text"]) if r else None
     now = time.time()
+    # a new job takes in the agents already running; one launched since the last (at most 1/s) read is not seen yet
+    agents = [] if pid in _J else _project_agents(pid, _snap(pid))
     with _lock:
-        j = _J.get(pid) or _J.setdefault(pid, _new_job(now, now))
+        j = _J.get(pid) or _J.setdefault(pid, _new_job(min([now - 2 * resident.POLL] + [a["started_at"] for a in agents]), now))
         j.update(started_at=now, title=title or None, kind="edits" if cids else "message",
                  message_id=None if cids else max(mids), comment_ids=list(cids or []),
-                 explicit=None, note=None, auto=None, quiet_since=None, last=None)
+                 explicit=None, note=None, auto=None, quiet_since=None, last=None, handover=False)
 
 
 def _check_job(pid):
@@ -179,11 +190,12 @@ def _check_job(pid):
     if not _resident(pid):                       # transcript gone or no longer a host project: the old rules apply again
         _J.pop(pid, None)
         return
-    snap, now = resident.snapshot(), time.time()
-    ended = (snap["turn_ended_at"] or 0) > job["started_at"]
+    snap, now = _snap(pid), time.time()
     with _lock:
         h = _H.get(pid)
-        if _busy(pid, job, snap) or _st(pid)["state"] == "building" or not (ended or (h and h["stuck"])):
+        busy = _busy(pid, job, snap)
+        ended = (snap["turn_ended_at"] or 0) > job["started_at"] or job.get("handover")
+        if busy or _st(pid)["state"] == "building" or not (ended or (h and h["stuck"])):
             job["quiet_since"] = None
             return
         job["quiet_since"] = job["quiet_since"] or now
@@ -239,7 +251,16 @@ def _part_info(pid, slug):
     return (r["slug"], r["name"]) if r else (None, None)
 
 
+def _ready_report(pid):
+    """What the dispatcher says about this project's own session: True, False (blocked) or None (nothing: the global
+    presence counts)."""
+    return _app.project_ready(_slug(pid)) if _app.PROJECT_READY else None
+
+
 def _host_waiting(pid):
+    ready = _ready_report(pid)
+    if ready is not None:
+        return ready
     return _waiting.get(pid, 0) + _waiting.get("*", 0) > 0 or _app.designer_ready()
 
 
@@ -261,8 +282,8 @@ def _expire_locked(pid, st, now):
     """Timeouts. Returns a row to announce or None."""
     job = _J.get(pid)
     if job and st["state"] != "building":
-        snap = resident.snapshot()
-        if _busy(pid, job, snap) or (snap["turn_ended_at"] or 0) > job["started_at"]:
+        snap = _snap(pid)
+        if _busy(pid, job, snap) or (snap["turn_ended_at"] or 0) > job["started_at"] or job.get("handover"):
             return None                  # busy, or about to end (_check_job)
         # no turn since the pickup (stopped at a dialog): only the old no-activity timeout
         return "Timed out (no activity)" if now - st["touched"] > WORK_TTL else None
@@ -369,7 +390,12 @@ def _mcp_connected(pid):
 def _connected(pid):
     """The owner's MCP connection, or (host projects only) the session on this server. Its presence is never shown
     on another user's project."""
-    return _mcp_connected(pid) or (_is_host(pid) and (_host_waiting(pid) or _app.presence_json()["connected"]))
+    if _mcp_connected(pid):
+        return True
+    if not _is_host(pid):
+        return False
+    ready = _ready_report(pid)             # blocked: calls of other sessions do not make this project connected
+    return ready if ready is not None else (_host_waiting(pid) or _app.presence_json()["connected"])
 
 
 def state_json(pid):
@@ -383,7 +409,7 @@ def state_json(pid):
     if note:
         end_work(pid, note, force=True)
     job = _J.get(pid)
-    snap = resident.snapshot() if job else None
+    snap = _snap(pid) if job else None
     agents = _agents(pid, job, snap) if job else []
     with _lock:
         st = _st(pid)
@@ -428,6 +454,7 @@ def state_json(pid):
                 "stages": STAGES,
                 "build": ({"num": b["num"], "part": b["part"], "started_at": b["t0"], "elapsed": round(now - b["t0"], 1)}
                           if b and st["state"] == "building" else None),
+                "ready": _ready_report(pid) if _app.PROJECT_READY and _is_host(pid) else None,
                 "result": st["result"], "connected": _connected(pid), "mcp": _mcp_connected(pid), "now": now, "import": _import_json(pid, now)}
 
 
@@ -543,9 +570,9 @@ def _presence_event(pids):
         publish(pid, "presence", {"state": state_json(pid)})
 
 
-def presence_changed():
-    """The host session's readiness changed: tell every open project."""
-    _presence_event(list(_subs))
+def presence_changed(slug=None):
+    """The host session's readiness changed: tell every open project, or the one with this slug."""
+    _presence_event([p for p in list(_subs) if slug is None or _slug(p) == slug])
 
 
 # ------------------------------------------------------------------ read receipts and reading steps

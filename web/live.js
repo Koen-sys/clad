@@ -201,7 +201,12 @@ wb.querySelector('.wb-main').onclick = async e => {
 // ---------------------------------------------------------------- presence pill and chat status line
 // The project's live state says what the owner's Claude (MCP) does; the global presence (app.js, S.pres) is the session on
 // this server and only counts on host projects, never on another user's.
-const hostPres = () => (A()?.S.project?.host ? A().S.pres : null);
+// `state.ready` is set while the dispatcher reports on this project's own session: it counts instead of the server-wide one.
+const hostPres = () => {
+  if (!A()?.S.project?.host) return null;
+  const ready = L.state?.ready;
+  return ready == null ? A().S.pres : { ...A().S.pres, connected: ready, waiting: ready };
+};
 const connected = () => !!(L.state?.mcp || hostPres()?.connected);
 function paintPill() {
   const S = A()?.S, pill = $('#pill'), cs = $('#cstatus'); if (!S?.project || !pill) return;

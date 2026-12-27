@@ -5,17 +5,23 @@ tailed by offset (complete lines only), polled at most once per second. Kept: wh
 one ended, which subagents run, and a short text for the newest tool call of each. Commands and file contents are never
 kept; agent prompts only serve to tell which project an agent works on and never leave the server.
 Not configured or unreadable: available() is False and server/activity.py behaves as without this module.
+
+A project may have a session of its own (tokens.project_session): its state is that session's alone. While the old
+session (the resident) still runs an agent whose prompt names the project, that agent is counted too, marked "old".
+Projects without an entry read the resident's session. One state per session, read only when asked for.
 """
 import json
 import os
 import re
 import threading
 import time
+from collections import OrderedDict
 
 from . import tokens
 
 STALE = float(os.environ.get("CLAD_RESIDENT_STALE", "900"))       # nothing written for this long = not busy
 POLL = 1.0
+MAX_STATES = 16                                                   # sessions kept; the least recently asked for goes first
 MAIN_TAIL = 2 * 1024 * 1024                                       # the main file is huge: start this far before its end
 AGENT_TAIL = 256 * 1024
 VERBS = {"Read": "Reading", "Edit": "Editing", "Write": "Writing"}
@@ -57,12 +63,16 @@ class _Tail:
         return out
 
 
-def _fresh(path=None):
-    return {"tail": _Tail(path, MAIN_TAIL) if path else None, "turn_open": False, "turn_ended_at": None, "action": None,
+def _fresh(path):
+    return {"tail": _Tail(path, MAIN_TAIL), "turn_open": False, "turn_ended_at": None, "action": None,
             "agents": {}, "polled": 0.0, "ok": False}
 
 
-_R = _fresh()
+_states = OrderedDict()                                           # main transcript path -> state
+
+
+def mentions(prompt, slug):
+    return bool(slug) and re.search(rf"(?<![\w-]){re.escape(slug)}(?![\w-])", prompt) is not None
 
 
 def _clip(s, n):
@@ -95,76 +105,76 @@ def _agent(key, ts, inp):
             "description": _clip(inp.get("description") or "Agent", 80), "prompt": str(inp.get("prompt") or "")}
 
 
-def _by_agent_id(aid):
-    return next((a for a in _R["agents"].values() if a["agent_id"] == aid), None)
+def _by_agent_id(S, aid):
+    return next((a for a in S["agents"].values() if a["agent_id"] == aid), None)
 
 
-def _turn_end(ts):
-    _R.update(turn_open=False, turn_ended_at=ts, action=None)
+def _turn_end(S, ts):
+    S.update(turn_open=False, turn_ended_at=ts, action=None)
 
 
-def _stop_all():
-    for a in _R["agents"].values():
+def _stop_all(S):
+    for a in S["agents"].values():
         a["running"] = False
 
 
-def _line(d):
+def _line(S, d):
     """One line of the main transcript."""
     if d.get("isSidechain"):
         return
     kind, ts = d.get("type"), tokens._ts(d.get("timestamp") or "") or time.time()
     if kind == "assistant":
-        _R["turn_open"] = True
+        S["turn_open"] = True
         for b in _blocks(d) or []:
             if not isinstance(b, dict) or b.get("type") != "tool_use":
                 continue
             inp = b.get("input") if isinstance(b.get("input"), dict) else {}
             if b.get("name") == "Agent" and b.get("id"):
-                _R["agents"][b["id"]] = _agent(b["id"], ts, inp)
+                S["agents"][b["id"]] = _agent(b["id"], ts, inp)
             elif b.get("name") == "SendMessage":
-                a = _by_agent_id(inp.get("to"))
+                a = _by_agent_id(S, inp.get("to"))
                 if a and not a["running"]:
                     a.update(running=True, started_at=ts, action=None)
             elif b.get("name") == "TaskStop":
-                a = _by_agent_id(inp.get("task_id"))
+                a = _by_agent_id(S, inp.get("task_id"))
                 if a:
                     a["running"] = False
             text = _action(b)
             if text:
-                _R["action"] = {"text": text, "ts": ts}
+                S["action"] = {"text": text, "ts": ts}
     elif kind == "user":
         c = _blocks(d)
         texts = [c] if isinstance(c, str) else [b.get("text") for b in c or [] if isinstance(b, dict) and b.get("type") == "text"]
         if any(isinstance(t, str) and t.startswith(INTERRUPTED) for t in texts):
-            _turn_end(ts)
+            _turn_end(S, ts)
         elif isinstance(c, str):
             if any(d.get(k) for k in NOT_A_TURN) or c.lstrip().startswith(LOCAL):
                 return                                              # if Claude does answer, its own lines open the turn
             if c.startswith("You were restarted"):
-                _R.update(agents={}, action=None)
-            _R["turn_open"] = True
+                S.update(agents={}, action=None)
+            S["turn_open"] = True
         else:
             for b in c or []:
                 if isinstance(b, dict) and b.get("type") == "tool_result":
-                    _result(b.get("tool_use_id"), d.get("toolUseResult"))
+                    _result(S, b.get("tool_use_id"), d.get("toolUseResult"))
     elif kind == "system" and d.get("subtype") == "turn_duration":
-        _turn_end(ts)
+        _turn_end(S, ts)
         if not d.get("pendingBackgroundAgentCount"):
-            _stop_all()
+            _stop_all(S)
     elif kind == "queue-operation" and d.get("operation") == "enqueue":
         c = d.get("content")
         if isinstance(c, str) and c.startswith("<task-notification>"):
             head = c.split("<result>", 1)[0]                       # the report itself may quote these tags
             tid = re.search(r"<task-id>([^<]+)</task-id>", head)
             if tid and re.search(r"<status>(completed|failed|killed|stopped)</status>", head):
-                a = _by_agent_id(tid.group(1))
+                a = _by_agent_id(S, tid.group(1))
                 if a:
                     a["running"] = False
 
 
-def _result(tool_use_id, res):
+def _result(S, tool_use_id, res):
     """Result of an Agent call: a background agent keeps running, anything else ended it."""
-    a = _R["agents"].get(tool_use_id)
+    a = S["agents"].get(tool_use_id)
     if not a or a["agent_id"]:
         return
     aid = res.get("agentId") if isinstance(res, dict) else None
@@ -215,61 +225,89 @@ def _scan_agent(sub, a):
         pass
 
 
-def _poll():
-    global _R
-    now = time.monotonic()
-    loc = tokens.transcript_location()
-    if not loc:
-        _R = _fresh()
-        return
+def _poll(loc):
+    """The state of one session, at most POLL seconds old."""
     base, sid = loc
     path = base / f"{sid}.jsonl"
-    if _R["tail"] is None or _R["tail"].path != path:                # first use or another session
-        _R = _fresh(path)
-    elif now - _R["polled"] < POLL:
-        return
-    _R["polled"] = now
+    key, now = str(path), time.monotonic()
+    S = _states.get(key)
+    if S is None:
+        S = _states[key] = _fresh(path)
+        while len(_states) > MAX_STATES:
+            _states.popitem(last=False)
+    else:
+        _states.move_to_end(key)
+        if now - S["polled"] < POLL:
+            return S
     try:
-        if _R["tail"].replaced(os.stat(path)):                        # truncated or replaced: start over
-            _R = _fresh(path)
-            _R["polled"] = now
-        lines = _R["tail"].lines()
-    except OSError:
-        _R["ok"] = False
-        return
-    for line in lines:
-        d = _parse(line)
-        if d:
-            try:
-                _line(d)
-            except Exception:
-                pass
-    _R["ok"] = True
-    for a in list(_R["agents"].values()):
-        if a["running"]:
-            _scan_agent(base / sid / "subagents", a)
-
-
-def _safe_poll():
-    try:
-        _poll()
+        S["polled"] = now
+        try:
+            if S["tail"].replaced(os.stat(path)):                     # truncated or replaced: start over
+                S = _states[key] = _fresh(path)
+                S["polled"] = now
+            lines = S["tail"].lines()
+        except OSError:
+            S["ok"] = False
+            return S
+        for line in lines:
+            d = _parse(line)
+            if d:
+                try:
+                    _line(S, d)
+                except Exception:
+                    pass
+        S["ok"] = True
+        for a in list(S["agents"].values()):
+            if a["running"]:
+                _scan_agent(base / sid / "subagents", a)
     except Exception:
-        _R["ok"] = False
+        S["ok"] = False
+    return S
 
 
-def available():
+def _view(loc):
+    """(state or None, running agents, stale) of one session."""
+    if not loc:
+        return None, [], True
+    S = _poll(loc)
+    running = [a for a in S["agents"].values() if a["running"]] if S["ok"] else []
+    written = max([S["tail"].mtime] + [a["tail"].mtime for a in running if a["tail"]])
+    stale = not S["ok"] or time.time() - written > STALE
+    return S, [] if stale else running, stale
+
+
+def _old_agents(loc, slug):
+    """Agents the resident still runs for a project that has a session of its own now."""
+    old = tokens.transcript_location()
+    if not old or old == loc:
+        return []
+    return [a for a in _view(old)[1] if mentions(a["prompt"], slug)]
+
+
+def _public(a, **extra):
+    return {k: a[k] for k in ("id", "description", "prompt", "started_at", "action")} | extra
+
+
+def available(pid=None, slug=None):
+    """Can the session(s) that work on this project be read? Without a project: the resident's."""
     with _lock:
-        _safe_poll()
-        return _R["ok"]
+        try:
+            own = tokens.project_session(pid, slug)
+            S = _view(own or tokens.transcript_location())[0]
+            return bool(S and S["ok"]) or bool(own and _old_agents(own, slug))
+        except Exception:
+            return False
 
 
-def snapshot():
-    """{turn_open, turn_ended_at, action: {text, ts}|None, agents: [{id, description, prompt, started_at, action}]}"""
+def snapshot(pid=None, slug=None):
+    """{turn_open, turn_ended_at, action: {text, ts}|None, agents: [{id, description, prompt, started_at, action}], own}
+    of the project's session. `own`: it is the project's alone, every agent in it belongs to the project."""
     with _lock:
-        _safe_poll()
-        running = [a for a in _R["agents"].values() if a["running"]] if _R["ok"] else []
-        written = max([_R["tail"].mtime if _R["tail"] else 0] + [a["tail"].mtime for a in running if a["tail"]])
-        stale = not _R["ok"] or time.time() - written > STALE
-        return {"turn_open": _R["turn_open"] and not stale, "turn_ended_at": _R["turn_ended_at"],
-                "action": None if stale or not _R["turn_open"] else _R["action"],
-                "agents": [] if stale else [{k: a[k] for k in ("id", "description", "prompt", "started_at", "action")} for a in running]}
+        own = tokens.project_session(pid, slug)
+        S, running, stale = _view(own or tokens.transcript_location())
+        agents = [_public(a) for a in running]
+        if own:
+            agents += [_public(a, old=True) for a in _old_agents(own, slug)]
+        turn = bool(S and S["turn_open"]) and not stale
+        return {"turn_open": turn, "turn_ended_at": S["turn_ended_at"] if S else None,
+                "action": S["action"] if turn else None, "agents": agents, "own": bool(own)}
