@@ -385,7 +385,7 @@ export function setupWork(root, tab, bot, isOpen) {
   window.CladRobot = {                                       // for tests and for looking at one scene
     scenes: Object.keys(SCENES),
     scene(id) { forced = id || null; if (id) enter(id); else { rest(); sync(); } },
-    get now() { return { phase: (phase === 'rest' && root.dataset.dead) || phase, scene }; },   // 'fall', 'dead': robotdead.js
+    get now() { return { phase: (phase === 'rest' && (root.dataset.sleep || root.dataset.dead)) || phase, scene }; },   // robotsleep.js, robotdead.js
   };
   return {
     sync,

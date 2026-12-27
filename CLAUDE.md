@@ -248,6 +248,10 @@ Units: mm, N, MPa, tonne/mm3. Runs are immutable snapshots (gmsh quadratic tetra
   Code: `server/sim/` (store, multibody, contactworker, mesher, solvers/ccx, post, summary, agent, runner, routes), `web/sim.*`,
   tests `tests/test_sim*.py`. Contact analysis never runs in the server process (sandboxed worker, cached).
 
+## Usage robot (contracts 25, 30, 31, 37: `docs/CONTRACT-37-robot-sleeps.md`)
+The robot over the chat composer (`web/robot*.js`): limits (25), at work (30), plays dead while the Designer is away (31), asleep in
+bed while a usage window is at 100% (37). Work comes before sleep, sleep before playing dead. Client only.
+
 ## Printlist (contract 33: `docs/CONTRACT-33-printlist.md`)
 In the assembly view the user marks printed instances (button "Printlist"); project JSON has `printed` and `not_printed`.
 The marks are the user's: don't change them unless asked.
