@@ -5,9 +5,9 @@
   `<session>/subagents/*.jsonl`) is summed over the window (work_started, build_finished]. work_started is the start of
   the current work state in server/activity.py, or the end of the previous build of that project, whichever is later.
   This is an approximation: when the resident works on several projects at once, its usage is counted by time, not by
-  project. A project with a session of its own (CLAD_PROJECT_SESSIONS_FILE, written by the dispatcher) counts that
-  session and its subagents instead: everything since the project's previous version, whatever the clock of the job says.
-  Only numbers and timestamps are read; message contents are never kept or logged.
+  project. With one session per project (CLAD_PROJECT_SESSIONS_FILE, written by the dispatcher) only the project's own
+  session and its subagents count, everything since the project's previous version; the resident session is for coding
+  then and never counts (no entry: tokens = null). Only numbers and timestamps are read; message contents are never kept or logged.
   Disabled (tokens = null) when the transcript is missing or unreadable (Docker), for work done over MCP and for
   projects the session does not handle (not a host project).
 * Transcripts are parsed incrementally (file offset per file); lines of the same message id keep the last usage.
@@ -115,6 +115,11 @@ def _project_entries():
             return _sessions["projects"]
     except (OSError, ValueError, RecursionError):
         return {}
+
+
+def per_project():
+    """One session per project is configured: the resident session never counts for a project then."""
+    return bool(os.environ.get("CLAD_PROJECT_SESSIONS_FILE"))
 
 
 def project_session(pid, slug):
@@ -240,8 +245,8 @@ def for_build(pid, project, work_started):
                 return (None,) * 4
             own = project_session(pid, project["slug"])
             last = con.execute("SELECT MAX(created) FROM versions WHERE project_id=?", (pid,)).fetchone()[0] if own else None
-        if own:
-            return _db_vals(session_delta(pid, own, last))
+        if per_project():
+            return _db_vals(session_delta(pid, own, last) if own else None)
         return _db_vals(resident_delta(pid, work_started))
     except Exception:
         return (None,) * 4

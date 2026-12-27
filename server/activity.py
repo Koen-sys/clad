@@ -110,7 +110,8 @@ def _snap(pid):
 
 
 def _mentions(prompt, pid):
-    return resident.mentions(prompt, _slug(pid))
+    slug = _slug(pid)
+    return bool(slug) and re.search(rf"(?<![\w-]){re.escape(slug)}(?![\w-])", prompt) is not None
 
 
 def _project_agents(pid, snap):
@@ -123,10 +124,7 @@ def _project_agents(pid, snap):
 
 
 def _agents(pid, job, snap):
-    agents = [a for a in _project_agents(pid, snap) if a["started_at"] >= job["since"]]
-    if any(a.get("old") for a in agents):
-        job["handover"] = True           # the old session does this job: the project's own one has no turn to end it
-    return agents
+    return [a for a in _project_agents(pid, snap) if a["started_at"] >= job["since"]]
 
 
 def _busy(pid, job, snap=None):
@@ -179,7 +177,7 @@ def _pickup(pid, mids, cids):
         j = _J.get(pid) or _J.setdefault(pid, _new_job(min([now - 2 * resident.POLL] + [a["started_at"] for a in agents]), now))
         j.update(started_at=now, title=title or None, kind="edits" if cids else "message",
                  message_id=None if cids else max(mids), comment_ids=list(cids or []),
-                 explicit=None, note=None, auto=None, quiet_since=None, last=None, handover=False)
+                 explicit=None, note=None, auto=None, quiet_since=None, last=None)
 
 
 def _check_job(pid):
@@ -191,11 +189,10 @@ def _check_job(pid):
         _J.pop(pid, None)
         return
     snap, now = _snap(pid), time.time()
+    ended = (snap["turn_ended_at"] or 0) > job["started_at"]
     with _lock:
         h = _H.get(pid)
-        busy = _busy(pid, job, snap)
-        ended = (snap["turn_ended_at"] or 0) > job["started_at"] or job.get("handover")
-        if busy or _st(pid)["state"] == "building" or not (ended or (h and h["stuck"])):
+        if _busy(pid, job, snap) or _st(pid)["state"] == "building" or not (ended or (h and h["stuck"])):
             job["quiet_since"] = None
             return
         job["quiet_since"] = job["quiet_since"] or now
@@ -283,7 +280,7 @@ def _expire_locked(pid, st, now):
     job = _J.get(pid)
     if job and st["state"] != "building":
         snap = _snap(pid)
-        if _busy(pid, job, snap) or (snap["turn_ended_at"] or 0) > job["started_at"] or job.get("handover"):
+        if _busy(pid, job, snap) or (snap["turn_ended_at"] or 0) > job["started_at"]:
             return None                  # busy, or about to end (_check_job)
         # no turn since the pickup (stopped at a dialog): only the old no-activity timeout
         return "Timed out (no activity)" if now - st["touched"] > WORK_TTL else None

@@ -111,8 +111,8 @@ The UI shows whether I'm connected (every `clad` call is a heartbeat; `clad wait
 **One session per project.** A dispatcher on the host may give every project a Claude session of its own, started by the
 first prompt in that project. Such a session serves only its project (`clad inbox <project>`), never waits or polls for
 others, and the dispatcher wakes it. The server then reads that session alone for the project's status, subagents and
-token counts, and takes `POST /api/presence {"ready": bool, "project": "<slug>"}` as that project's presence (45 s; it
-overrides the server-wide `{"ready": bool}`). Projects without one behave as below.
+token counts (the resident session is for coding only and never counts for a project), and takes `POST /api/presence {"ready": bool, "project": "<slug>"}` as that project's presence (45 s; it
+overrides the server-wide `{"ready": bool}`). Without the dispatcher, the resident session works on every project.
 1. Greet with `clad say <project> "..."`, then loop on `clad wait -p <project> -t 120`.
    Exit 0 = events (the user wrote a chat message or a comment), exit 2 = timeout: just wait again.
 2. On events run `clad inbox <project>`: it prints the messages and comments with the selected geometry and
@@ -195,7 +195,7 @@ The kernel needs `libGL.so.1`. Until `sudo apt install libgl1` is done, it's loa
   (`/mcp`, all projects they own) or, for **host projects** (no owner, or owned by an admin), also me through `clad wait` /
   `clad inbox` / the service token. `auth.is_host` / `auth.host_sql` is the one definition; project JSON has `host`.
   **I never get events, inbox items or print reviews of a non-admin's project, and I don't work on those.**
-- On the server, "the host session" is the project's own session when the dispatcher made one (see Live mode), else the
+- On the server, "the host session" is the project's own session when a dispatcher runs (see Live mode), else the
   resident session.
 - No double answers: the read/seen flags are shared, whoever reads an item first has it. While the owner's MCP connection
   is waiting on a host project, `/api/wait` withholds its events, and for `mcp_server.HANDOFF_GRACE` (10 s) after a

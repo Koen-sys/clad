@@ -1,5 +1,6 @@
 """One Claude session per project: state, agents, token counts and presence of each project come from its own session
-(the dispatcher's sessions file); projects without an entry use the resident session as before."""
+(the dispatcher's sessions file). The resident session is for coding then and never counts; without the file everything is
+as before."""
 import json
 import os
 import time
@@ -96,69 +97,90 @@ def test_new_job_includes_the_agents_already_running_in_the_own_session(service,
     assert settled(pa)["state"] == "working" and names(pa) == ["Early"]
 
 
-def test_without_an_entry_the_resident_session_counts(service, two, ss):
-    (a, pa), (b, pb) = two
-    ta = ss.add(a, pa, "sess-a")
-    ss.old.user()
-    ask(service, b, "old way")
-    ss.old.launch(("bbb", "In the resident", b))
-    ss.old.end(pending=1)
-    assert settled(pb)["state"] == "working" and names(pb) == ["In the resident"]
-    ta.user()
-    ta.end()
-    ss.old.user()                                              # the resident is busy: not A's business
-    assert not resident.snapshot(pa, a)["turn_open"] and resident.snapshot(pb, b)["turn_open"]
+def nothing(pid, slug):
+    """The project has no session: not readable, an idle snapshot."""
+    s = resident.snapshot(pid, slug)
+    return not resident.available(pid, slug) and not s["turn_open"] and s["agents"] == [] and s["action"] is None \
+        and s["turn_ended_at"] is None
 
 
-def test_stale_and_unusable_entries_are_ignored(service, two, ss, monkeypatch):
+def test_the_resident_session_never_counts_for_a_project(service, two, ss):
     (a, pa), _ = two
-    ss.add(a, pa + 1000, "sess-a")                             # made for an earlier project with this slug
-    assert tokens.project_session(pa, a) is None
     ss.old.user()
+    ss.old.launch(("ooo", "Coding", a))
     ss.old.bash("Resident at work")
-    s = resident.snapshot(pa, a)
-    assert not s["own"] and s["turn_open"]
-    for sid in ("../x", "a/b", "", "..", None, 5):
-        ss.entry(a, pa, sid) if isinstance(sid, str) else ss.write(json.dumps(
-            {"version": 1, "projects": {a: {"project_id": pa, "session_id": sid}}}))
-        assert tokens.project_session(pa, a) is None, sid
-    for text in ("{broken", "[]", json.dumps({"version": 2, "projects": {}}), "[" * 100000, json.dumps({"version": 1, "projects": []})):
-        ss.write(text)
-        assert tokens.project_session(pa, a) is None, text[:20]
-        assert resident.available(pa, a)
-    ss.entry(a, pa, "sess-a")                                  # a rewritten file is read again
-    assert tokens.project_session(pa, a)[1] == "sess-a"
-    monkeypatch.delenv("CLAD_PROJECT_SESSIONS_FILE")           # not configured: as before
-    assert tokens.project_session(pa, a) is None and not resident.snapshot(pa, a)["own"]
-
-
-def test_an_entry_with_no_transcript_yet_uses_the_old_rules(service, two, ss):
-    (a, pa), _ = two
-    ss.entry(a, pa, "sess-new")
-    ss.old.user()
-    assert not resident.available(pa, a)
+    assert nothing(pa, a)
+    activity.step(pa, "A clad call")                           # would open a job if the resident counted
+    s = state(pa)
+    assert pa not in activity._J and s["request"] is None and s["agents"] == [] and s["step"] == "A clad call"
     ask(service, a, "go")
     s = state(pa)
-    assert s["state"] == "working" and s["request"] is None
+    assert pa not in activity._J and s["agents"] == [] and s["step"] == "Read your message"
+    r = service.post(f"/api/projects/{a}/versions", json={"source": BOX, "message": "v"}, headers=AGENT)
+    assert r.status_code == 201, r.text
+    assert service.get(f"/api/projects/{a}/versions").json()[-1]["tokens"] is None
 
 
-def test_agent_of_the_old_session_stays_visible_during_the_changeover(service, two, ss):
+def test_stale_and_unusable_entries_mean_no_session(service, two, ss, monkeypatch):
     (a, pa), _ = two
     ss.old.user()
-    ss.old.launch(("ooo", "Old job", a), ("xxx", "Coding elsewhere", a + "-not"))
-    ss.old.end(pending=2)
-    t = ss.add(a, pa, "sess-a")                                # the dispatcher now has a session for the project
+    ss.old.bash("Resident at work")
+    ss.add(a, pa + 1000, "sess-a").user()                      # made for an earlier project with this slug
+    assert tokens.project_session(pa, a) is None and nothing(pa, a)
+    for sid in ("../x", "a/b", "", "..", None, 5):
+        ss.write(json.dumps({"version": 1, "projects": {a: {"project_id": pa, "session_id": sid}}}))
+        assert tokens.project_session(pa, a) is None and nothing(pa, a), sid
+    for text in ("{broken", "[]", json.dumps({"version": 2, "projects": {}}), "[" * 100000, json.dumps({"version": 1, "projects": []})):
+        ss.write(text)
+        assert tokens.project_session(pa, a) is None and nothing(pa, a), text[:20]
+    ss.file.unlink()
+    assert nothing(pa, a)
+    ss.entry(a, pa, "sess-a")                                  # a rewritten file is read again
+    assert tokens.project_session(pa, a)[1] == "sess-a" and resident.snapshot(pa, a)["turn_open"]
+    monkeypatch.delenv("CLAD_PROJECT_SESSIONS_FILE")           # not configured: the resident, as before
+    s = resident.snapshot(pa, a)
+    assert not s["own"] and s["turn_open"] and resident.available(pa, a)
+
+
+def test_first_prompt_the_entry_is_there_before_the_transcript(service, two, ss, monkeypatch):
+    (a, pa), _ = two
+    monkeypatch.setattr(resident, "POLL", 60.0)
+    resident._states.clear()
+    ss.entry(a, pa, "sess-new")
+    assert nothing(pa, a)
+    activity.step(pa, "Starting")                              # a call before the session has written anything
+    assert pa not in activity._J and state(pa)["state"] == "working"
+    t = Transcript(ss.root, "sess-new")
     t.user()
+    ask(service, a, "first prompt")                            # at once, within the poll interval
+    assert activity._J[pa]["title"] == "first prompt"
+    monkeypatch.setattr(resident, "POLL", 0.0)
     t.end()
-    assert resident.available(pa, a)
-    activity.step(pa, "Still building the old job")            # a clad call of the old agent after a server restart
+    assert settled(pa)["state"] != "working" and pa not in activity._J
+
+
+@pytest.mark.parametrize("change", ["new session", "new session without a transcript", "entry gone"])
+def test_a_job_does_not_get_stuck_when_the_entry_changes(service, two, ss, monkeypatch, change):
+    (a, pa), _ = two
+    t = ss.add(a, pa, "sess-a")
+    t.user()
+    ask(service, a, "go")
+    assert pa in activity._J
+    if change == "entry gone":
+        ss.write(json.dumps({"version": 1, "projects": {}}))
+    elif change == "new session":
+        u = ss.add(a, pa, "sess-b")
+        u.user()
+        assert settled(pa)["state"] == "working"
+        u.end()
+    else:
+        ss.entry(a, pa, "sess-c")
     s = settled(pa)
-    assert s["state"] == "working" and names(pa) == ["Old job"]
-    ss.old.user("A subagent finished")                         # the resident's own turn is not the project's
-    assert not resident.snapshot(pa, a)["turn_open"]
-    ss.old.notify("ooo")
-    s = settled(pa)                                            # ends without a turn of the project's session
-    assert s["state"] != "working" and s["agents"] == [] and pa not in activity._J
+    assert pa not in activity._J and s["request"] is None
+    if change != "new session":                                # the old rules apply: the no-activity timeout ends it
+        monkeypatch.setattr(activity, "WORK_TTL", 0.1)
+        time.sleep(0.2)
+    assert state(pa)["state"] != "working"
 
 
 def test_tokens_come_from_the_own_session_and_its_agents(service, two, ss):
@@ -273,4 +295,4 @@ def test_states_are_bounded_and_read_once_per_second(two, ss, monkeypatch):
     for _ in range(50):
         resident.snapshot(pa, a)
         resident.available(pa, a)
-    assert sorted(reads) == sorted([f"{SID}.jsonl", f"cap-{resident.MAX_STATES + 4}.jsonl"])
+    assert reads == [f"cap-{resident.MAX_STATES + 4}.jsonl"]

@@ -6,9 +6,9 @@ one ended, which subagents run, and a short text for the newest tool call of eac
 kept; agent prompts only serve to tell which project an agent works on and never leave the server.
 Not configured or unreadable: available() is False and server/activity.py behaves as without this module.
 
-A project may have a session of its own (tokens.project_session): its state is that session's alone. While the old
-session (the resident) still runs an agent whose prompt names the project, that agent is counted too, marked "old".
-Projects without an entry read the resident's session. One state per session, read only when asked for.
+With one session per project (CLAD_PROJECT_SESSIONS_FILE) a project's state is that of its own session alone; the
+resident session is never read, and a project without a usable entry has no session. Otherwise every project reads the
+resident's session. One state per session, read only when asked for.
 """
 import json
 import os
@@ -69,10 +69,6 @@ def _fresh(path):
 
 
 _states = OrderedDict()                                           # main transcript path -> state
-
-
-def mentions(prompt, slug):
-    return bool(slug) and re.search(rf"(?<![\w-]){re.escape(slug)}(?![\w-])", prompt) is not None
 
 
 def _clip(s, n):
@@ -237,7 +233,8 @@ def _poll(loc):
             _states.popitem(last=False)
     else:
         _states.move_to_end(key)
-        if now - S["polled"] < POLL:
+        # a project's new session has no transcript yet: look again at once, its first call must not meet an old "no"
+        if now - S["polled"] < POLL and (S["ok"] or not tokens.per_project()):
             return S
     try:
         S["polled"] = now
@@ -265,6 +262,10 @@ def _poll(loc):
     return S
 
 
+def _location(pid, slug):
+    return tokens.project_session(pid, slug) if tokens.per_project() else tokens.transcript_location()
+
+
 def _view(loc):
     """(state or None, running agents, stale) of one session."""
     if not loc:
@@ -276,38 +277,23 @@ def _view(loc):
     return S, [] if stale else running, stale
 
 
-def _old_agents(loc, slug):
-    """Agents the resident still runs for a project that has a session of its own now."""
-    old = tokens.transcript_location()
-    if not old or old == loc:
-        return []
-    return [a for a in _view(old)[1] if mentions(a["prompt"], slug)]
-
-
-def _public(a, **extra):
-    return {k: a[k] for k in ("id", "description", "prompt", "started_at", "action")} | extra
-
-
 def available(pid=None, slug=None):
-    """Can the session(s) that work on this project be read? Without a project: the resident's."""
+    """Can the session that works on this project be read?"""
     with _lock:
         try:
-            own = tokens.project_session(pid, slug)
-            S = _view(own or tokens.transcript_location())[0]
-            return bool(S and S["ok"]) or bool(own and _old_agents(own, slug))
+            S = _view(_location(pid, slug))[0]
+            return bool(S and S["ok"])
         except Exception:
             return False
 
 
 def snapshot(pid=None, slug=None):
     """{turn_open, turn_ended_at, action: {text, ts}|None, agents: [{id, description, prompt, started_at, action}], own}
-    of the project's session. `own`: it is the project's alone, every agent in it belongs to the project."""
+    of the session that works on the project. `own`: it is the project's alone, every agent in it belongs to it."""
     with _lock:
-        own = tokens.project_session(pid, slug)
-        S, running, stale = _view(own or tokens.transcript_location())
-        agents = [_public(a) for a in running]
-        if own:
-            agents += [_public(a, old=True) for a in _old_agents(own, slug)]
+        S, running, stale = _view(_location(pid, slug))
         turn = bool(S and S["turn_open"]) and not stale
         return {"turn_open": turn, "turn_ended_at": S["turn_ended_at"] if S else None,
-                "action": S["action"] if turn else None, "agents": agents, "own": bool(own)}
+                "action": S["action"] if turn else None,
+                "agents": [{k: a[k] for k in ("id", "description", "prompt", "started_at", "action")} for a in running],
+                "own": tokens.per_project()}
