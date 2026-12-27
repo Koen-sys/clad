@@ -366,6 +366,16 @@ def live_version(con, vid):
     return v
 
 
+def build_failed(pid, part_id, last):
+    """True when the part's last failed build is newer than `last` (its newest version row, or None). The row's time, not
+    the version folder's: a picture or mesh written there later must not hide the failure."""
+    try:
+        t = (part_dir(pid, part_id) / "last_failed").stat().st_mtime
+    except FileNotFoundError:
+        return False
+    return not last or t > last["created"]
+
+
 def part_edit_counts(con, pid):
     """{part id: (edits on its versions, how many of them are open)}: the start page shows and confirms them."""
     return {r[0]: (r[1], r[2]) for r in con.execute(
@@ -378,10 +388,7 @@ def part_json(con, p, part, edits=None):
     vers = visible_versions(con, part["id"])
     all_rows = con.execute("SELECT * FROM versions WHERE part_id=?", (part["id"],)).fetchall()
     last = vers[-1] if vers else None
-    failed = part_dir(p["id"], part["id"]) / "last_failed"
-    status = "empty" if not last else "ok"
-    if failed.exists() and (not last or failed.stat().st_mtime > vdir_row(last).stat().st_mtime):
-        status = "failed"
+    status = "failed" if build_failed(p["id"], part["id"], last) else "ok" if last else "empty"
     if last and not (vdir_row(last) / "thumb.png").exists():
         projthumb.schedule_part(vdir_row(last))       # until it is there, the picture of an older version stands in
     thumb = None

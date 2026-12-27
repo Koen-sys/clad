@@ -112,7 +112,7 @@ _keys = {}                                    # sidecar path -> ((inode, mtime_n
 
 
 def write_sidecar(vdir, blob):
-    """Atomic. The dir's mtime is restored: the server compares it with last_failed/ to tell that a build failed."""
+    """Atomic. The dir's mtime is restored: adding the sidecar does not change the version folder's time."""
     vdir = Path(vdir)
     st = vdir.stat()
     tmp = vdir / f".{SIDECAR}.{uuid.uuid4().hex}"

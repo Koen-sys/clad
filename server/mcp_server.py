@@ -298,7 +298,7 @@ def t_get_part(c):
         summary = designer._report_summary(v) if v else "not built yet"
         failed = _app.part_dir(p["id"], pt["id"]) / "last_failed"
         err = None
-        if failed.exists() and (not v or failed.stat().st_mtime > _app.vdir_row(v).stat().st_mtime):
+        if _app.build_failed(p["id"], pt["id"], v):
             try:
                 err = json.loads((failed / "result.json").read_text()).get("error")
             except Exception:

@@ -1,6 +1,7 @@
 """What the start page (contract 27) needs from the server: edits per part, part pictures, and a part delete that
 leaves nothing behind and is refused while the part is being built."""
 import json
+import os
 import sqlite3
 import time
 
@@ -142,3 +143,21 @@ def test_part_picture_renderer():
     img = projthumb.render_part(cube)
     assert img.size == (400, 300)
     assert img.getpixel((200, 150))[3] == 255 and img.getpixel((5, 5))[3] == 0
+
+
+def test_failure_survives_a_later_write_into_the_version_folder(appmod, service):
+    slug = project(service, "Failed Stays", ("a",))
+    assert service.post(f"/api/projects/{slug}/assembly/instances", json={"part": "a"}).status_code == 201
+
+    def state():
+        inst = service.get(f"/api/projects/{slug}/assembly").json()["instances"][0]
+        return part(service, slug, "a")["status"], inst["status"]
+
+    url = f"/api/projects/{slug}/parts/a/versions"
+    assert service.post(url, json={"source": "raise ValueError('no')\n", "message": "bad"}).status_code == 422
+    v = appmod.DATA / "projects" / str(service.get(f"/api/projects/{slug}").json()["id"]) / "parts" / str(part(service, slug, "a")["id"])
+    later = (v / "last_failed").stat().st_mtime + 60      # what a thumbnail written after the failure does to the folder
+    os.utime(v / "v1", (later, later))
+    assert state() == ("failed", "failed")
+    assert service.post(url, json={"source": BOX, "message": "v2"}).status_code == 201
+    assert state() == ("ok", "ok")

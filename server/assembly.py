@@ -174,10 +174,8 @@ def instance_json(con, p, r, fail_dir=None):
             bbox = world_bbox(vd, M)
         except Exception:
             bbox = None
-    failed = False
-    pd = DATA / "projects" / str(p["id"]) / "parts" / str(r["part_id"]) / "last_failed"
-    if pd.exists() and (vd is None or pd.stat().st_mtime > vd.stat().st_mtime):
-        failed = True
+    from . import app as _app
+    failed = _app.build_failed(p["id"], r["part_id"], v)
     out = {"id": r["id"], "name": r["name"], "part_id": r["part_id"], "part": r["pslug"], "part_name": r["pname"],
             "kind": r["pkind"], **trow(r), "at": [r["tx"], r["ty"], r["tz"]], "rot": [r["rx"], r["ry"], r["rz"]],
             "matrix": [[round(float(x), 6) for x in row] for row in M], "visible": bool(r["visible"]), "idx": r["idx"], "ground": bool(r["ground"]),

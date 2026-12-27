@@ -459,7 +459,7 @@ def _versions(m, con, p):
             nums[pt["slug"]] = v["num"]
             src[pt["slug"]] = _hash([v["source"], json.loads(v["stats"] or "{}").get("library")]) if v["source"] else f"v{v['num']}"
         fail = m.part_dir(p["id"], pt["id"]) / "last_failed"
-        if fail.exists() and (not v or fail.stat().st_mtime > m.vdir_row(v).stat().st_mtime):
+        if m.build_failed(p["id"], pt["id"], v):
             failed.append([pt["slug"], round(fail.stat().st_mtime, 2)])
     return nums, src, failed
 
