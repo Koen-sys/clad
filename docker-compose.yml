@@ -11,6 +11,8 @@ services:
     environment:
       CLAD_BUILD_TIMEOUT: "${CLAD_BUILD_TIMEOUT:-120}"
       CLAD_BUILD_MEM_MB: "${CLAD_BUILD_MEM_MB:-4096}"
+      CLAD_WARM: "${CLAD_WARM:-1}"                # spare build worker (about 300 MB while idle); 0 = off
+      CLAD_WARM_IDLE: "${CLAD_WARM_IDLE:-600}"
       CLAD_GEN_MEM_MB: "${CLAD_GEN_MEM_MB:-2560}"      # generative design: memory per heavy stage (one heavy job at a time)
       CLAD_GEN_TIMEOUT: "${CLAD_GEN_TIMEOUT:-1800}"    # seconds per stage
       CLAD_GEN_MAX_CELLS: "${CLAD_GEN_MAX_CELLS:-300000}"

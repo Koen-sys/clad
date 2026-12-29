@@ -628,11 +628,12 @@ def cleanup_build(outdir):
 
 
 # ------------------------------------------------------------------ using a component in a project
-def part_info(con, part):
-    """The `library` field of part_json: None for ordinary parts."""
+def part_info(con, part, items=None):
+    """The `library` field of part_json: None for ordinary parts. items: {id: library_items row} fetched in one go."""
     if part["kind"] != "library" or part["library_ref"] is None:
         return None
-    it = con.execute("SELECT * FROM library_items WHERE id=?", (part["library_ref"],)).fetchone()
+    it = items.get(part["library_ref"]) if items is not None else \
+        con.execute("SELECT * FROM library_items WHERE id=?", (part["library_ref"],)).fetchone()
     if not it:
         return {"slug": None, "name": None, "rev": part["library_rev"], "latest_rev": None, "outdated": False, "deleted": True}
     return {"slug": it["slug"], "name": it["name"], "rev": part["library_rev"], "latest_rev": it["current_rev"],

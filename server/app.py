@@ -383,10 +383,24 @@ def part_edit_counts(con, pid):
         "WHERE c.project_id=? GROUP BY v.part_id", (pid,))}
 
 
-def part_json(con, p, part, edits=None):
+def project_rows(con, pid):
+    """What the parts and instances of one project need, one query per kind (instead of a few per part and instance)."""
+    mine = "(SELECT id FROM parts WHERE project_id=?)"
+    versions = {}          # part id -> all its version rows by num, pruned ones included
+    for v in con.execute(f"SELECT * FROM versions WHERE part_id IN {mine} ORDER BY part_id, num", (pid,)):
+        versions.setdefault(v["part_id"], []).append(v)
+    return {"versions": versions,
+            "instances": dict(con.execute("SELECT part_id, COUNT(*) FROM instances WHERE part_id IN " + mine +
+                                          " GROUP BY part_id", (pid,)).fetchall()),
+            "library": {r["id"]: r for r in con.execute(
+                "SELECT * FROM library_items WHERE id IN (SELECT library_ref FROM parts WHERE project_id=?)", (pid,))}}
+
+
+def part_json(con, p, part, edits=None, rows=None):
     total, open_ = (part_edit_counts(con, p["id"]) if edits is None else edits).get(part["id"], (0, 0))
-    vers = visible_versions(con, part["id"])
-    all_rows = con.execute("SELECT * FROM versions WHERE part_id=?", (part["id"],)).fetchall()
+    rows = project_rows(con, p["id"]) if rows is None else rows
+    all_rows = rows["versions"].get(part["id"], [])
+    vers = [v for v in all_rows if v["pruned"] == 0]
     last = vers[-1] if vers else None
     status = "failed" if build_failed(p["id"], part["id"], last) else "ok" if last else "empty"
     if last and not (vdir_row(last) / "thumb.png").exists():
@@ -405,13 +419,13 @@ def part_json(con, p, part, edits=None):
             "latest": version_json(last) if last else None,
             "mesh": f"/api/versions/{last['id']}/mesh" if last else None,
             "bbox": {"min": g["min"], "max": g["max"]} if g else None,
-            "library": library.part_info(con, part),
+            "library": library.part_info(con, part, rows["library"]),
             "group": part["grp"] if "grp" in part.keys() else None,
             "not_printed": printlist.not_printed(part["kind"], part["slug"], part["print_override"], last),
-            "instances": con.execute("SELECT COUNT(*) FROM instances WHERE part_id=?", (part["id"],)).fetchone()[0]}
+            "instances": rows["instances"].get(part["id"], 0)}
 
 
-def project_thumb_url(con, p, pj, asm):
+def project_thumb_url(con, p, pj, asm, rows):
     """Iso thumbnail of the whole assembly (or of the single part). Current -> its URL; stale/missing -> render it in the
     background (projthumb) and return None for now (the caller falls back to a part thumbnail)."""
     items = [(i.get("geom_key") or i["version_id"], i["matrix"]) for i in asm["instances"] if i["visible"] and i["version_id"]]
@@ -429,9 +443,10 @@ def project_thumb_url(con, p, pj, asm):
     except OSError:
         pass
     jobs = []
+    by_id = {str(v["id"]): v for vs in rows["versions"].values() for v in vs}
     for vid, M in items:
         vid, _, length = str(vid).partition(":")        # "id:length[~]" for a flexible part
-        v = con.execute("SELECT * FROM versions WHERE id=?", (vid,)).fetchone()
+        v = by_id.get(str(vid))
         if v and (vdir_row(v) / "mesh.json").is_file():
             jobs.append((springs.thumb_dir(vdir_row(v), length), M))
     projthumb.schedule(d, sig, jobs)
@@ -441,16 +456,17 @@ def project_thumb_url(con, p, pj, asm):
 def project_json(con, p):
     parts = part_rows(con, p["id"])
     edits = part_edit_counts(con, p["id"])
-    pj = [part_json(con, p, x, edits) for x in parts]
-    vers = visible_versions(con, parts[0]["id"]) if parts else []
+    rows = project_rows(con, p["id"])
+    pj = [part_json(con, p, x, edits, rows) for x in parts]
+    vers = [v for v in rows["versions"].get(parts[0]["id"], []) if v["pruned"] == 0] if parts else []
     counts = dict(con.execute("SELECT status, COUNT(*) FROM comments WHERE project_id=? GROUP BY status",
                               (p["id"],)).fetchall())
     thumb = max((x for x in pj if x["thumbnail"]), key=lambda x: x["latest"]["created"], default=None)
     last = max([p["created"]] + [x["latest"]["created"] for x in pj if x["latest"]]
                + [r[0] or 0 for r in (con.execute("SELECT MAX(updated) FROM comments WHERE project_id=?", (p["id"],)).fetchone(),
                                       con.execute("SELECT MAX(created) FROM messages WHERE project_id=?", (p["id"],)).fetchone())])
-    asm = assembly.assembly_json(con, p)
-    pthumb = project_thumb_url(con, p, pj, asm) or (thumb["thumbnail"] if thumb else None)
+    asm = assembly.assembly_json(con, p, rows)
+    pthumb = project_thumb_url(con, p, pj, asm, rows) or (thumb["thumbnail"] if thumb else None)
     return {"id": p["id"], "name": p["name"], "slug": p["slug"], "description": p["description"],
             "host": auth.is_host(con, p), "name_auto": bool(p["name_auto"]),
             "printer": json.loads(p["printer"]), "created": p["created"], "comments": counts,
@@ -1156,7 +1172,8 @@ def set_part_groups(con, p, groups):
 def list_parts(ref: str):
     with db() as con:
         p = project_row(con, ref)
-        return [part_json(con, p, x) for x in part_rows(con, p["id"])]
+        edits, rows = part_edit_counts(con, p["id"]), project_rows(con, p["id"])
+        return [part_json(con, p, x, edits, rows) for x in part_rows(con, p["id"])]
 
 
 @app.get("/api/projects/{ref}/parts/{part}")
@@ -1751,23 +1768,45 @@ class ReadIn(BaseModel):
     upto: int
 
 
-def question_fields(con, m):
+def message_refs(con, msgs):
+    """The rows other messages and versions contribute to these messages: one query per kind."""
+    def get(sql, ids):
+        ids = [i for i in ids if i]
+        return con.execute(sql, (json.dumps(ids),)).fetchall() if ids else []
+    ids = "(SELECT value FROM json_each(?))"
+    answers = {}
+    for a in get(f"SELECT id, text, reply_to FROM messages WHERE reply_to IN {ids} ORDER BY id",
+                 [m["id"] for m in msgs if m["kind"] == "question"]):
+        answers.setdefault(a["reply_to"], a)                     # the first answer counts
+    return {"versions": {r["id"]: r for r in get("SELECT v.id, v.num, pt.slug AS pslug FROM versions v "
+                                                 f"JOIN parts pt ON pt.id=v.part_id WHERE v.id IN {ids}",
+                                                 [m["version_id"] for m in msgs])},
+            "answers": answers,
+            "questions": {r["id"]: r["text"] for r in get(f"SELECT id, text FROM messages WHERE id IN {ids}",
+                                                          [m["reply_to"] for m in msgs if m["kind"] != "question"])}}
+
+
+def question_fields(m, refs):
     """kind/options/comment_id/ask_part/reply_to; a question also reports its answer, an answer the question text."""
     out = {"kind": m["kind"] or "message", "reply_to": m["reply_to"]}
     if m["kind"] == "question":
-        a = con.execute("SELECT id, text FROM messages WHERE reply_to=? ORDER BY id LIMIT 1", (m["id"],)).fetchone()
+        a = refs["answers"].get(m["id"])
         out.update(options=json.loads(m["options"]) if m["options"] else [], comment_id=m["comment_id"], ask_part=m["ask_part"],
                    answer_id=a["id"] if a else None, answer=a["text"] if a else None)
     elif m["reply_to"]:
-        q = con.execute("SELECT text FROM messages WHERE id=?", (m["reply_to"],)).fetchone()
-        out["question_text"] = q["text"] if q else None
+        out["question_text"] = refs["questions"].get(m["reply_to"])
     return out
 
 
-def message_json(con, m):
+def messages_json(con, msgs):
+    refs = message_refs(con, msgs)
+    return [message_json(con, m, refs) for m in msgs]
+
+
+def message_json(con, m, refs=None):
+    refs = message_refs(con, [m]) if refs is None else refs
     sels = json.loads(m["selections"])
-    v = con.execute("SELECT v.num, pt.slug AS pslug FROM versions v JOIN parts pt ON pt.id=v.part_id WHERE v.id=?",
-                    (m["version_id"],)).fetchone() if m["version_id"] else None
+    v = refs["versions"].get(m["version_id"])
     return {"id": m["id"], "author": m["author"], "text": m["text"], "selections": sels,
             "description": [anchors.describe(s) for s in sels],
             "snapshot": f"/api/messages/{m['id']}/snapshot" if m["snapshot"] else None,
@@ -1776,7 +1815,7 @@ def message_json(con, m):
             "read_by_claude": bool(m["read_by_claude"]), "batch_id": m["batch_id"], "images": designer.message_images(con, m),
             "image_paths": designer.message_image_paths(m["project_id"], m["images"]) if (auth.current() or {}).get("service") else [],
             "seen_by_claude_at": m["seen_by_claude_at"],
-            "created": m["created"], **question_fields(con, m)}
+            "created": m["created"], **question_fields(m, refs)}
 
 
 @app.get("/api/projects/{ref}/messages")
@@ -1787,7 +1826,7 @@ def list_messages(ref: str, after: int = 0, limit: int | None = None, before: in
         p = project_row(con, ref)
         if limit is None:
             rows = con.execute("SELECT * FROM messages WHERE project_id=? AND id>? ORDER BY id", (p["id"], after)).fetchall()
-            return [message_json(con, m) for m in rows]
+            return messages_json(con, rows)
         limit = max(1, min(limit, 200))
         rows = con.execute("SELECT * FROM messages WHERE project_id=? AND id<? ORDER BY id DESC LIMIT ?",
                            (p["id"], before if before is not None else 2 ** 62, limit + 1)).fetchall()
@@ -1797,7 +1836,7 @@ def list_messages(ref: str, after: int = 0, limit: int | None = None, before: in
             older = con.execute("SELECT * FROM messages q WHERE q.project_id=? AND q.kind='question' AND q.id<? AND "
                                 "NOT EXISTS (SELECT 1 FROM messages a WHERE a.reply_to=q.id) ORDER BY q.id",
                                 (p["id"], rows[0]["id"])).fetchall()
-        return {"messages": [message_json(con, m) for m in rows], "open": [message_json(con, m) for m in older], "more": more}
+        return {"messages": messages_json(con, rows), "open": messages_json(con, older), "more": more}
 
 
 @app.post("/api/projects/{ref}/messages", status_code=201)

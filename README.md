@@ -253,7 +253,7 @@ Paste `docker-compose.yml` into Portainer and remove the `build: .` line.
 
 **CLI:** `docker compose up -d --build`
 
-Stack variables: `HOST_PORT` (8801), `CLAD_BUILD_TIMEOUT` (120 s), `CLAD_BUILD_MEM_MB` (4096), `CLAD_GEN_MEM_MB` (2560),
+Stack variables: `HOST_PORT` (8801), `CLAD_BUILD_TIMEOUT` (120 s), `CLAD_BUILD_MEM_MB` (4096), `CLAD_WARM` (1), `CLAD_WARM_IDLE` (600), `CLAD_GEN_MEM_MB` (2560),
 `CLAD_GEN_TIMEOUT` (1800 s), `CLAD_GEN_MAX_CELLS` (300000), `CLAD_GEN_THREADS` (4).
 Data (database, versions, snapshots, `service.token`) is stored in the `clad-data` volume.
 Stop the regular app first if both would use port 8801.
@@ -278,6 +278,7 @@ deleted (the printer's access code is now encrypted with a key derived from it, 
 | `CLAD_SANDBOX` | `strict` | `strict`: a build fails ("sandbox unavailable: ...") if Landlock/seccomp cannot be applied. `off`: development only, logged loudly |
 | `CLAD_BUILD_CPU_PCT` / `CLAD_BUILD_TASKS` | `400` / `256` | cgroup CPUQuota (percent of one core) and TasksMax per build |
 | `CLAD_MAX_OUTPUT_MB` | `200` | Largest file a build may leave in its output directory |
+| `CLAD_WARM` / `CLAD_WARM_IDLE` | `1` / `600` | Keep one spare build worker with the CAD kernel already loaded (about 300 MB while it waits), stopped after this many seconds without builds. `CLAD_WARM=0` turns it off |
 | `CLAD_URL` | `http://127.0.0.1:8801` | Server the CLI talks to |
 | `CLAD_PUBLIC_URL` | unset | Public base URL of this server (e.g. `https://clad.example.com`). The server reports it in `/healthz`; the CLI uses it for printed links (its own `CLAD_PUBLIC_URL` wins, else the server's, else `CLAD_URL`). Also the https origin users need to connect their own Claude from other computers |
 | `CLAD_CLAUDE_TRANSCRIPTS` | unset | Directory of Claude Code session transcripts. Together with `CLAD_RESIDENT_SESSION` (session id) or `CLAD_RESIDENT_SESSION_FILE` (file holding the id) it turns on token accounting for the Claude Code session on this server; otherwise tokens are null |
