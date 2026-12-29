@@ -55,6 +55,8 @@ button:focus-visible,input:focus-visible{outline:2px solid color-mix(in srgb,var
 </main>
 <script>
 'use strict';
+// Local mode: the launcher starts its window here (so that it has this window's name) and it goes straight on to this computer.
+if (/^#go=http:\/\/127\.0\.0\.1:\d+\//.test(location.hash)) location.replace(location.hash.slice(4));
 // Finds Clad at the typed address and goes there. The saved address is only replaced after a successful connection.
 const KEY = 'clad.origin';
 const PORT = Number(window.CLAD_DEFAULT_PORT) || 8801;      // the tests set this before the page runs
@@ -166,7 +168,7 @@ addEventListener('keydown', e => { if (e.key === 'Escape' && stop) $('cancel').c
 function start() {
   const saved = localStorage.getItem(KEY) || '';
   field.value = saved;
-  if (saved && location.hash !== '#change') connect(saved);
+  if (saved && location.hash !== '#change' && !location.hash.startsWith('#go=')) connect(saved);
   else { idle(false); show(''); field.focus(); field.select(); }
 }
 addEventListener('hashchange', start);

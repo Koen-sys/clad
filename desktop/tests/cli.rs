@@ -510,6 +510,12 @@ fn a_release_signed_by_sign_sh_is_accepted() {
     std::fs::create_dir(&dist).unwrap();
     std::fs::write(dist.join("clad-desktop-linux-x86_64"), program("1.2.0")).unwrap();
     std::fs::write(dist.join("clad-desktop-windows-x86_64.exe"), "windows").unwrap();
+    for name in [
+        "clad-local-1.2.0-linux-x86_64.tar.zst",
+        "clad-pack-sim-1.2.0-linux-x86_64.tar.zst",
+    ] {
+        std::fs::write(dist.join(name), "archive").unwrap();
+    }
     let pem = user.root.join("throwaway.pem");
     let openssl = |args: &[&str]| {
         let out = Command::new("openssl").args(args).output().unwrap();
@@ -527,6 +533,12 @@ fn a_release_signed_by_sign_sh_is_accepted() {
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", text(&out));
+    let manifest = std::fs::read_to_string(dist.join("clad-desktop.manifest")).unwrap();
+    assert!(
+        manifest.contains("file clad-local-1.2.0-linux-x86_64.tar.zst 7 ")
+            && manifest.contains("file clad-pack-sim-1.2.0-linux-x86_64.tar.zst 7 "),
+        "{manifest}"
+    );
     {
         let mut s = server.served.lock().unwrap();
         for (file, path) in [

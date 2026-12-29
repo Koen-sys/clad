@@ -71,17 +71,26 @@ impl Browser {
     pub fn open(&self, change_address: bool) -> Result<(), String> {
         let dir = self.dir()?;
         std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
-        let page = dir.join("connect.html");
-        if std::fs::read(&page).ok().as_deref() != Some(PAGE.as_bytes()) {
-            std::fs::write(&page, PAGE).map_err(|e| format!("Cannot write {}: {e}", page.display()))?;
-        }
+        let page = write_page(&dir)?;
         let mut url = file_url(&page);
         if change_address {
             url.push_str("#change");
         }
         let system = self.system_frame();
         crate::prefs::apply(&dir.join("profile"), system);
-        self.show(&url, "profile", system, &["--start-maximized"])
+        self.show(&url, "profile", system, &["--start-maximized"]).map(drop)
+    }
+
+    /// A window of local mode, with a profile of its own, so that the caller can tell when it is closed. It starts on the
+    /// connect page, which goes on to `go` (on 127.0.0.1): so the window has the same name as every other window of the app.
+    #[cfg(target_os = "linux")]
+    pub fn open_local(&self, go: &str) -> Result<std::process::Child, String> {
+        let dir = self.dir()?;
+        std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
+        let url = format!("{}#go={go}", file_url(&write_page(&dir)?));
+        let system = self.system_frame();
+        crate::prefs::apply_local(&dir.join(crate::prefs::LOCAL), system);
+        self.show(&url, crate::prefs::LOCAL, system, &["--start-maximized"])
     }
 
     /// Opens the small update window. It has a profile of its own, made new each time: a running browser applies its own
@@ -90,6 +99,7 @@ impl Browser {
         let system = self.system_frame();
         crate::prefs::fresh(&self.dir()?, system);
         self.show(url, crate::prefs::POPUP, system, &["--window-size=420,300"])
+            .map(drop)
     }
 
     /// Before version 160 Chromium draws a title bar of its own that is not GNOME's. As an X11 window without that frame,
@@ -134,7 +144,7 @@ impl Browser {
     }
 
     /// Opens `url` as an app window, with one of this program's own profiles.
-    fn show(&self, url: &str, profile: &str, system_frame: bool, more: &[&str]) -> Result<(), String> {
+    fn show(&self, url: &str, profile: &str, system_frame: bool, more: &[&str]) -> Result<std::process::Child, String> {
         let dir = self.dir()?;
         #[cfg(unix)]
         let class = self.window_id()?;
@@ -168,7 +178,6 @@ impl Browser {
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
         command
             .spawn()
-            .map(drop)
             .map_err(|e| format!("Cannot start {}: {e}", self.program))
     }
 
@@ -192,6 +201,15 @@ impl Browser {
             _ => false,
         }
     }
+}
+
+/// The connect page in `dir`, written again when an update brought a new one.
+fn write_page(dir: &Path) -> Result<PathBuf, String> {
+    let page = dir.join("connect.html");
+    if std::fs::read(&page).ok().as_deref() != Some(PAGE.as_bytes()) {
+        std::fs::write(&page, PAGE).map_err(|e| format!("Cannot write {}: {e}", page.display()))?;
+    }
+    Ok(page)
 }
 
 /// The app id Chromium itself gives an --app window of a file on Wayland: from the executable and the URL's path.

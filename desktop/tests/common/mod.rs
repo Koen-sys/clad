@@ -103,6 +103,11 @@ impl User {
         )
         .unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // these tests are about connecting to a server: the user has chosen "Web" (local mode: tests/local.rs)
+        if cfg!(target_os = "linux") && !self.base().join("mode").exists() {
+            std::fs::create_dir_all(self.base()).unwrap();
+            std::fs::write(self.base().join("mode"), "web").unwrap();
+        }
         path
     }
 

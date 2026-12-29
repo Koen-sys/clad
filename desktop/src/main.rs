@@ -1,13 +1,17 @@
 //! Clad desktop: opens a Clad server in an installed Chromium-based browser in app mode, with its own profile.
 //! It starts the browser, looks for an update (at most once an hour) and exits: nothing stays running unless there is one to
-//! ask about, and then only while that small window is open.
+//! ask about, and then only while that small window is open. In local mode (Linux) it also runs the server, until the last
+//! window is closed.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(all(feature = "test-server", not(debug_assertions)))]
 compile_error!("the test-server feature must never be part of a release build");
 
 mod browser;
+mod http;
 mod install;
+#[cfg(target_os = "linux")]
+mod local;
 mod paths;
 mod popup;
 mod prefs;
@@ -15,7 +19,8 @@ mod ui;
 mod update;
 mod version;
 
-const USAGE: &str = "usage: clad-desktop [--change-address | --install | --uninstall | --check-update | --version]";
+const USAGE: &str =
+    "usage: clad-desktop [--change-address | --switch-server | --install | --uninstall | --check-update | --version]";
 
 fn main() {
     ui::attach_console();
@@ -24,8 +29,9 @@ fn main() {
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
     let result = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        [] => open(false),
-        ["--change-address"] => open(true),
+        [] => open(Start::Normal),
+        ["--change-address"] => open(Start::ChangeAddress),
+        ["--switch-server"] => open(Start::SwitchServer),
         ["--install"] => install::install().map(|b| ui::info(&format!("Clad is installed (browser: {}).", b.program))),
         ["--uninstall"] => install::uninstall().map(|m| ui::info(&m)),
         ["--check-update"] => update::check_now().map(|m| ui::info(&m)),
@@ -41,8 +47,15 @@ fn main() {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Start {
+    Normal,
+    ChangeAddress,
+    SwitchServer,
+}
+
 /// Run from anywhere but its installed place (a download), it installs itself first.
-fn open(change_address: bool) -> Result<(), String> {
+fn open(how: Start) -> Result<(), String> {
     let installed = paths::running_installed();
     let browser = if installed {
         install::browser()?
@@ -54,7 +67,16 @@ fn open(change_address: bool) -> Result<(), String> {
     if installed {
         install::refresh_shortcut(&browser);
     }
-    browser.open(change_address)?;
+    // local mode (a Clad of this computer's own) is for Linux on x86_64 only; elsewhere there is nothing to choose
+    #[cfg(target_os = "linux")]
+    if local::SUPPORTED {
+        if how == Start::ChangeAddress {
+            local::remember(local::Mode::Web);
+        } else if how == Start::SwitchServer || local::mode() != Some(local::Mode::Web) {
+            return local::run(&browser, how == Start::SwitchServer, installed);
+        }
+    }
+    browser.open(how != Start::Normal)?;
     if installed {
         popup::at_start(&browser);
     }
