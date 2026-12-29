@@ -467,3 +467,19 @@ def test_one_plate_stays_one_when_the_slicer_objects(admin, monkeypatch):
     assert next(s["value"] for s in j["plates"][0]["settings"] if s["label"] == "Supports") != "off"
     z = zipfile.ZipFile(io.BytesIO(admin.get(f"{base(slug)}/{j['id']}/file").content))
     assert json.loads(z.read("Metadata/project_settings.config"))["enable_support"] == "1"
+
+
+@pytest.mark.parametrize("printer", [MINI, "Bambu Lab P1S", X1C, "Bambu Lab X2D", "Bambu Lab H2D"])
+def test_project_file_purge_tables(admin, printer):
+    slug = make_project(admin, (("pin", PIN),))
+    materials(admin, slug, pin=PLA)
+    job = run(admin, slug, printer=printer)
+    assert job["status"] == "ready", job
+    r = admin.get(f"{base(slug)}/{job['id']}/file")
+    with zipfile.ZipFile(io.BytesIO(r.content)) as z:
+        d = json.loads(z.read("Metadata/project_settings.config"))
+    nozzles, filaments = len(d["nozzle_diameter"]), len(d["filament_colour"])
+    assert nozzles == (2 if printer.endswith(("X2D", "H2D")) else 1) and filaments == 1
+    assert len(d["flush_volumes_matrix"]) == nozzles * filaments ** 2
+    assert len(d["flush_volumes_vector"]) == 2 * filaments
+    assert len(d["flush_multiplier"]) == len(d["flush_multiplier_fast"]) == nozzles

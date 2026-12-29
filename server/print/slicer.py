@@ -282,9 +282,43 @@ def _run(job, stl_dir, out_dir, ctls, slice_it, mem_mb, alone=False, extra=()):
         raise SliceError(f"the slicer's answer cannot be read ({type(ex).__name__})") from None
 
 
+def fix_flush(d):
+    """Give the purge tables of a project's settings the sizes Studio reads: with N filaments and E nozzles the matrix
+    has E blocks of N x N (from * N + to), the vector 2 N and the multipliers E. Headless Studio leaves its 4-filament,
+    one-nozzle defaults in; the desktop app then reads past them (NaN, "Failed to serialize flush_volumes_matrix")."""
+    nozzles = len(d.get("nozzle_diameter") or [])
+    n = len(d.get("filament_colour") or d.get("filament_settings_id") or [])
+    old = d.get("flush_volumes_matrix")
+    if not (nozzles and n and old):
+        return
+    blocks = len(d.get("flush_multiplier") or []) or 1
+    side = int(round((len(old) / blocks) ** 0.5))
+    if side * side * blocks != len(old):
+        side = 0
+    vector = list(d.get("flush_volumes_vector") or [])[:2 * n]
+    vector += ["140"] * (2 * n - len(vector))
+    if len(old) != n * n * nozzles or blocks != nozzles:
+        new = []
+        for e in range(nozzles):
+            start = min(e, blocks - 1) * side * side
+            for i in range(n):
+                for j in range(n):
+                    if i == j:
+                        new.append("0")
+                    elif i < side and j < side:
+                        new.append(old[start + i * side + j])
+                    else:
+                        new.append(f"{float(vector[2 * i]) + float(vector[2 * j + 1]):g}")
+        d["flush_volumes_matrix"] = new
+    d["flush_volumes_vector"] = vector
+    for key, fill in (("flush_multiplier", "1"), ("flush_multiplier_fast", "1.2")):
+        if key in d:
+            d[key] = (list(d[key]) + [fill] * nozzles)[:nozzles]
+
+
 def finish_3mf(src, dst, names, changed, supported=()):
     """Copy the project: give the objects their part names and tell Studio which settings differ from the preset
-    (otherwise it may load the plain system preset over them). names: in the order of the assemble list; supported:
+    (otherwise it may load the plain system preset over them), and size the purge tables (fix_flush). names: in the order of the assemble list; supported:
     the same order, a support type = switch supports of that type on for that object only, None = leave it."""
     tmp = dst.with_name(dst.name + ".tmp")
     with zipfile.ZipFile(src) as z, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as out:
@@ -303,6 +337,7 @@ def finish_3mf(src, dst, names, changed, supported=()):
             elif info.filename == "Metadata/project_settings.config":
                 d = json.loads(data)
                 d["different_settings_to_system"] = [";".join(changed), "", ""]
+                fix_flush(d)
                 data = json.dumps(d, indent=4).encode()
             out.writestr(info, data)
     os.replace(tmp, dst)
