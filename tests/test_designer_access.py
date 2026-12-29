@@ -42,6 +42,7 @@ POST /api/projects/{ref}/messages/read
 POST /api/projects/{ref}/ask
 GET /api/projects/{ref}/activity
 POST /api/projects/{ref}/activity
+POST /api/projects/{ref}/designer-status
 GET /api/projects/{ref}/uploads/{name}
 GET /api/projects/{ref}/batches
 GET /api/projects/{ref}/batches/{bid}

@@ -295,9 +295,16 @@ docker compose --profile designer up -d
 ```
 An API key instead of the login: put `ANTHROPIC_API_KEY=...` in `designer.env` next to the compose file (Portainer: a
 stack variable). `ANTHROPIC_MODEL` goes there too. The login stays in the `clad-designer-home` volume. A prompt in a host project starts that project's session.
+**Docker Engine 28 or newer only.** At every start the designer tests that it is shut in: no default route, no public
+address answers, the Docker host does not answer on the network's gateway address, and only `clad:8801` and the proxy
+do. Otherwise it logs `isolation check FAILED` and exits; no session and no login runs. An older engine that ignores
+`gateway_mode_ipv4: isolated` leaves the host on the network and fails this test (one that rejects the option cannot
+create the network at all).
+
 Stack variables: `DESIGNER_MAX_SESSIONS` (3), `CLAD_DESIGNER_SUBNET` (172.30.99.0/24; change it if
 taken). Keep `CLAD_FORWARDED_ALLOW_IPS` away from `*`. Logs: `docker compose logs designer egress-proxy` (the proxy logs
-what it refuses). The live status in the viewer follows the `clad` calls only; token counts are not shown.
+what it refuses). The designer reports its live status, subagents, tokens per version and (claude.ai subscriptions)
+the plan's 5-hour and weekly use to Clad, so the viewer looks as with a session on the server.
 
 ## Configuration
 | Variable | Default | Meaning |

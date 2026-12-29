@@ -24,6 +24,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
+from reporter import EVERY as REPORT_STATUS_EVERY, Reporter
 from transcript import Transcript
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -62,6 +63,8 @@ PAUSE = num("DISPATCH_PAUSE", 5)                # s between polls while events a
 BUSY_STALE = num("DISPATCH_BUSY_STALE", 7200)   # an open turn without any write for this long is a dead one
 EXIT_WAIT = num("DISPATCH_EXIT_WAIT", 15)       # s for /exit before the tmux session is killed
 AUTH_EVERY = num("DISPATCH_AUTH_CHECK", 60)  # s a "logged in" answer is kept
+ISOLATED = env("DISPATCH_ISOLATED", "/tmp/isolation-ok")     # written by entrypoint.py's check
+USAGE_FILE = f"{HOME}/state/usage.json"                      # written by statusline.py
 PRINT_TTL = num("DISPATCH_PRINT_TTL", 300)      # Clad waits this long for a print review
 REDELIVER_MIN = num("DISPATCH_REDELIVER_MIN", 300)   # still unread and the session idle this long: wake again,
 REDELIVER_MAX = num("DISPATCH_REDELIVER_MAX", 1800)  # doubling up to this
@@ -462,6 +465,8 @@ class Dispatcher:
 
     def deliver(self, slug, events):
         """None when delivered (or nothing to deliver to), else why not. The caller holds the project's lock."""
+        if not os.path.exists(ISOLATED):
+            return "the isolation check has not passed"
         if not logged_in():
             return "Claude is not logged in"
         known = projects()
@@ -691,6 +696,19 @@ class Dispatcher:
                 log(f"{slug or 'dispatcher'}: {'ready' if ready else 'not ready: ' + why}")
             sent[slug] = (ready, now)
 
+    # -------------------------------------------------------------- live status and tokens for Clad
+    def status_forever(self):
+        reporter = Reporter(http, SESSIONS_FILE, TRANSCRIPTS, USAGE_FILE)
+        error = None
+        while not self.stop.wait(REPORT_STATUS_EVERY):
+            try:
+                last = reporter.tick({slug: r[0] for slug, r in our_sessions().items()})
+            except Exception as e:             # nothing may end this thread
+                last = f"{type(e).__name__}: {e}"[:200]
+            if last != error:
+                error = last
+                log("status report failed: " + last if last else "status reports work again")
+
     # -------------------------------------------------------------- main
     def run(self):
         try:
@@ -700,6 +718,7 @@ class Dispatcher:
             pass
         threading.Thread(target=self.report_forever, daemon=True, name="ready").start()
         threading.Thread(target=self.idle_forever, daemon=True, name="idle").start()
+        threading.Thread(target=self.status_forever, daemon=True, name="status").start()
         while True:
             try:
                 pause = self.poll()
@@ -711,6 +730,8 @@ class Dispatcher:
 
 
 def main():
+    if not os.path.exists(ISOLATED):
+        sys.exit("the isolation check has not passed (entrypoint.py): no session is started")
     os.makedirs(STATE_DIR, exist_ok=True)
     os.makedirs(WORK, exist_ok=True)
     while not os.environ.get("CLAD_TOKEN", "").strip():          # not a crash loop: the container stays up for the login

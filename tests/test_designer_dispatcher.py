@@ -79,7 +79,9 @@ def env(tmp_path, monkeypatch):
     sock = f"cladtest-{uuid.uuid4().hex[:8]}"
     work = tmp_path / "work"
     work.mkdir()
-    values = {"HOME": str(tmp_path), "CLAD_URL": clad.url, "CLAD_TOKEN": "designer-token", "DISPATCH_CLAUDE": str(fake),
+    marker = tmp_path / "isolation-ok"
+    marker.touch()
+    values = {"DISPATCH_ISOLATED": str(marker), "HOME": str(tmp_path), "CLAD_URL": clad.url, "CLAD_TOKEN": "designer-token", "DISPATCH_CLAUDE": str(fake),
               "DISPATCH_TMUX_SOCKET": sock, "DISPATCH_WORK": str(work), "DISPATCH_START_TIMEOUT": "20",
               "DISPATCH_AUTH_CHECK": "0", "DISPATCH_EXIT_WAIT": "5"}
     for k, v in values.items():
@@ -140,6 +142,17 @@ def test_one_session_per_host_project_and_wake(env):
     assert not m.our_sessions()
     assert d.deliver("stand", event) is None
     assert entries(home)[-1]["args"][:2] == ["--resume", first["sid"]]
+
+
+def test_no_session_without_the_isolation_check(env):
+    m, clad, home, _ = env
+    (home / "logged-in").touch()
+    (home / "isolation-ok").unlink()
+    d = m.Dispatcher()
+    why = d.deliver("stand", [{"type": "message", "id": 1, "project": "stand", "text": "hi"}])
+    assert why == "the isolation check has not passed" and not m.our_sessions()
+    with pytest.raises(SystemExit):
+        m.main()
 
 
 def test_session_limit(env, monkeypatch):

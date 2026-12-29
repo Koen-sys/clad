@@ -5,6 +5,10 @@ import os
 import sys
 from pathlib import Path
 
+import isolation
+
+MARKER = "/tmp/isolation-ok"            # tmpfs: gone at every container start
+
 HOME = Path(os.environ.get("HOME", "/home/designer"))
 WORK = HOME / "work"
 
@@ -33,6 +37,9 @@ def seed(home=HOME, work=WORK, env=os.environ):
 
 
 def main():
+    # also for `run designer claude` (the login): nothing runs in a container that is not shut in
+    if not isolation.check(MARKER, lambda *a: print(*a, flush=True)):
+        sys.exit(78)
     for k in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_MODEL"):
         if not os.environ.get(k):
             os.environ.pop(k, None)             # an empty compose variable is not a setting

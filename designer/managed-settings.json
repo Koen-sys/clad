@@ -24,6 +24,7 @@
   "allowManagedMcpServersOnly": true,
   "allowedMcpServers": [],
   "enableArtifact": false,
+  "statusLine": {"type": "command", "command": "python3 /opt/designer/statusline.py", "refreshInterval": 60},
   "env": {
     "DISABLE_UPDATES": "1",
     "DISABLE_AUTOUPDATER": "1",

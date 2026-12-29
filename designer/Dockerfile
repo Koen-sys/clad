@@ -22,7 +22,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && useradd -u 1000 -m designer
 COPY --from=claude /claude /usr/local/bin/claude
 COPY bin/clad /usr/local/bin/clad
-COPY designer/dispatcher.py designer/transcript.py designer/entrypoint.py designer/project-run.sh designer/PROJECT-AGENT.md /opt/designer/
+COPY designer/dispatcher.py designer/transcript.py designer/entrypoint.py designer/isolation.py designer/reporter.py \
+    designer/statusline.py designer/project-run.sh designer/PROJECT-AGENT.md /opt/designer/
+# Clad's own transcript readers (stdlib only), so the reported status and tokens are computed as on the server
+COPY server/__init__.py server/resident.py server/tokens.py /opt/designer/cladreader/
 COPY CLAUDE.md /opt/designer/CLAD-GUIDE.md
 COPY examples /opt/designer/examples
 # managed settings: root-owned on a read-only file system, above anything in the home volume
@@ -36,4 +39,6 @@ ENV HOME=/home/designer LANG=C.UTF-8 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=
 USER designer
 WORKDIR /home/designer/work
 VOLUME /home/designer
+# unhealthy unless the isolation check passed (a failing check also ends the container)
+HEALTHCHECK --interval=30s --timeout=5s --start-period=200s CMD test -f /tmp/isolation-ok
 ENTRYPOINT ["python", "/opt/designer/entrypoint.py"]

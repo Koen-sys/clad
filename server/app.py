@@ -25,7 +25,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import activity, anchors, asks, assembly, auth, batches, commentimages, compress, designer, library, mates, mcp_server, printlist, projthumb, retention, sandbox, springs, tokens, usagelimits, viewmesh
+from . import activity, anchors, asks, assembly, auth, batches, commentimages, compress, designer, designerstatus, library, mates, mcp_server, printlist, projthumb, retention, sandbox, springs, tokens, usagelimits, viewmesh
 from .gen import routes as genroutes
 from .print import agent as printagent, routes as printroutes, store as printstore
 from .printer import routes as printerroutes
@@ -2034,6 +2034,7 @@ renderroutes.register(app, sys.modules[__name__])   # still renders (contract 21
 printroutes.register(app, sys.modules[__name__])    # print window: slicing jobs (contract 23)
 printerroutes.register(app, sys.modules[__name__])  # the printer: settings, status, test (contract 29)
 library.register(app, sys.modules[__name__])       # component library (contract 13)
+designerstatus.register(app, sys.modules[__name__])   # live status and tokens of the designer container (contract 39)
 app.router.on_startup.append(library.startup_seed)
 mcp_server.register(app, sys.modules[__name__])     # /mcp + OAuth for users' own Claude (contract 17; before the static mount)
 

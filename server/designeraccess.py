@@ -47,6 +47,7 @@ ALLOW = [
     ("POST", _P + r"/messages/read"),
     ("POST", _P + r"/ask"),
     ("GET POST", _P + r"/activity"),
+    ("POST", _P + r"/designer-status"),                          # its live status and token counts
     ("GET", _P + rf"/uploads/{_S}"),
     ("GET", _P + rf"/batches(/{_S})?"),
     ("GET", _P + rf"({_PART})?/comments"),
