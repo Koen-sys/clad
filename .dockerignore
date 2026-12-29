@@ -25,3 +25,4 @@ desktop
 **/.env
 **/designer.env
 **/stack.env
+dist

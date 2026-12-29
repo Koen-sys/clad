@@ -24,7 +24,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
 from starlette.responses import JSONResponse
 
-from . import designeraccess
+from . import designeraccess, local
 
 log = logging.getLogger("clad.auth")
 
@@ -393,6 +393,8 @@ class AuthMiddleware:
             return await self.app(scope, receive, send)
         path, method = scope["path"], scope["method"]
         headers = scope.get("headers", [])
+        if local.ENABLED and not local.request_allowed(scope):
+            return await _json(403, "this Clad is only for this computer")(scope, receive, send)
         token = designeraccess.is_token(_hdr(headers, b"authorization") or "")
         if path not in self.PUBLIC and (token or designeraccess.from_designer_net(scope.get("client"))):
             return await self._designer(token, scope, receive, send)
@@ -413,6 +415,9 @@ class AuthMiddleware:
             if status:
                 msg = {401: "login required", 403: "not allowed", 404: "not found"}[status]
                 return await _json(status, msg)(scope, receive, send)
+        if local.ENABLED and principal is not None and (
+                missing := await asyncio.to_thread(local.gate, method, path)):
+            return await JSONResponse({"detail": "Not installed", **missing}, status_code=409)(scope, receive, send)
         token = CURRENT.set(principal)
         scope["clad_principal"] = principal
         async def send2(message):
@@ -471,6 +476,8 @@ class LoginIn(BaseModel):
 
 
 def signup_open(con):
+    if local.ENABLED:
+        return False                        # local mode: the one owner account is made at start
     mode = os.environ.get("CLAD_SIGNUP", "open").lower()
     return mode != "closed" or con.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0   # closed still lets the very first admin in
 
@@ -478,7 +485,7 @@ def signup_open(con):
 @router.get("/api/auth/config")
 def auth_config():
     with _db() as con:
-        return {"signup": signup_open(con)}
+        return {"signup": signup_open(con), **({"local": True} if local.ENABLED else {})}
 
 
 def _client_ip(request):

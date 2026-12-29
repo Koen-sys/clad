@@ -12,6 +12,10 @@ const store = {
 };
 const project = hash => { try { return decodeURIComponent(hash.replace(/^[^#]*#\/?/, '').split('/')[0]); } catch { return ''; } };
 
+// Local mode (contract 41): these windows may need a pack first. On the start page login.js loads it.
+if (['/sim.html', '/render.html', '/print.html'].includes(location.pathname))
+  fetch('/api/auth/config').then(r => r.json()).then(c => c.local && import('/localmode.js')).catch(() => {});
+
 // Before leaving the viewer in the app: where to come back to, and what was typed but not sent yet.
 function remember() {
   store.set(FROM, location.pathname + location.hash);

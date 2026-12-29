@@ -1,0 +1,16 @@
+#!/bin/sh
+# Clad's local server, as the desktop app starts it (contract 41).
+#   clad-local serve --data DIR [--port 0] --ready-file FILE     run until SIGTERM
+#   clad-local version
+# Exit codes: 0 stopped, 1 unexpected error, 2 wrong arguments, 3 already running on this data folder,
+# 4 the data folder cannot be used, 5 the port cannot be used, 6 the server cannot start. One line on stderr says why.
+set -eu
+self=$(readlink -f -- "$0")
+CLAD_RUNTIME=$(dirname -- "$(dirname -- "$self")")
+CLAD_PACKS=$CLAD_RUNTIME/packs
+# the packs' programs and libraries: not there until a pack is installed
+CLAD_CCX=$CLAD_PACKS/sim/ccx/bin/ccx
+CLAD_SLICER=$CLAD_PACKS/print/slicer
+LD_LIBRARY_PATH=$CLAD_PACKS/sim/syslib
+export CLAD_RUNTIME CLAD_PACKS CLAD_CCX CLAD_SLICER LD_LIBRARY_PATH
+exec "$CLAD_RUNTIME/python/bin/python3" -I -m server.local_serve "$@"
