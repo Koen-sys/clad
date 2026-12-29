@@ -100,6 +100,35 @@ def test_finish_3mf(tmp_path):
     assert meta == [{"name": 'A "<b>" & c'}, {"name": "Pin", "enable_support": "1", "support_type": "tree(auto)"}]
 
 
+# headless Studio's own defaults: 4 filaments, one nozzle
+FLUSH_DEFAULT = ["0" if i % 5 == 0 else "280" for i in range(16)]
+
+
+@pytest.mark.parametrize("nozzles,filaments", [(1, 1), (1, 4), (2, 1), (2, 2), (2, 4), (2, 6)])
+def test_fix_flush_sizes(nozzles, filaments):
+    d = {"nozzle_diameter": ["0.4"] * nozzles, "filament_colour": ["#00AE42"] * filaments,
+         "flush_volumes_matrix": list(FLUSH_DEFAULT), "flush_volumes_vector": ["140"] * 8,
+         "flush_multiplier": ["1"], "flush_multiplier_fast": ["1.2"]}
+    slicer.fix_flush(d)
+    block = ["0" if i == j else "280" for i in range(filaments) for j in range(filaments)]
+    assert d["flush_volumes_matrix"] == block * nozzles
+    assert d["flush_volumes_vector"] == ["140"] * (2 * filaments)
+    assert d["flush_multiplier"] == ["1"] * nozzles
+    assert d["flush_multiplier_fast"] == ["1.2"] * nozzles
+    again = dict(d)
+    slicer.fix_flush(d)
+    assert d == again
+
+
+def test_fix_flush_keeps_values():
+    d = {"nozzle_diameter": ["0.4", "0.4"], "filament_colour": ["#000000", "#FFFFFF"],
+         "flush_volumes_matrix": ["0", "100", "600", "0", "0", "200", "700", "0"],
+         "flush_volumes_vector": ["140"] * 4, "flush_multiplier": ["0.5", "2"], "flush_multiplier_fast": ["1.2", "1.2"]}
+    want = {k: list(v) for k, v in d.items()}
+    slicer.fix_flush(d)
+    assert d == want
+
+
 def test_keep_newest_jobs_and_cascade(appmod, service):
     r = service.post("/api/projects", json={"name": "Prune prints"})
     slug = r.json()["slug"]
