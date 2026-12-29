@@ -253,6 +253,9 @@ Paste `docker-compose.yml` into Portainer and remove the `build: .` line.
 
 **CLI:** `docker compose up -d --build`
 
+Needs Docker Engine 28 or newer. Builds need Landlock on the host (kernel 5.13+) and Docker's default seccomp profile;
+there is no systemd in the container, so a build is limited by rlimits and the container's own limits.
+
 Stack variables: `HOST_PORT` (8801), `CLAD_BUILD_TIMEOUT` (120 s), `CLAD_BUILD_MEM_MB` (4096), `CLAD_GEN_MEM_MB` (2560),
 `CLAD_GEN_TIMEOUT` (1800 s), `CLAD_GEN_MAX_CELLS` (300000), `CLAD_GEN_THREADS` (4).
 Data (database, versions, snapshots, `service.token`) is stored in the `clad-data` volume.
@@ -268,6 +271,33 @@ CLI inside the container needs the service token (it reads `/data/service.token`
 the stored API keys (`api_key` columns; the file is vacuumed). `data/secret.key`, which encrypted those keys, is not
 deleted (the printer's access code is now encrypted with a key derived from it, so keep it if you set up a printer). Database backups made before the upgrade still contain the encrypted keys.
 `CLAD_SECRET_KEY` and `ANTHROPIC_API_KEY` are no longer used.
+
+## Claude in Docker
+An optional second container runs Claude Code as the Designer for host projects (yours and unowned ones). It can reach
+the Clad server with a scoped token (design work only) and, through a small proxy, `api.anthropic.com`, `claude.ai` and
+`platform.claude.com`. Nothing else: no host folders, no Docker socket, a read-only system and no capabilities. Don't run
+the regular app's dispatcher on the same data.
+
+**Portainer**
+1. Deploy the stack with the variable `COMPOSE_PROFILES=designer` (choose the repository method: it has to build).
+2. Open the console of the `clad` container, run `cat /data/designer.token`.
+3. Add the stack variable `CLAD_DESIGNER_TOKEN` with that content (and `ANTHROPIC_API_KEY` if you use one) and update
+   the stack.
+4. Without an API key: log in once on the Docker host, `docker compose run --rm designer claude`, type `/login`, open
+   the printed link, paste the code, then `/exit`. (In Portainer: console of the `designer` container, `claude`.)
+
+**CLI**
+```bash
+docker compose --profile designer up -d --build
+echo "CLAD_DESIGNER_TOKEN=$(docker compose exec -T clad cat /data/designer.token)" >> .env
+docker compose --profile designer run --rm designer claude      # once: /login, then /exit
+docker compose --profile designer up -d
+```
+An API key instead of the login: put `ANTHROPIC_API_KEY=...` in `designer.env` next to the compose file (Portainer: a
+stack variable). `ANTHROPIC_MODEL` goes there too. The login stays in the `clad-designer-home` volume. A prompt in a host project starts that project's session.
+Stack variables: `DESIGNER_MAX_SESSIONS` (3), `CLAD_DESIGNER_SUBNET` (172.30.99.0/24; change it if
+taken). Keep `CLAD_FORWARDED_ALLOW_IPS` away from `*`. Logs: `docker compose logs designer egress-proxy` (the proxy logs
+what it refuses). The live status in the viewer follows the `clad` calls only; token counts are not shown.
 
 ## Configuration
 | Variable | Default | Meaning |
@@ -293,6 +323,8 @@ deleted (the printer's access code is now encrypted with a key derived from it, 
 | `CLAD_SIGNUP` | `open` | `closed` stops new sign-ups (the very first account can always be created) |
 | `CLAD_TRUST_LOOPBACK` | `1` (`0` in Docker) | Requests from 127.0.0.1/::1 without a session act as the admin service |
 | `CLAD_TOKEN` | `<data>/service.token` | Bearer token the `clad` CLI sends |
+| `CLAD_DESIGNER_TOKEN_FILE` | `<data>/designer.token` | Token of the designer container: design work in host projects only, everything else refused. Created on first start |
+| `CLAD_DESIGNER_NET` | unset | Networks (CIDR, comma separated) from which only the designer token is accepted, on every path |
 | `CLAD_MCP_ORIGINS` | none | Further allowed origins for that sign-in, comma separated |
 | `CLAD_MCP_ACCESS_TTL` | `3600` | Lifetime of MCP access tokens in seconds (refreshed automatically) |
 | `CLAD_SECURE_COOKIES` | unset | `1` adds `Secure` to the session cookie (use behind HTTPS) |

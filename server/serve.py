@@ -23,6 +23,10 @@ def main():
         kw["proxy_headers"] = os.environ["CLAD_PROXY_HEADERS"] not in ("0", "false", "")
     if "CLAD_FORWARDED_ALLOW_IPS" in os.environ:
         kw["forwarded_allow_ips"] = os.environ["CLAD_FORWARDED_ALLOW_IPS"]
+    if os.environ.get("CLAD_DESIGNER_NET") and "*" in os.environ.get("CLAD_FORWARDED_ALLOW_IPS", os.environ.get("FORWARDED_ALLOW_IPS", "")):
+        # the designer restriction goes by the client address: it must not be settable with X-Forwarded-For
+        print("WARNING CLAD_FORWARDED_ALLOW_IPS=* ignored because CLAD_DESIGNER_NET is set", flush=True)
+        kw["forwarded_allow_ips"] = "127.0.0.1"
     cfg = uvicorn.Config("server.app:app", host=os.environ.get("CLAD_HOST", "0.0.0.0"),
                          port=int(os.environ.get("CLAD_PORT", "8801")),
                          log_level=os.environ.get("CLAD_LOG_LEVEL", "info"),

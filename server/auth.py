@@ -24,6 +24,8 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
 from starlette.responses import JSONResponse
 
+from . import designeraccess
+
 log = logging.getLogger("clad.auth")
 
 # Secrets from the environment must never reach a subprocess: drop what older installs may still set.
@@ -119,6 +121,7 @@ def init(db, db_path, data, work, backup_dir):
             pass
     os.chmod(f, 0o600)
     _service_token = f.read_text().strip()
+    designeraccess.init(data)
 
 
 def write_secret_file(path, data: str):
@@ -265,6 +268,9 @@ def _can(p, owner_id):
 
 def visible_projects(rows):
     p = CURRENT.get()
+    if p and p.get("designer"):                 # contract 39: host projects only
+        with _db() as con:
+            return [r for r in rows if is_host(con, r)]
     return [r for r in rows if _can(p, r["owner_id"])] if p else []
 
 
@@ -362,13 +368,36 @@ class AuthMiddleware:
     def __init__(self, app):
         self.app = app
 
+    async def _designer(self, token, scope, receive, send):
+        """The Claude Code container (contract 39): its token only, default deny, every path."""
+        if not token:
+            return await _json(403, "not allowed")(scope, receive, send)
+
+        def check():
+            with _db() as con:
+                return designeraccess.check(con, is_host, scope["method"], scope["path"], scope.get("query_string", b""))
+
+        status = await asyncio.to_thread(check)
+        if status:
+            msg = "not allowed" if status == 403 else "not found"
+            return await _json(status, msg)(scope, receive, send)
+        reset = CURRENT.set(designeraccess.PRINCIPAL)
+        scope["clad_principal"] = designeraccess.PRINCIPAL
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            CURRENT.reset(reset)
+
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         path, method = scope["path"], scope["method"]
+        headers = scope.get("headers", [])
+        token = designeraccess.is_token(_hdr(headers, b"authorization") or "")
+        if path not in self.PUBLIC and (token or designeraccess.from_designer_net(scope.get("client"))):
+            return await self._designer(token, scope, receive, send)
         if not path.startswith("/api/") or path in self.PUBLIC:
             return await self.app(scope, receive, send)
-        headers = scope.get("headers", [])
         if method not in ("GET", "HEAD", "OPTIONS"):        # CSRF: a cross-site Origin never changes anything
             origin, host = _hdr(headers, b"origin"), _hdr(headers, b"host")
             if origin and host and urlparse(origin).netloc != host:

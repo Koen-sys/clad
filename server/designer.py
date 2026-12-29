@@ -410,6 +410,8 @@ def _post_message(principal, ref, body, uploads):
     appmod = _app()
     if not principal["service"]:
         body.author = "user"                          # only the service (host session) may write as claude/system
+    elif principal.get("designer"):
+        body.author = "claude"                        # contract 39: never in the user's or the system's name
     items = read_images(uploads)
     m = appmod.create_message(ref, body)
     if items:

@@ -1,4 +1,5 @@
-# Portainer stack: Clad (3D part review for Claude-made designs)
+# Portainer stack: Clad (3D part review for Claude-made designs), needs Docker Engine 28 or newer.
+# Profile "designer" adds Claude Code in its own locked-down container (README, "Claude in Docker").
 services:
   clad:
     build: .
@@ -8,6 +9,9 @@ services:
     stop_grace_period: 180s                            # lets a running build finish on stop (build timeout + 30 s)
     ports:
       - "${HOST_PORT:-8801}:8801"
+    networks: [default, designer]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]           # the build sandbox sets this itself too
     environment:
       CLAD_BUILD_TIMEOUT: "${CLAD_BUILD_TIMEOUT:-120}"
       CLAD_BUILD_MEM_MB: "${CLAD_BUILD_MEM_MB:-4096}"
@@ -23,6 +27,7 @@ services:
       CLAD_SLICE_MEM_MB: "${CLAD_SLICE_MEM_MB:-3072}"
       CLAD_SLICE_TIMEOUT: "${CLAD_SLICE_TIMEOUT:-900}"  # seconds per plate and quality
       CLAD_TRUST_LOOPBACK: "0"                       # no implicit admin for local requests; the CLI uses /data/service.token
+      CLAD_DESIGNER_NET: "${CLAD_DESIGNER_SUBNET:-172.30.99.0/24}"   # from there only the designer token is accepted
       CLAD_SIGNUP: "${CLAD_SIGNUP:-open}"            # open | closed (first account is always allowed and becomes admin)
       CLAD_SECURE_COOKIES: "${CLAD_SECURE_COOKIES:-0}"   # 1 when served over HTTPS
       CLAD_PUBLIC_URL: "${CLAD_PUBLIC_URL:-}"        # https://clad.example.com: needed so users can connect the Designer
@@ -35,12 +40,66 @@ services:
       - clad-data:/data
       # - /path/to/usage-dir:/usage:ro              # optional, with CLAD_USAGE_FILE
     pids_limit: 1024                                   # no systemd scope in a container: this bounds fork bombs
-    # No `privileged`, no extra capabilities: the build sandbox (Landlock + seccomp) needs none. Docker's default
-    # seccomp profile must allow the landlock_* syscalls (444-446); on an engine whose profile lacks them the builds
-    # fail with "sandbox unavailable" (use a newer engine/profile, or CLAD_SANDBOX=off at your own risk).
+    # No `privileged`, no extra capabilities: the build sandbox (Landlock + seccomp) needs none. It needs a host kernel
+    # with Landlock (5.13 or newer, enabled in the kernel's LSM list) and Docker's default seccomp profile, which
+    # allows the landlock_* syscalls. Otherwise builds fail with "sandbox unavailable". There is no systemd in the
+    # container: a build is limited by rlimits, pids_limit and the memory limit below instead of its own cgroup.
     deploy:
       resources:
         limits:
           memory: 5g
+
+  # ---- only with the profile "designer" (Portainer: stack variable COMPOSE_PROFILES=designer)
+  egress-proxy:                                        # the designer's only way out: the few hosts Claude Code needs
+    profiles: [designer]
+    build: {context: ., dockerfile: designer/Dockerfile, target: proxy}
+    image: clad-proxy:latest
+    restart: unless-stopped
+    networks: [designer, egress]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    mem_limit: 128m
+    cpus: 0.5
+
+  designer:
+    profiles: [designer]
+    build: {context: ., dockerfile: designer/Dockerfile, target: designer}
+    image: clad-designer:latest
+    restart: unless-stopped
+    init: true
+    depends_on: [clad, egress-proxy]
+    networks: [designer]                               # internal: the clad server and the proxy, nothing else
+    env_file:                                          # optional settings of Claude Code itself (README)
+      - {path: designer.env, required: false}
+      - {path: stack.env, required: false}             # Portainer's stack variables
+    environment:
+      CLAD_TOKEN: "${CLAD_DESIGNER_TOKEN:-}"           # content of /data/designer.token in the clad container
+      HTTPS_PROXY: "http://egress-proxy:3128"
+      NO_PROXY: "clad"
+      DISPATCH_MAX_OPEN: "${DESIGNER_MAX_SESSIONS:-3}"
+    volumes:
+      - clad-designer-home:/home/designer              # Claude login, sessions and its working files; no host mounts
+    read_only: true
+    tmpfs: ["/tmp:exec,nosuid,nodev,size=256m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 512
+    mem_limit: 3g
+    cpus: 2
+
+networks:
+  default: {}
+  designer:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated   # the host gets no address on it (Engine 28+)
+    ipam:
+      config:
+        - subnet: "${CLAD_DESIGNER_SUBNET:-172.30.99.0/24}"
+  egress: {}
+
 volumes:
   clad-data:
+  clad-designer-home:

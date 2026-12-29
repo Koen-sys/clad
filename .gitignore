@@ -24,3 +24,8 @@ slicer/
 # start page: demo copy of the data and screenshots (local only)
 .demo/
 .shots/
+
+# Docker: local secrets of the stack
+.env
+designer.env
+stack.env

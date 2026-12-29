@@ -291,3 +291,9 @@ Reusable **read-only** solids (motors, bearings, screws, rails, pulleys; STEP up
   `server/libruntime.py` (AST scan + `library()` for the sandbox), `server/library_seed/` (generator scripts, dimension sources in
   their docstrings), `server/library_thumb.py` (sandboxed thumbnails), `web/library.js|css`, `tests/test_library.py`, `tests/test_library_folders.py`.
   Files: `data/library/<id>/rev-<n>/`. Seed: first start with an empty library (`CLAD_LIBRARY_SEED=0` disables), admin "Re-seed" button.
+
+## Designer container (contract 39)
+`designer/` runs Claude Code in Docker with its own token. That token may use **only** the routes in
+`server/designeraccess.py` (host projects only). A new route the design workflow needs must be added there and to the
+list in `tests/test_designer_access.py`; a new `clad` command that prints a server path must fetch it (`attached`,
+`localize` in `bin/clad`).

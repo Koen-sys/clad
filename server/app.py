@@ -562,6 +562,11 @@ def presence_json():
 
 @app.post("/api/presence")
 def post_presence(body: PresenceIn):
+    if body.project is not None and (auth.current() or {}).get("designer"):     # contract 39: the slug is in the body
+        with db() as con:
+            r = con.execute("SELECT owner_id FROM projects WHERE slug=?", (body.project,)).fetchone()
+            if r and not auth.is_host(con, r):
+                return presence_json()
     if body.ready is not None:                  # a report about the session, not a sign of life from it
         if body.project is None:
             report_ready(body.ready)
@@ -1683,6 +1688,8 @@ def patch_comment(cid: int, body: CommentPatch):
 
 @app.post("/api/comments/{cid}/replies", status_code=201)
 def add_reply(cid: int, body: ReplyIn):
+    if (auth.current() or {}).get("designer"):
+        body.author = "claude"                      # contract 39: never in the user's name
     with db() as con:
         if not con.execute("SELECT 1 FROM comments WHERE id=?", (cid,)).fetchone():
             raise HTTPException(404)
@@ -1731,9 +1738,11 @@ class SeenIn(BaseModel):
 
 @app.post("/api/comments/seen")
 def comments_seen(body: SeenIn):
+    host = f" AND project_id IN (SELECT p.id FROM projects p WHERE {auth.host_sql('p')})" \
+        if (auth.current() or {}).get("designer") else ""           # contract 39: the ids are in the body
     with db() as con:
         for i in body.ids:
-            con.execute("UPDATE comments SET seen_by_claude=1 WHERE id=?", (i,))
+            con.execute("UPDATE comments SET seen_by_claude=1 WHERE id=?" + host, (i,))
     return {"ok": True, "ids": body.ids}
 
 
