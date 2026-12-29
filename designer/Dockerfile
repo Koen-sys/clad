@@ -21,6 +21,7 @@ FROM python:3.13-slim-trixie AS designer
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates tmux && rm -rf /var/lib/apt/lists/* \
     && useradd -u 1000 -m designer
 COPY --from=claude /claude /usr/local/bin/claude
+COPY LICENSE /usr/share/licenses/clad/LICENSE
 COPY bin/clad /usr/local/bin/clad
 COPY designer/dispatcher.py designer/transcript.py designer/entrypoint.py designer/isolation.py designer/reporter.py \
     designer/statusline.py designer/project-run.sh designer/PROJECT-AGENT.md /opt/designer/

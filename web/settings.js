@@ -17,7 +17,8 @@ A.pages.settings = async root => {
   <section class="acct-card"><h3>Change password</h3>
     <form id="s-pw" class="acct-col"><input type="password" name="old" placeholder="Current password" autocomplete="current-password" required>
       <input type="password" name="new" placeholder="New password (at least 8 characters)" autocomplete="new-password" required minlength="8">
-      <div><button>Change password</button> <span id="s-pwmsg" class="mute"></span></div></form></section>`;
+      <div><button>Change password</button> <span id="s-pwmsg" class="mute"></span></div></form></section>
+  <p class="mute"><a href="https://github.com/Koen-sys/clad" target="_blank" rel="noopener">AGPL-3.0 · source</a></p>`;
   const $ = s => root.querySelector(s);
   loadMcp($);
   if (u.is_admin) import('./printer.js').then(m => m.card($('#s-printer')));

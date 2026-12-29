@@ -16,6 +16,7 @@ COPY requirements.txt requirements-render.txt ./
 # pyluxcore (renders) without its unused CUDA helper package; imageio-ffmpeg (MP4 clips) brings its own ffmpeg program
 RUN pip install --no-cache-dir -r requirements.txt && pip install --no-cache-dir --no-deps -r requirements-render.txt
 COPY --from=slicer /slicer ./slicer
+COPY LICENSE ./LICENSES/clad.txt
 COPY server ./server
 COPY web ./web
 COPY bin ./bin

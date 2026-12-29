@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
 //! Clad desktop: opens a Clad server in an installed Chromium-based browser in app mode, with its own profile.
 //! It starts the browser, looks for an update (at most once an hour) and exits: nothing stays running unless there is one to
 //! ask about, and then only while that small window is open. In local mode (Linux) it also runs the server, until the last

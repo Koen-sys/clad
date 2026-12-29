@@ -2,7 +2,7 @@
 
     serve --data DIR [--port 0] --ready-file FILE
 
-Listens on 127.0.0.1 only. When /healthz answers, FILE is written atomically (mode 0600, it holds a login link):
+Listens on 127.0.0.1 only; with --port 0 on the same port as last time if that one is free. When /healthz answers, FILE is written atomically (mode 0600, it holds a login link):
 {"version", "port", "login_url", "pid"}. SIGTERM/SIGINT stop the server, its warm worker and running jobs within 10 s.
 It also stops when the program that started it is gone (CLAD_LOCAL_ORPHAN=1: keep running).
 
@@ -51,6 +51,41 @@ def lock(data):
     return f
 
 
+def bound(port):
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        sock.bind((HOST, port))
+    except BaseException:
+        sock.close()
+        raise
+    return sock
+
+
+def listen_socket(data, port):
+    """The bound socket. With port 0 the port of the last start is taken again if it is free: the web UI's localStorage
+    belongs to the address, port included."""
+    if port:
+        return bound(port)
+    remembered = data / "local-port"
+    try:
+        last = int(remembered.read_text())
+    except (OSError, ValueError):
+        last = 0
+    sock = None
+    if 1024 <= last <= 65535:
+        try:
+            sock = bound(last)
+        except OSError:
+            pass
+    sock = sock or bound(0)
+    try:
+        remembered.write_text(f"{sock.getsockname()[1]}\n")
+    except OSError:
+        pass            # only a convenience: the server runs without it
+    return sock
+
+
 def write_ready(path, info):
     tmp = path.with_name(f".{path.name}.{os.getpid()}")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -88,10 +123,8 @@ def serve(args):
         ready.unlink(missing_ok=True)
     except OSError as ex:
         fail(EX_DATA, f"cannot use the folder: {ex}")
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
-        sock.bind((HOST, args.port))
+        sock = listen_socket(data, args.port)
     except (OSError, OverflowError) as ex:
         fail(EX_PORT, f"cannot use port {args.port}: {ex}")
     port = sock.getsockname()[1]

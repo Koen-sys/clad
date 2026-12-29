@@ -1,4 +1,5 @@
-# Desktop app: a tag v1.2.3 (the version in desktop/Cargo.toml) builds both programs, signs the manifest and publishes the release.
+# Desktop app: a tag v1.2.3 (the version in desktop/Cargo.toml) builds both programs, local mode's bundle and packs and the
+# source of their copyleft parts, signs the manifest over everything the app downloads, and publishes the release.
 # Needs: the repository variable CLAD_DESKTOP_PUBKEY and the secret CLAD_DESKTOP_SIGNING_KEY (see desktop/sign.sh and desktop/README.md).
 name: desktop release
 on:
@@ -50,8 +51,62 @@ jobs:
           name: ${{ matrix.asset }}
           path: desktop/out/${{ matrix.asset }}
           if-no-files-found: error
+  bundle:
+    # the runtime of local mode and its packs (tools/build_local_bundle.sh); CalculiX comes from tools/local/ccx-lock.txt
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL && df -h /
+      - run: pipx install uv==0.14.0
+      - name: Build the bundle and the packs
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          tools/build_local_bundle.sh --version "${TAG#v}" --out dist --work "$RUNNER_TEMP/build"
+          [ "$("$RUNNER_TEMP/build/stage/clad-local/bin/clad-local" version)" = "${TAG#v}" ]
+          ls -l dist
+          df -h /
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: clad-local-mode
+          path: dist/*.tar.zst
+          compression-level: 0
+          if-no-files-found: error
+  sources:
+    # AGPL/GPL/LGPL: the exact source of what the archives hold, attached to the same release. A part without a known or
+    # reachable source fails the job, so nothing is published without it (tools/local/sources.py).
+    needs: bundle
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL && df -h /
+      - run: sudo apt-get update && sudo apt-get install -y subversion
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: clad-local-mode
+          path: dist
+      - name: Collect the sources
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 -I tools/local/sources.py --version "${TAG#v}" --archives dist --out out --work "$RUNNER_TEMP/sources"
+          ls -l out
+          df -h /
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sources
+          path: out/clad-sources-*.tar
+          compression-level: 0
+          if-no-files-found: error
   sign:
-    needs: build
+    needs: [build, bundle, sources]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -59,6 +114,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          pattern: clad-*          # the programs and local mode's archives, not the sources
           path: dist
           merge-multiple: true
       - name: Sign the manifest
@@ -73,10 +129,12 @@ jobs:
           public=$(openssl pkey -in "$key" -pubout -outform DER | tail -c 32 | od -An -v -tx1 | tr -d ' \n')
           [ "$public" = "$CLAD_DESKTOP_PUBKEY" ] || { echo "the signing key does not belong to CLAD_DESKTOP_PUBKEY"; exit 1; }
           sh desktop/sign.sh "${TAG#v}" dist "$key"
+          # sign.sh passes over archives that are not there: a release must list all four
+          [ "$(grep -c '^file clad-\(local\|pack-\)' dist/clad-desktop.manifest)" = 4 ] || { echo "the manifest misses an archive"; exit 1; }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release
-          path: dist
+          name: manifest
+          path: dist/clad-desktop.manifest*
           if-no-files-found: error
   publish:
     needs: sign
@@ -84,15 +142,20 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL && df -h /
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release
           path: dist
+          merge-multiple: true
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
+          ls -l dist
+          ls dist/clad-sources-*-clad.tar > /dev/null
           flags=()
           [[ $TAG == *-* ]] && flags+=(--prerelease)
+          # with files given, gh keeps the release a draft until every one is uploaded
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${flags[@]}"
