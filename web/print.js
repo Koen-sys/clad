@@ -388,6 +388,7 @@ function footHtml(j) {
   if (j.status !== 'ready') return `<button type="button" disabled>Download for Bambu Studio</button><p>${esc(j.status === 'queued' ? `${progressLine(j)}.`
     : `${progressLine(j)}. ${isPartial(j) ? 'You can download when it is done.' : 'A large assembly can take several minutes.'}`)}</p>`;
   return `<a class="btn" id="download" href="${file}" download="${esc(j.file?.name || '')}">Download for Bambu Studio</a>
+    ${j.file?.zip ? '' : '<button type="button" class="open-bambu" data-act="bambu">Open in Bambu Studio</button>'}
     <p>${j.file?.zip ? 'Unzip it, open each file, check the filament, print.' : 'Open it, check the filament, print.'}</p>`;
 }
 function paintResult() {
@@ -434,11 +435,21 @@ $('#cancel').onclick = async () => {
   try { await api(`${P}/prints/${S.job.id}/cancel`, { method: 'POST' }); } catch (e) { toast(e.message); }
   refresh();
 };
+// Desktop app only (contract 40). Bambu Studio has no login, so it gets a one-time link to the file.
+async function openInBambu(el, j) {
+  el.disabled = true;
+  try {
+    const { path } = await api(`${P}/prints/${j.id}/share`, { method: 'POST' });
+    location.href = `bambustudio://open?file=${encodeURIComponent(location.origin + path)}`;   // the browser asks first
+  } catch (e) { toast(e.message); }
+  el.disabled = false;
+}
 $('#presult').addEventListener('click', async e => {
   const el = e.target.closest('[data-act],[data-option],[data-plate],[data-obj]'), j = S.job;
   if (!el || !j) return;
   if (el.dataset.act === 'back') return backToAsk();
   if (el.dataset.plate != null) return showPlate(+el.dataset.plate);
+  if (el.dataset.act === 'bambu') return openInBambu(el, j);
   if (el.dataset.obj != null) return select(S.sel === el.dataset.obj ? null : el.dataset.obj);
   if (el.dataset.act === 'retry' || el.dataset.act === 'several') {
     el.disabled = true;
