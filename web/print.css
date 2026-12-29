@@ -141,7 +141,8 @@ body:not([data-step=load]) #loading{display:none}
 #rfoot .btn,#rfoot button{display:block;width:100%;text-align:center;padding:11px;font-size:15px;border-radius:6px}
 #rfoot .btn{background:var(--acc);color:var(--on-acc);text-decoration:none;font-weight:600}
 #rfoot .btn:hover{background:var(--acc2)}
-#rfoot button + button{margin-top:8px}
+#rfoot button + button,#rfoot .open-bambu{margin-top:8px}
+html:not(.app) #rfoot .open-bambu{display:none}
 #rfoot p{margin:8px 0 0;font-size:12px;color:var(--mute);text-align:center}
 #rfoot .quiet{display:block;text-align:center;font-size:12px;color:var(--mute);margin-top:8px}
 

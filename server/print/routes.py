@@ -2,6 +2,7 @@
   GET /api/print-status, GET /api/print-materials?printer=&nozzle=
   /api/projects/{ref}/prints/setup (GET, PUT), /api/projects/{ref}/prints (GET, POST),
   .../prints/{id} (GET), POST .../choose, .../cancel, GET .../mesh/{part}, .../file
+  .../prints/{id}/share (POST) -> one-time link GET /dl/{token}/{name}.3mf (no login: Bambu Studio fetches it, contract 40)
   agent only (the review): GET .../brief, POST .../set, .../review
 Everything with project data lives under /api/projects/{ref}/, so server/auth.py answers 404 to other users."""
 import json
@@ -15,7 +16,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel
 
-from . import agent, profiles, recipe, store
+from . import agent, profiles, recipe, share, store
 from .runner import Runner
 from .store import PrintError
 
@@ -290,8 +291,8 @@ def register(app, m):
             raise HTTPException(404, "the mesh is gone: prepare again")
         return FileResponse(f, media_type="model/stl", headers={"Cache-Control": "no-store"})
 
-    @app.get("/api/projects/{ref}/prints/{jid}/file")
-    def project_file(ref: str, jid: int):
+    def ready_files(ref, jid):
+        """-> (job answer, result, folder of the chosen option, one .3mf per material) of a ready job."""
         with m.db() as con:
             p, r = row_of(con, ref, jid)
             out = store.job_json(con, p, r)
@@ -303,6 +304,12 @@ def register(app, m):
         files = [d / f"m{i}.3mf" for i in range(len(mats))]
         if d.is_symlink() or not all(f.is_file() and not f.is_symlink() for f in files):
             raise HTTPException(409, "the file is gone: prepare again")
+        return out, res, d, files
+
+    @app.get("/api/projects/{ref}/prints/{jid}/file")
+    def project_file(ref: str, jid: int):
+        out, res, d, files = ready_files(ref, jid)
+        mats = res["materials"]
         headers = {"Cache-Control": "no-store"}
         if len(files) == 1:
             return FileResponse(files[0], media_type="model/3mf", filename=out["file"]["name"], headers=headers)
@@ -315,6 +322,21 @@ def register(app, m):
                     out_zip.write(f, f"{out['file']['name'][:-len('-print.zip')]}-{safe}.3mf")
             os.replace(tmp, z)
         return FileResponse(z, media_type="application/zip", filename=out["file"]["name"], headers=headers)
+
+    @app.post("/api/projects/{ref}/prints/{jid}/share")
+    def share_file(ref: str, jid: int):
+        out, _, _, files = ready_files(ref, jid)
+        if len(files) != 1:
+            raise HTTPException(409, "several materials: download the zip")
+        name = out["file"]["name"]
+        return {"path": f"/dl/{share.create(files[0], name)}/{name}"}
+
+    @app.api_route("/dl/{token}/{name}", methods=["GET", "HEAD"])      # public: outside /api, the token is the key
+    def shared_file(token: str, name: str, request: Request):
+        f = share.take(token, name, use=request.method == "GET")
+        if not f or f.is_symlink() or not f.is_file():
+            raise HTTPException(404, "not found")
+        return FileResponse(f, media_type="model/3mf", filename=name, headers={"Cache-Control": "no-store"})
 
     # ------------------------------------------------------------ Claude's review (agent only)
     @app.get("/api/projects/{ref}/prints/{jid}/brief", response_class=PlainTextResponse)
