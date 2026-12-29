@@ -1,0 +1,2 @@
+# Only in the local runtime bundle: unpacks the .tar.zst packs.
+zstandard==0.25.0

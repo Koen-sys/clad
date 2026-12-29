@@ -306,6 +306,23 @@ taken). Keep `CLAD_FORWARDED_ALLOW_IPS` away from `*`. Logs: `docker compose log
 what it refuses). The designer reports its live status, subagents, tokens per version and (claude.ai subscriptions)
 the plan's 5-hour and weekly use to Clad, so the viewer looks as with a session on the server.
 
+## Local mode (the desktop app's own server, Linux x86_64)
+
+`tools/build_local_bundle.sh` builds `clad-local-<version>-linux-x86_64.tar.zst` (Python, the server, its packages) and the
+optional `clad-pack-{sim,render,print}-<version>-...` archives into `dist/`. Publish them in the release of that version and
+list each in `clad-desktop.manifest` (`file <name> <size> <sha256>`) before it is signed.
+
+    clad-local/bin/clad-local serve --data DIR --port 0 --ready-file FILE
+    clad-local/bin/clad-local version
+
+- Listens on 127.0.0.1 only. One owner account; `FILE` gets `{"version","port","login_url","pid"}`, and `login_url` signs in
+  once, within 60 s. Sign-up is off. `SIGTERM` stops it and its jobs; it also stops when the program that started it ends.
+- Exit codes: 0 stopped, 1 unexpected error, 2 wrong arguments, 3 already running on this data folder, 4 data folder
+  unusable, 5 port unusable, 6 cannot start.
+- Packs are installed from the app's windows (one "Install" button) into `clad-local/packs/`, from `CLAD_PACK_URL` (the folder
+  with the signed manifest) checked with `CLAD_PACK_PUBKEY` (ed25519, 64 hex digits).
+- Needs glibc 2.34 (the simulation and print packs: 2.38 / 2.39), libGL, and for builds Linux 5.13+ with Landlock.
+
 ## Configuration
 | Variable | Default | Meaning |
 |---|---|---|

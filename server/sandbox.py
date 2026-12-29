@@ -46,6 +46,9 @@ MAX_STREAM = 4 * 1024 * 1024
 FAIL_CODE = sandbox_exec.EXIT_SANDBOX
 
 _state = {"cgroup": None, "abi": None, "seccomp": None, "logged": False}
+_live = {}                  # pid -> (proc, unit) of every sandboxed job that is running
+_live_lock = threading.Lock()
+_closing = False            # set by shutdown(): nothing new starts
 
 
 class Result:
@@ -115,6 +118,8 @@ def _base_ro():
              "/etc/localtime", str(ROOT / "server")] + ld
     if sys.base_prefix not in ("/usr", "/"):
         paths.append(sys.base_prefix)
+    if os.environ.get("CLAD_PACKS"):            # local mode (contract 41): the downloaded packs
+        paths.append(os.environ["CLAD_PACKS"])
     if (ROOT / "syslibs").exists():
         paths.append(str(ROOT / "syslibs"))
     return _existing(paths)
@@ -174,6 +179,8 @@ class Control:
 def _spawn(inner, cwd, cenv, unit, limits, runtime_max, **popen):
     """Start the launcher in its own session and, when possible, its own cgroup scope with the job's limits."""
     mem_mb, cpu_pct, tasks = limits
+    if _closing:
+        raise RuntimeError("the server is stopping")
     if have_cgroup():
         cmd = ["systemd-run", "--user", "--scope", "--quiet", "--collect", f"--unit={unit}",
                "-p", f"MemoryMax={mem_mb}M", "-p", "MemorySwapMax=0", "-p", f"TasksMax={tasks}",
@@ -189,8 +196,11 @@ def _spawn(inner, cwd, cenv, unit, limits, runtime_max, **popen):
             log.warning("cgroup limits are off (no systemd --user scope): using rlimits and process-group kill only")
         cmd, penv = inner, cenv
     popen.setdefault("stdin", subprocess.DEVNULL)
-    return subprocess.Popen(cmd, cwd=str(cwd), env=penv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    proc = subprocess.Popen(cmd, cwd=str(cwd), env=penv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             close_fds=True, start_new_session=True, **popen)
+    with _live_lock:
+        _live[proc.pid] = (proc, unit if have_cgroup() else None)
+    return proc
 
 
 def _start_pumps(proc, on_line):
@@ -254,6 +264,8 @@ def _warm_spawn(cenv, limits, timeout):
     """Make sure one spare with these limits is waiting. Never raises."""
     global _spare
     with _warm_lock:
+        if _closing:
+            return
         try:
             if _spare is not None:
                 if _spare.usable(limits, timeout):
@@ -284,6 +296,17 @@ def stop_warm():
 
 
 atexit.register(stop_warm)
+
+
+def shutdown():
+    """The server is stopping (local mode): kill every running job and the spare; start nothing new."""
+    global _closing
+    _closing = True
+    with _live_lock:
+        jobs = list(_live.values())
+    for proc, unit in jobs:
+        _kill_all(proc, unit)
+    stop_warm()
 
 
 def _warm_start(cfg, module_args, cenv, limits, timeout, on_line, ctl):
@@ -447,6 +470,8 @@ def _kill_all(proc, unit):
         pass
     try:
         proc.wait(timeout=10)
+        with _live_lock:
+            _live.pop(proc.pid, None)
     except Exception:
         pass
 

@@ -25,6 +25,7 @@ A.load = async () => {
   try { A.user = await jfetch('/api/auth/me'); } catch { A.user = null; }
   try { A.cfg = await jfetch('/api/auth/config'); } catch { /* keep defaults */ }
   A.loaded = true; A.renderMenu();
+  if (A.cfg.local) import('/localmode.js');
   // the MCP consent page sends logged-out users here with ?next=/oauth/authorize?...: go back there after log in / sign up
   const back = new URLSearchParams(location.search).get('next');
   if (back && back.startsWith('/oauth/authorize?')) {
@@ -39,7 +40,7 @@ A.renderMenu = () => {
   const m = $('#usermenu'); if (!m) return;
   if (!A.user) { m.innerHTML = A.loaded ? '<a href="#/login">Log in</a>' : ''; return; }
   m.innerHTML = `<button class="umbtn" aria-haspopup="true">${esc(A.user.name || A.user.email)} ${icon('down')}</button>
-    <div class="umenu" hidden><div class="mute">${esc(A.user.email)}</div><a href="#/settings">Settings</a><button class="linkbtn" data-logout>Log out</button></div>`;
+    <div class="umenu" hidden><div class="mute">${esc(A.user.email)}</div><a href="#/settings">Settings</a>${A.cfg.local ? '' : '<button class="linkbtn" data-logout>Log out</button>'}</div>`;
   const btn = m.querySelector('.umbtn'), menu = m.querySelector('.umenu');
   btn.onclick = e => { e.stopPropagation(); menu.hidden = !menu.hidden; };
   menu.onclick = e => { if (e.target.dataset.logout !== undefined) A.logout(); else if (e.target.tagName === 'A') menu.hidden = true; };
