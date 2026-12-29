@@ -473,3 +473,9 @@ You can see, live, that Claude is working on a part.
   `CLAD_RESIDENT_SESSION_FILE`; all three must be set, there are no defaults) is summed over the window from work pickup to the build. It is an approximation when the
   session works on several projects at once. With `CLAD_PROJECT_SESSIONS_FILE` set, only the project's own session counts,
   since the project's previous version. Without a readable transcript (Docker) the tokens are null.
+
+## License
+Clad is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License
+as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version
+(`AGPL-3.0-or-later`, see [LICENSE](LICENSE)). If you run a modified Clad for other people over a network, you must
+offer them its source. Bundled third-party programs keep their own licences (listed in each download's `LICENSES/`).
