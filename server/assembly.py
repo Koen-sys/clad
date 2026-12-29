@@ -161,12 +161,18 @@ def trow(r):
 
 
 def inst_rows(con, pid):
-    return con.execute("SELECT i.*, pt.slug AS pslug, pt.name AS pname, pt.kind AS pkind FROM instances i "
+    return con.execute("SELECT i.*, pt.slug AS pslug, pt.name AS pname, pt.kind AS pkind, pt.print_override FROM instances i "
                        "JOIN parts pt ON pt.id=i.part_id WHERE i.project_id=? ORDER BY i.idx, i.id", (pid,)).fetchall()
 
 
-def instance_json(con, p, r, fail_dir=None):
-    v, vd = version_dir(con, r["part_id"])
+def instance_json(con, p, r, fail_dir=None, rows=None):
+    """rows: app.project_rows() when many instances are built at once; without it they are looked up here."""
+    if rows is None:
+        v, vd = version_dir(con, r["part_id"])
+    else:
+        vs = rows["versions"].get(r["part_id"])
+        v = vs[-1] if vs else None
+        vd = None if v is None else DATA / "projects" / str(v["project_id"]) / "parts" / str(v["part_id"]) / f"v{v['num']}"
     M = matrix(trow(r))
     bbox = None
     if vd is not None:
@@ -186,7 +192,8 @@ def instance_json(con, p, r, fail_dir=None):
     if v is not None:
         out.update(springs.instance_fields(r, v, vd, M))     # flexible parts only: flex, geom_key, the shown mesh and bbox
     from . import printlist
-    override = con.execute("SELECT print_override FROM parts WHERE id=?", (r["part_id"],)).fetchone()[0]
+    override = r["print_override"] if "print_override" in r.keys() else \
+        con.execute("SELECT print_override FROM parts WHERE id=?", (r["part_id"],)).fetchone()[0]
     out["printed"] = r["printed"] is not None
     out["not_printed"] = printlist.not_printed(r["pkind"], r["pslug"], override, v)
     return out
@@ -199,8 +206,10 @@ def union_bbox(boxes):
     return {"min": [min(b["min"][k] for b in boxes) for k in range(3)], "max": [max(b["max"][k] for b in boxes) for k in range(3)]}
 
 
-def assembly_json(con, p):
-    inst = [instance_json(con, p, r) for r in inst_rows(con, p["id"])]
+def assembly_json(con, p, rows=None):
+    from . import app as _app
+    rows = _app.project_rows(con, p["id"]) if rows is None else rows
+    inst = [instance_json(con, p, r, rows=rows) for r in inst_rows(con, p["id"])]
     return {"instances": inst, "bbox": union_bbox([i["bbox"] for i in inst])}
 
 

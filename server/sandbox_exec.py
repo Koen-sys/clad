@@ -198,9 +198,8 @@ def fail(msg):
     os._exit(EXIT_SANDBOX)
 
 
-def main():
-    cfg = json.loads(sys.argv[1])
-    module, args = sys.argv[2], sys.argv[3:]
+def confine(cfg, keep_fd=None):
+    """Steps 1-5 for this process (irreversible). keep_fd: one descriptor that survives the close (warm worker)."""
     strict = cfg.get("strict", True)
     rw = cfg["rw"]
     # 1. process state
@@ -208,7 +207,11 @@ def main():
         os.setsid()
     except OSError:
         pass
-    os.closerange(3, 65536)
+    if keep_fd is None:
+        os.closerange(3, 65536)
+    else:
+        os.closerange(3, keep_fd)
+        os.closerange(keep_fd + 1, 65536)
     os.umask(0o077)
     os.chdir(rw)
     # 2. rlimits
@@ -235,15 +238,25 @@ def main():
             if strict:
                 fail(f"{type(ex).__name__}: {ex}")
             sys.stderr.write(f"WARNING sandbox layer failed (CLAD_SANDBOX is not strict): {ex}\n")
+
+
+def run_module(module, args):
+    import runpy
+    sys.argv = [module] + args
+    runpy.run_module(module, run_name="__main__", alter_sys=True)
+
+
+def main():
+    cfg = json.loads(sys.argv[1])
+    module, args = sys.argv[2], sys.argv[3:]
+    confine(cfg)
     if cfg.get("exec"):
         argv = cfg["exec"]
         try:
             os.execve(argv[0], argv, cfg.get("exec_env") or {})
         except OSError as ex:
             fail(f"cannot start {argv[0]}: {ex}")
-    import runpy
-    sys.argv = [module] + args
-    runpy.run_module(module, run_name="__main__", alter_sys=True)
+    run_module(module, args)
 
 
 if __name__ == "__main__":

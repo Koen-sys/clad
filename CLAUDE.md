@@ -187,6 +187,11 @@ The kernel needs `libGL.so.1`. Until `sudo apt install libgl1` is done, it's loa
   CPUQuota, RuntimeMaxSec). `CLAD_SANDBOX=strict` (default) fails closed ("sandbox unavailable: ..."); `off` is for debugging.
   Consequences for part.py: no network, no files outside its own directory (`source.step` is copied next to it), no
   subprocesses, no `os.system`. `sandbox.run(..., on_line=cb)` streams worker stdout lines. Tests: `tests/test_sandbox.py`.
+- Warm worker (contract 38, `server/warm_worker.py`): one spare process with build123d imported takes the next part build
+  (`server.worker` only), in a `clad-warm-*` scope with the same limits, and applies the same `sandbox_exec.confine` before
+  any user code. It must be single-threaded at that moment (Landlock/seccomp bind per thread): OpenBLAS is widened
+  afterwards. Anything imported there runs unsandboxed, so it must never touch user files. `CLAD_WARM=0` off,
+  `CLAD_WARM_IDLE` (600 s). Tests: `tests/test_warm.py`.
 - `clad delete PROJECT --yes` (or the "..." menu in the UI) deletes a project with all parts, versions, comments, chat and
   files. It cannot be undone. Never delete a project the user didn't ask me to delete.
 

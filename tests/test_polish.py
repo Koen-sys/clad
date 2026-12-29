@@ -209,7 +209,7 @@ def test_pruned_tokens_still_counted_in_total(service, appmod, transcripts):
         now = time.time()
         with open(root / f"{sid}.jsonl", "a") as f:
             f.write(line(now - 1, f"p{n}", 1, 10, 0, 0))
-        tokens._last_end[pid] = now - 2
+        tokens._last_end[pid] = now - 1.01     # after the previous message, however fast that build was
         build(service, slug, n)
     assert nums(service, slug) == [1, 4, 5, 6]
     assert service.get(f"/api/projects/{slug}/parts").json()[0]["tokens_total"]["total"] == 6 * 11
