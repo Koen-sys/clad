@@ -1,15 +1,12 @@
 //! The "Clad <new> is available" window: a small page that this program serves itself on 127.0.0.1 and opens as an app window
 //! of the same browser (with a profile of its own). Nothing is downloaded or installed unless Update is pressed there.
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use ring::rand::{SecureRandom, SystemRandom};
-
 use crate::browser::Browser;
-use crate::{paths, update};
+use crate::{http, paths, update};
 
 const PAGE: &str = include_str!("../update.html");
 const ICON: &[u8] = include_bytes!("../clad.png");
@@ -85,12 +82,6 @@ impl Popup {
     }
 }
 
-fn token() -> Option<String> {
-    let mut bytes = [0u8; 16];
-    SystemRandom::new().fill(&mut bytes).ok()?;
-    Some(bytes.iter().map(|b| format!("{b:02x}")).collect())
-}
-
 fn serve(browser: &Browser, offer: &update::Offer, asked: &std::path::Path) -> Option<()> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).ok()?;
     listener.set_nonblocking(true).ok()?;
@@ -105,7 +96,7 @@ fn serve(browser: &Browser, offer: &update::Offer, asked: &std::path::Path) -> O
             polled: None,
         }),
         changed: Condvar::new(),
-        path: format!("/{}/", token()?),
+        path: format!("/{}/", http::token()?),
         new: offer.new.to_string(),
         old: offer.old.to_string(),
         host,
@@ -172,49 +163,13 @@ fn json(s: &str) -> String {
 }
 
 /// One request. Only with the token in the path and our own Host header; a change only by POST from our own page.
-fn answer(popup: &Popup, mut stream: TcpStream) -> Option<()> {
-    stream.set_nonblocking(false).ok()?;
-    stream.set_read_timeout(Some(Duration::from_secs(10))).ok()?;
-    stream.set_write_timeout(Some(Duration::from_secs(10))).ok()?;
-    let mut reader = BufReader::new((&stream).take(16 * 1024));
-    let mut line = String::new();
-    reader.read_line(&mut line).ok()?;
-    let mut parts = line.split(' ');
-    let (method, target) = (parts.next()?.to_string(), parts.next()?.to_string());
-    let (mut host, mut origin) = (Vec::new(), Vec::new());
-    loop {
-        let mut header = String::new();
-        if reader.read_line(&mut header).ok()? == 0 {
-            return None;
-        }
-        if header.trim_end().is_empty() {
-            break;
-        }
-        let (name, value) = header.split_once(':')?;
-        if name.eq_ignore_ascii_case("host") {
-            host.push(value.trim().to_string());
-        } else if name.eq_ignore_ascii_case("origin") {
-            origin.push(value.trim().to_string());
-        }
-    }
-    let (status, kind, body) = route(popup, &method, &target, &host, &origin);
-    let head = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n\
-         X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; \
-         script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'\r\n\r\n",
-        body.len()
-    );
-    stream.write_all(head.as_bytes()).ok()?;
-    stream.write_all(&body).ok()
+fn answer(popup: &Popup, stream: TcpStream) -> Option<()> {
+    http::answer(stream, |method, target, host, origin| {
+        route(popup, method, target, host, origin)
+    })
 }
 
-fn route(
-    popup: &Popup,
-    method: &str,
-    target: &str,
-    host: &[String],
-    origin: &[String],
-) -> (&'static str, &'static str, Vec<u8>) {
+fn route(popup: &Popup, method: &str, target: &str, host: &[String], origin: &[String]) -> http::Reply {
     const TEXT: &str = "text/plain";
     let refuse = |status| (status, TEXT, Vec::new());
     let Some(what) = target.strip_prefix(&popup.path) else {

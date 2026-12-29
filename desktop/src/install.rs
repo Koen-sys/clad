@@ -168,10 +168,16 @@ fn desktop_entry(browser: &Browser, exe: &Path, icon: &Path, always: bool) -> Re
     let file = apps.join(name);
     fs::create_dir_all(&apps).map_err(fail("create", &apps))?;
     let run = exec_arg(exe);
+    let (switch, action) = if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        let action = format!("\n[Desktop Action switch-server]\nName=Switch server\nExec={run} --switch-server\n");
+        ("switch-server;", action)
+    } else {
+        ("", String::new())
+    };
     let entry = format!(
         "[Desktop Entry]\nType=Application\nVersion=1.0\nName=Clad\nComment=Connect to a Clad server\nExec={run}\n\
-         Icon={icon}\nTerminal=false\nCategories=Graphics;\nStartupWMClass={class}\nActions=change-address;\n\n\
-         [Desktop Action change-address]\nName=Change address\nExec={run} --change-address\n"
+         Icon={icon}\nTerminal=false\nCategories=Graphics;\nStartupWMClass={class}\nActions=change-address;{switch}\n\n\
+         [Desktop Action change-address]\nName=Change address\nExec={run} --change-address\n{action}"
     );
     let mut changed = false;
     if always || fs::read(&file).ok().as_deref() != Some(entry.as_bytes()) {
@@ -207,6 +213,10 @@ pub fn uninstall() -> Result<String, String> {
     if !base.join(STATE).exists() {
         return Ok("Clad desktop is not installed.".into());
     }
+    #[cfg(target_os = "linux")]
+    let local = crate::local::uninstall(&base, remembered(&base).map(|r| r.1))?;
+    #[cfg(not(target_os = "linux"))]
+    let local = String::new();
     // the profiles first: Windows locks them while Clad is open, and then nothing else should go
     // (only in our own folders; on Windows that is the program's, which has another name)
     if let Some((_, data)) = remembered(&base)
@@ -244,11 +254,10 @@ pub fn uninstall() -> Result<String, String> {
         }
     }
     remove_program(&base, &exe);
-    Ok(
+    Ok(format!(
         "Clad desktop is removed, with its profile: the saved address and the login in the app are deleted. \
-        Nothing changes on the computer that runs Clad."
-            .into(),
-    )
+        Nothing changes on the computer that runs Clad.{local}"
+    ))
 }
 
 #[cfg(unix)]

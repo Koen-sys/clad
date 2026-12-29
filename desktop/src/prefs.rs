@@ -1,6 +1,7 @@
 //! Settings the app's own browser profile gets before the browser starts (the user's normal browser is not touched):
 //! downloads over plain http are not held back and nothing is asked about them, and on Linux Chromium's GTK look, so that
 //! the window has the desktop's own title bar (GNOME). The update window's profile gets the same, new each time.
+//! On Linux, Clad's own address may also open Bambu Studio (bambustudio:) without the browser asking each time.
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 #[cfg(unix)]
@@ -19,6 +20,12 @@ use crate::{paths, popup, ui};
 /// system's title bar. It is done once (and again when the look changes), so that a choice made later stays.
 #[cfg(unix)]
 const DONE: &str = "gtk-look";
+/// The same for the local mode profile.
+#[cfg(target_os = "linux")]
+const DONE_LOCAL: &str = "gtk-look-local";
+/// The local mode window's profile, next to "profile".
+#[cfg(target_os = "linux")]
+pub const LOCAL: &str = "local-profile";
 /// Next to it: when the user was last asked to start Clad again.
 #[cfg(unix)]
 const TOLD: &str = "told-restart";
@@ -28,6 +35,72 @@ const ALLOWED: &str = "/profile/content_settings/exceptions/mixed_script/http:~1
 
 /// Call before the browser starts. A failure is never a reason not to start: it is simply tried again the next time.
 pub fn apply(profile: &Path, system_frame: bool) {
+    #[cfg(unix)]
+    apply_noting(profile, system_frame, DONE, &visited(profile));
+    #[cfg(windows)]
+    apply_noting(profile, system_frame, "", &[]);
+}
+
+/// The addresses of the Clad servers this profile has been to: connect.html goes to `<origin>/?app=1`, and the browser's
+/// history has that. (The address itself is in the page's storage, which only the browser can read.)
+#[cfg(unix)]
+fn visited(profile: &Path) -> Vec<String> {
+    const MARK: &[u8] = b"/?app=1";
+    let mut found = Vec::new();
+    // the newest entries are in the second file until the browser folds it into the first
+    for name in ["Default/History", "Default/History-wal"] {
+        let file = profile.join(name);
+        if !fs::metadata(&file).is_ok_and(|m| m.len() < 64 << 20) {
+            continue;
+        }
+        let Ok(bytes) = fs::read(file) else { continue };
+        for end in places(&bytes, MARK) {
+            // back over the host and port to the "//", then over the scheme
+            let host = |b: u8| b.is_ascii_alphanumeric() || b".-:[]_".contains(&b);
+            let start = bytes[..end].iter().rposition(|&b| !host(b)).unwrap_or(0);
+            let Some(authority) = bytes.get(start + 1..end).filter(|a| !a.is_empty()) else {
+                continue;
+            };
+            let before = &bytes[..start + 1];
+            let scheme = ["https://", "http://"]
+                .into_iter()
+                .find(|s| before.ends_with(s.as_bytes()));
+            if let Some(scheme) = scheme {
+                let origin = format!("{scheme}{}", String::from_utf8_lossy(authority));
+                if !found.contains(&origin) {
+                    found.push(origin);
+                }
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// The local mode window's profile: the same settings, and the browser ends with its last window (the server stops then).
+#[cfg(target_os = "linux")]
+pub fn apply_local(profile: &Path, system_frame: bool) {
+    // any port of this computer: it changes with every start, and is not known before the browser is started
+    apply_noting(profile, system_frame, DONE_LOCAL, &["http://127.0.0.1".to_string()]);
+    if in_use(profile) {
+        return;
+    }
+    let file = profile.join("Local State");
+    let mut all: Value = match fs::read(&file) {
+        Ok(text) => match serde_json::from_slice(&text) {
+            Ok(all) => all,
+            Err(_) => return,
+        },
+        Err(e) if e.kind() == ErrorKind::NotFound => Value::Object(Map::new()),
+        Err(_) => return,
+    };
+    let background = object(&mut all, "background_mode").and_then(|o| o.as_object_mut());
+    if background.is_some_and(|o| o.insert("enabled".into(), false.into()) != Some(false.into())) {
+        let _ = write(&file, &all);
+    }
+}
+
+fn apply_noting(profile: &Path, system_frame: bool, done: &str, clad: &[String]) {
     let preferences = profile.join("Default/Preferences");
     // a running browser would write its own settings over ours when it ends
     if in_use(profile) {
@@ -38,21 +111,21 @@ pub fn apply(profile: &Path, system_frame: bool) {
     #[cfg(unix)]
     {
         let Ok(base) = paths::base() else { return };
-        let marker = base.join(DONE);
+        let marker = base.join(done);
         let normal = profile.as_os_str().as_encoded_bytes();
         let system = [normal, b"\nsystem"].concat();
         let before = fs::read(&marker).unwrap_or_default();
         // (a profile that was deleted is new again)
         let new = (before != normal && before != system) || !preferences.exists();
         let changed = new || (before == system) != system_frame;
-        if set(&preferences, new, changed.then_some(!system_frame)).is_some() && changed {
+        if set(&preferences, new, changed.then_some(!system_frame), clad).is_some() && changed {
             let _ = fs::write(marker, if system_frame { &system[..] } else { normal });
         }
     }
     #[cfg(windows)]
     {
-        let _ = system_frame;
-        set(&preferences, false, None);
+        let _ = (system_frame, done);
+        set(&preferences, false, None, clad);
     }
 }
 
@@ -66,7 +139,12 @@ pub fn fresh(dir: &Path, system_frame: bool) {
     // (a link is removed itself, never followed)
     let _ = fs::remove_dir_all(&popup);
     let gtk = cfg!(unix);
-    set(&popup.join("Default/Preferences"), gtk, gtk.then_some(!system_frame));
+    set(
+        &popup.join("Default/Preferences"),
+        gtk,
+        gtk.then_some(!system_frame),
+        &[],
+    );
     // a Brave notice that was answered in the app does not show again
     let state = fs::read(dir.join("profile/Local State"))
         .ok()
@@ -80,10 +158,27 @@ pub fn fresh(dir: &Path, system_frame: bool) {
     }
 }
 
+/// Where `what` is in `bytes` (memmem: this runs at every start, over a few megabytes).
+#[cfg(unix)]
+fn places<'a>(bytes: &'a [u8], what: &'a [u8]) -> impl Iterator<Item = usize> + 'a {
+    let mut from = 0;
+    std::iter::from_fn(move || {
+        let rest = &bytes[from..];
+        // SAFETY: both pointers come with their own lengths
+        let found = unsafe { libc::memmem(rest.as_ptr().cast(), rest.len(), what.as_ptr().cast(), what.len()) };
+        if found.is_null() {
+            return None;
+        }
+        let at = from + (found as usize - rest.as_ptr() as usize);
+        from = at + what.len();
+        Some(at)
+    })
+}
+
 /// The browser's lock stays behind after a crash or a shutdown, so a process with this profile must be there too. The pid in
 /// the lock is no help: a Flatpak or Snap browser counts its own.
 #[cfg(unix)]
-fn in_use(profile: &Path) -> bool {
+pub fn in_use(profile: &Path) -> bool {
     if fs::symlink_metadata(profile.join("SingletonLock")).is_err() {
         return false;
     }
@@ -130,8 +225,9 @@ fn in_use(profile: &Path) -> bool {
 
 /// Changes the settings and keeps everything else; the file is only written if that changes something.
 /// `gtk`: the GTK theme. `frame`: whether Chromium draws the title bar itself; None keeps what is there.
+/// `clad`: addresses that may open Bambu Studio without a question.
 /// None: the file is left as it was.
-fn set(file: &Path, gtk: bool, frame: Option<bool>) -> Option<()> {
+fn set(file: &Path, gtk: bool, frame: Option<bool>, clad: &[String]) -> Option<()> {
     let before: Option<Value> = match fs::read(file) {
         Ok(text) => Some(serde_json::from_slice(&text).ok()?),
         Err(e) if e.kind() == ErrorKind::NotFound => None,
@@ -165,10 +261,44 @@ fn set(file: &Path, gtk: bool, frame: Option<bool>) -> Option<()> {
             .as_object_mut()?
             .insert("custom_chrome_frame".into(), custom.into());
     }
+    if !clad.is_empty() {
+        allow_bambu_studio(&mut all, clad)?;
+    }
     if before.as_ref() == Some(&all) {
         return Some(());
     }
     write(file, &all)
+}
+
+/// Only bambustudio:, only for `clad`. Two settings of Chromium (chrome/browser/external_protocol/
+/// external_protocol_handler.cc, GetBlockState):
+/// - protocol_handler.allowed_origin_protocol_pairs {origin: {scheme: true}}, what "Always allow" writes. It is only read for
+///   https and this computer's own addresses;
+/// - protocol_handler.policy.auto_launch_protocols_from_origins [{protocol, allowed_origins}], where the policy
+///   AutoLaunchProtocolsFromOrigins arrives. It is read for plain http too, which is how Clad is served in a home network.
+fn allow_bambu_studio(all: &mut Value, clad: &[String]) -> Option<()> {
+    const SCHEME: &str = "bambustudio";
+    let handler = object(all, "protocol_handler")?;
+    let pairs = object(handler, "allowed_origin_protocol_pairs")?;
+    for origin in clad {
+        // (a pattern without a port is no origin)
+        if origin != "http://127.0.0.1" {
+            object(pairs, origin)?
+                .as_object_mut()?
+                .insert(SCHEME.into(), true.into());
+        }
+    }
+    let list = object(handler, "policy")?
+        .as_object_mut()?
+        .entry("auto_launch_protocols_from_origins")
+        .or_insert_with(|| json!([]))
+        .as_array_mut()?;
+    let ours = json!({"protocol": SCHEME, "allowed_origins": clad});
+    match list.iter_mut().find(|e| e["protocol"] == SCHEME) {
+        Some(entry) => *entry = ours,
+        None => list.push(ours),
+    }
+    Some(())
 }
 
 /// Replaces the file in one step, readable for this user only.

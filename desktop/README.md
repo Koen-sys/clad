@@ -1,8 +1,9 @@
 # Clad desktop (Linux and Windows)
 
-A Clad window of its own that connects to the computer running Clad. Everything is computed there; this computer only
-shows it, with your graphics card. One small program that opens an installed Chromium-based browser in app mode with its
-own profile, then exits. Nothing stays running (only while it asks about an update).
+A Clad window of its own that connects to the computer running Clad (everything is computed there; this computer only
+shows it, with your graphics card), or on Linux runs a Clad of its own. One small program that opens an installed Chromium-based browser in app mode with its
+own profile, then exits. Nothing stays running (only while it asks about an update, or while
+its local Clad runs).
 
 You need Chrome, Chromium, Brave, Edge or Vivaldi (Windows: Edge is already there) and a network path to the computer
 that runs Clad (same network, or your own VPN or port forward).
@@ -20,7 +21,25 @@ program is not code signed, so SmartScreen may warn: "More info" > "Run anyway".
 No admin rights are needed. Running a download again updates the installed app (never to an older version) and keeps your
 address and login.
 
-## Use
+## Local or Web (Linux x86_64)
+
+The first start asks: **Local** or **Web**. The choice is remembered; to change it, right-click the Clad icon > Switch server
+(or `clad-desktop --switch-server`).
+
+- **Web** connects to a computer that runs Clad, as described below.
+- **Local** runs Clad on this computer. The first time, the app downloads it from its own release (a few hundred MB, checked
+  like an update; `tar` and `zstd` are needed) and after an app update it downloads the matching one; if it cannot, the
+  previous one is used. It listens only on this computer and stops when the last Clad window is closed.
+  The program is in `~/.local/share/clad-desktop/runtime/`, your projects in `~/.local/share/clad/`, the last server messages
+  in `~/.local/share/clad-desktop/local.log`.
+
+"Open in Bambu Studio" does not ask: the app's own profile allows that one kind of link (`bambustudio:`) for this computer
+and for the Clad servers you have connected to. For a server added today, it applies from the next start of the app.
+Your normal browser is unchanged.
+
+Windows has no Local mode yet: it connects to a server.
+
+## Use (Web)
 
 Start **Clad** and type the address of the computer that runs it, for example `192.168.1.20`. A port
 (`192.168.1.20:8801`), a host name or a full `http://` / `https://` address work too. Without a port it tries
@@ -74,14 +93,15 @@ check the browser setting "Use graphics acceleration when available".
 
 ## Remove
 
-This deletes the app and its profile, so the saved address and the login in the app are gone too.
+This deletes the app and its profile, so the saved address and the login in the app are gone too. The downloaded local Clad
+goes as well (in a terminal you are asked), your local projects stay unless you say otherwise.
 
 - Windows: Settings > Apps > Installed apps > Clad > Uninstall
 - Linux: `~/.local/share/clad-desktop/clad-desktop --uninstall`
 
 ## Commands
 
-`clad-desktop [--change-address | --install | --uninstall | --check-update | --version]`; without one it opens Clad.
+`clad-desktop [--change-address | --switch-server | --install | --uninstall | --check-update | --version]`; without one it opens Clad.
 
 ## For developers
 
