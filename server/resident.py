@@ -30,6 +30,11 @@ NOT_A_TURN = ("isMeta", "queueTranscriptOnly", "isCompactSummary")  # user lines
 LOCAL = ("<command-", "<local-command-", "<bash-")               # slash commands and `!` commands
 
 _lock = threading.RLock()
+external = None          # pid -> snapshot() of a session that reports from elsewhere (contract 39), or None
+
+
+def _reported(pid):
+    return external(pid) if external and pid is not None else None
 
 
 class _Tail:
@@ -279,6 +284,8 @@ def _view(loc):
 
 def available(pid=None, slug=None):
     """Can the session that works on this project be read?"""
+    if _reported(pid):
+        return True
     with _lock:
         try:
             S = _view(_location(pid, slug))[0]
@@ -290,6 +297,9 @@ def available(pid=None, slug=None):
 def snapshot(pid=None, slug=None):
     """{turn_open, turn_ended_at, action: {text, ts}|None, agents: [{id, description, prompt, started_at, action}], own}
     of the session that works on the project. `own`: it is the project's alone, every agent in it belongs to it."""
+    reported = _reported(pid)
+    if reported:
+        return reported
     with _lock:
         S, running, stale = _view(_location(pid, slug))
         turn = bool(S and S["turn_open"]) and not stale

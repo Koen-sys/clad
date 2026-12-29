@@ -113,7 +113,9 @@ use the project's only part (build: the part whose work-dir part.py was given) o
   clad activity PROJECT TEXT [--part SLUG] [--comments 3,4] | --done   show a step of what claude is doing in the UI
   clad measure PROJECT A [B] [-v N]          exact measurement: A/B = face:3 edge:7 vertex:2 point:x,y,z@face:3
 
-Env: CLAD_URL (default http://127.0.0.1:8801), CLAD_PUBLIC_URL (for printed links)
+Env: CLAD_URL (default http://127.0.0.1:8801), CLAD_PUBLIC_URL (for printed links). On another machine than the server
+(the designer container): CLAD_TOKEN, CLAD_WORK_LOCAL (where part.py files and pictures are kept here) and
+CLAD_FILE_ROOT (the CLI reads and writes no file outside it).
 """
 import argparse
 import json
@@ -126,6 +128,65 @@ import urllib.parse
 import urllib.request
 
 URL = os.environ.get("CLAD_URL", "http://127.0.0.1:8801").rstrip("/")
+WORK_LOCAL = os.environ.get("CLAD_WORK_LOCAL")      # set: this is not the server's machine (contract 39)
+FILE_ROOT = os.environ.get("CLAD_FILE_ROOT")
+ATTACHMENTS_MAX = 200
+
+if FILE_ROOT:
+    import builtins
+
+    def open(file, *args, **kw):    # noqa: A001 - every file this script opens, so no secret gets uploaded or settings overwritten
+        real = os.path.realpath(file)
+        if os.path.commonpath([real, os.path.realpath(FILE_ROOT)]) != os.path.realpath(FILE_ROOT):
+            sys.exit(f"clad: files must be inside {FILE_ROOT}")
+        return builtins.open(real, *args, **kw)
+
+
+def localize(res):
+    """Server work directories in an answer -> the same <project>/<part> under CLAD_WORK_LOCAL."""
+    if not WORK_LOCAL:
+        return res
+    if isinstance(res, list):
+        for x in res:
+            localize(x)
+    elif isinstance(res, dict):
+        for k, v in res.items():
+            if k == "work_dir" and isinstance(v, str):
+                names = v.rstrip("/").split("/")[-2:]
+                if len(names) == 2 and all(n not in ("", ".", "..") for n in names):
+                    res[k] = os.path.join(WORK_LOCAL, *names)
+            else:
+                localize(v)
+    return res
+
+
+def attached(path, url):
+    """A picture the user attached: its path on the server, or a local copy fetched from `url`."""
+    if not WORK_LOCAL:
+        return path
+    folder = os.path.join(WORK_LOCAL, ".attachments")
+    ext = os.path.splitext(path)[1]
+    name = re.sub(r"[^A-Za-z0-9]+", "-", url.removeprefix("/api/")).strip("-") + (ext if re.fullmatch(r"\.[a-z]{3,4}", ext) else ".png")
+    out = os.path.join(folder, name)
+    try:
+        with urllib.request.urlopen(urllib.request.Request(URL + url, headers=_headers()), timeout=60) as r:
+            data = r.read()
+        os.makedirs(folder, exist_ok=True)
+        with open(out, "wb") as f:
+            f.write(data)
+        old = sorted(os.scandir(folder), key=lambda e: e.stat().st_mtime, reverse=True)[ATTACHMENTS_MAX:]
+        for e in old:
+            os.unlink(e.path)
+    except (OSError, urllib.error.URLError) as e:
+        return f"(picture not available: {e})"
+    return out
+
+
+def comment_pictures(c, ind="    "):
+    if c.get("snapshot_path"):
+        print(f"{ind}snapshot: {attached(c['snapshot_path'], f"/api/comments/{c['id']}/snapshot")}")
+    for path in c.get("image_paths") or []:
+        print(f"{ind}image: {attached(path, f"/api/comments/{c['id']}/images/{os.path.basename(path)}")}")
 
 
 class _Public:
@@ -158,6 +219,8 @@ def _service_token():
     tok = os.environ.get("CLAD_TOKEN")
     if tok:
         return tok.strip()
+    if FILE_ROOT:
+        return None
     try:
         data = os.environ.get("CLAD_DATA") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
         with open(os.path.join(data, "service.token")) as f:
@@ -183,7 +246,7 @@ def call(method, path, body=None, timeout=300):
         with urllib.request.urlopen(req, timeout=timeout) as r:
             raw = r.read()
             ct = r.headers.get("Content-Type", "")
-            return json.loads(raw) if "json" in ct and raw else raw.decode(errors="replace")
+            return localize(json.loads(raw)) if "json" in ct and raw else raw.decode(errors="replace")
     except urllib.error.HTTPError as e:
         raw = e.read().decode(errors="replace")
         try:
@@ -333,10 +396,7 @@ def cmd_comments(a):
         for s in c["selections"]:
             if s.get("pointNormal"):
                 print(f"      point normal {s['pointNormal']}")
-        if c.get("snapshot_path"):
-            print(f"    snapshot: {c['snapshot_path']}")
-        for path in c.get("image_paths") or []:
-            print(f"    image: {path}")
+        comment_pictures(c)
         if c.get("camera"):
             cam = c["camera"]
             print(f"    camera: from {[round(v, 1) for v in cam['position']]} looking at {[round(v, 1) for v in cam['target']]}")
@@ -383,7 +443,18 @@ def cmd_source(a):
     p, v, pt = version_id(a.project, a.version, a.part)
     if pt:
         print(f"# part: {pt['slug']} ({pt['kind']}); work dir: {pt['work_dir']}  (edit {pt['work_dir']}/part.py)", file=sys.stderr)
-    sys.stdout.write(call("GET", f"/api/versions/{v['id']}/files/part.py"))
+    src = call("GET", f"/api/versions/{v['id']}/files/part.py")
+    sys.stdout.write(src)
+    if WORK_LOCAL and pt and a.version is None:         # the work copy the server would have kept; never overwrite edits
+        f = os.path.join(pt["work_dir"], "part.py")
+        if not os.path.exists(f):
+            os.makedirs(pt["work_dir"], exist_ok=True)
+            with open(f, "w") as out:
+                out.write(src)
+        else:
+            with open(f) as cur:
+                if cur.read() != src:
+                    print(f"note: {f} differs from v{v['num']} and was not overwritten", file=sys.stderr)
 
 
 def cmd_failed(a):
@@ -415,9 +486,9 @@ def show_attached(m):
     for d in m.get("description", []):
         print(f"    → {d}")
     if m.get("snapshot_path"):
-        print(f"    snapshot: {m['snapshot_path']}")
+        print(f"    snapshot: {attached(m['snapshot_path'], '/api/messages/%d/snapshot' % m['id'])}")
     for path in m.get("image_paths") or []:
-        print(f"    image: {path}")
+        print(f"    image: {attached(path, '/api/projects/%s/uploads/%s' % (m['project'], os.path.basename(path)))}")
 
 
 def not_host(project):
@@ -457,10 +528,7 @@ def cmd_inbox(a):
             print(f"{ind}[{slug}] comment #{c['id']} on {c.get('part') or ''} v{c['version_num']}{where_asm(c)} [anchor: {c['match']}]{' (edited)' if c.get('edited') else ''}: {c['text']}")
             for d in c["description"]:
                 print(f"{ind}    → {d}")
-            if c.get("snapshot_path"):
-                print(f"{ind}    snapshot: {c['snapshot_path']}")
-            for path in c.get("image_paths") or []:
-                print(f"{ind}    image: {path}")
+            comment_pictures(c, ind + "    ")
             n += 1
         for bid in shown:
             mine = [x for x in cs if x.get("batch_id") == bid]
@@ -484,10 +552,7 @@ def show_batch(b, detail=False):
             print(f"  #{c['id']} [{c['status']}] {c.get('part') or ''}{inst}{' (edited)' if c.get('edited') else ''}: {c['text']}")
             for d in c.get("description", []):
                 print(f"      → {d}")
-            if c.get("snapshot_path"):
-                print(f"      snapshot: {c['snapshot_path']}")
-            for path in c.get("image_paths") or []:
-                print(f"      image: {path}")
+            comment_pictures(c, "      ")
 
 
 def cmd_batches(a):
@@ -517,7 +582,7 @@ def cmd_ask(a):
             if x.get("reply_to") == m["id"] and x["author"] == "user":
                 call("POST", f"/api/messages/{x['id']}/read", {})
                 print(f"{answer_where(x)} answer to question #{m['id']}: {x['text']}".lstrip())
-                show_attached(x)
+                show_attached({**x, "project": a.project})
                 return
         time.sleep(2)
     print(f"no answer after {a.wait}s")
@@ -656,7 +721,7 @@ def cmd_import(a):
         req = urllib.request.Request(URL + path, data=data, method="POST", headers=_headers({"Content-Type": ct}))
         try:
             with urllib.request.urlopen(req, timeout=600) as r:
-                res = json.loads(r.read())
+                res = localize(json.loads(r.read()))
         except urllib.error.HTTPError as e:
             raw = e.read().decode(errors="replace")
             try:

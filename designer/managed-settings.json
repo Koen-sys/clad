@@ -1,0 +1,37 @@
+{
+  "permissions": {
+    "defaultMode": "dontAsk",
+    "disableBypassPermissionsMode": "disable",
+    "disableAutoMode": "disable",
+    "allow": [
+      "Bash(clad:*)",
+      "Read(//home/designer/work/**)",
+      "Edit(//home/designer/work/**)",
+      "Read(//opt/designer/**)"
+    ],
+    "deny": [
+      "WebFetch",
+      "WebSearch",
+      "Read(//home/designer/.claude/.credentials.json)",
+      "Read(//home/designer/.claude.json)",
+      "Read(//proc/**)",
+      "Edit(//home/designer/.claude/**)",
+      "Edit(//home/designer/.claude.json)"
+    ]
+  },
+  "allowManagedPermissionRulesOnly": true,
+  "allowManagedHooksOnly": true,
+  "allowManagedMcpServersOnly": true,
+  "allowedMcpServers": [],
+  "enableArtifact": false,
+  "statusLine": {"type": "command", "command": "python3 /opt/designer/statusline.py", "refreshInterval": 60},
+  "env": {
+    "DISABLE_UPDATES": "1",
+    "DISABLE_AUTOUPDATER": "1",
+    "DISABLE_TELEMETRY": "1",
+    "DISABLE_ERROR_REPORTING": "1",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1",
+    "ENABLE_CLAUDEAI_MCP_SERVERS": "false"
+  }
+}

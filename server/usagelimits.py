@@ -31,7 +31,30 @@ def read(path, now):
             raw = f.read(MAX_BYTES + 1)
         if len(raw) > MAX_BYTES:
             return OFF
-        data = json.loads(raw)
+        return shape(json.loads(raw), now)
+    except Exception:                                     # missing, unreadable, not JSON, wrong shape: never a 500
+        return OFF
+
+
+_pushed = None          # the same data, reported by the designer container (contract 39)
+
+
+def push(data):
+    global _pushed
+    if not _pushed or data["updated"] >= _pushed["updated"]:
+        _pushed = data
+
+
+def current(path, now):
+    """The newer of the status line's file and the designer's report."""
+    local, remote = read(path, now), shape(_pushed, now) if _pushed else OFF
+    if remote["available"] and (not local["available"] or remote["updated"] > local["updated"]):
+        return remote
+    return local
+
+
+def shape(data, now):
+    try:
         updated = _num(data["updated"])
         out = []
         for key, label in WINDOWS:
@@ -54,4 +77,4 @@ def limits(request: Request):
     p = request.scope.get("clad_principal")             # anonymous requests are already 401 (auth middleware)
     if not p or not p["is_admin"]:
         raise HTTPException(403, "not allowed")
-    return read(os.environ.get("CLAD_USAGE_FILE"), time.time())
+    return current(os.environ.get("CLAD_USAGE_FILE"), time.time())

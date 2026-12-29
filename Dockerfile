@@ -6,7 +6,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 COPY tools/install_slicer.sh /src/tools/
 RUN bash /src/tools/install_slicer.sh --all-libs /slicer
 
-FROM python:3.13-slim
+FROM python:3.13-slim-trixie
 # libgl1: required by the OpenCascade kernel (build123d) even without a display; libseccomp2: build sandbox (seccomp); calculix-ccx: simulation solver; the X/GL libs: the gmsh wheel
 RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglu1-mesa libgomp1 libseccomp2 \
     fontconfig calculix-ccx libxinerama1 libxcursor1 libxft2 libxfixes3 libxrender1 libfontconfig1 libopengl0 \
@@ -27,6 +27,7 @@ ENV CLAD_RENDER_THREADS=4 CLAD_RENDER_MEM_MB=2048 CLAD_RENDER_TIMEOUT=600
 ENV CLAD_SLICER=/app/slicer CLAD_SLICE_PARALLEL=2 CLAD_SLICE_MEM_MB=3072 CLAD_SLICE_TIMEOUT=900
 RUN useradd -u 1000 -m clad && mkdir -p /data && chown clad /data
 USER clad
+VOLUME /data
 EXPOSE 8801
-HEALTHCHECK --interval=30s --timeout=5s CMD python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8801/healthz')"
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s CMD python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8801/healthz')"
 CMD ["python", "-m", "server.serve"]

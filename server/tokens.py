@@ -24,6 +24,7 @@ from pathlib import Path
 KEYS = ("in", "out", "cr", "cw")
 COLS = ("tokens_in", "tokens_out", "tokens_cache_read", "tokens_cache_write")
 _lock = threading.RLock()
+external_usage = None    # pid -> [(ts, in, out, cr, cw)] the designer container reported (contract 39), or None
 
 
 def zero():
@@ -233,6 +234,41 @@ def session_delta(pid, loc, last_version, now=None):
         return None
 
 
+# ------------------------------------------------------------------ the designer container (contract 39)
+def usage_since(loc, since):
+    """[[ts, in, out, cr, cw]] of one session's assistant messages after `since`, oldest first, or None when its
+    transcript is not readable. Older ones are forgotten (the reporter runs for weeks)."""
+    with _lock:
+        files = transcript_files(loc)
+        if not files:
+            return None
+        try:
+            for f in files:
+                _scan(f, loc[1])
+        except OSError:
+            return None
+        for k in [k for k, v in _T["msgs"].items() if k[0] == loc[1] and v[0] <= since]:
+            del _T["msgs"][k]
+        return sorted(list(v) for k, v in _T["msgs"].items() if k[0] == loc[1])
+
+
+def reported_delta(pid, last_version, now=None):
+    """session_delta() for the designer container: the same window over the messages it reported."""
+    entries = external_usage(pid) if external_usage else None
+    if entries is None:
+        return None
+    now = now or time.time()
+    with _lock:
+        start = max(last_version or 0, _last_end.get(pid, 0))
+        _last_end[pid] = now
+    tot = zero()
+    for ts, *vals in entries:
+        if start < ts <= now:
+            for k, v in zip(KEYS, vals):
+                tot[k] += v
+    return tot
+
+
 # ------------------------------------------------------------------ entry point for a build
 def for_build(pid, project, work_started):
     """Usage tuple (in, out, cr, cw) for the version being committed, or four Nones. `project`: its row."""
@@ -243,8 +279,12 @@ def for_build(pid, project, work_started):
         with app.db() as con:
             if not auth.is_host(con, project):
                 return (None,) * 4
-            own = project_session(pid, project["slug"])
-            last = con.execute("SELECT MAX(created) FROM versions WHERE project_id=?", (pid,)).fetchone()[0] if own else None
+            designer = (auth.current() or {}).get("designer")
+            own = None if designer else project_session(pid, project["slug"])
+            last = con.execute("SELECT MAX(created) FROM versions WHERE project_id=?", (pid,)).fetchone()[0] \
+                if own or designer else None
+        if designer:
+            return _db_vals(reported_delta(pid, last))
         if per_project():
             return _db_vals(session_delta(pid, own, last) if own else None)
         return _db_vals(resident_delta(pid, work_started))

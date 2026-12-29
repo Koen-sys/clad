@@ -1202,7 +1202,7 @@ class Middleware:
         if is_wait and re.search(rb"(?:^|&)watcher=(1|true|yes|on)(?:&|$)", scope.get("query_string", b""), re.I):
             return await self.app(scope, receive, send)
         if not (is_wait or method in ("POST", "PUT", "PATCH", "DELETE") or (agent and method == "GET")) \
-                or path.endswith("/events") or path.endswith("/activity"):
+                or path.endswith(("/events", "/activity", "/designer-status")):
             return await self.app(scope, receive, send)
         query = scope.get("query_string", b"").decode("latin-1")
         pre = await asyncio.to_thread(_resolve, path)
