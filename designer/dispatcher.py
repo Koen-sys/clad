@@ -198,7 +198,7 @@ def logged_in():
             ok = subprocess.run([CLAUDE, "auth", "status"], capture_output=True, timeout=30).returncode == 0
         except (OSError, subprocess.SubprocessError):
             ok = False
-        if ok != _auth[0]:
+        if ok != _auth[0] or _auth[1] < 0:
             log("claude: logged in" if ok else "claude: not logged in (see README, Claude in Docker)")
         _auth[:] = ok, now
     return _auth[0]
@@ -711,11 +711,13 @@ class Dispatcher:
 
     # -------------------------------------------------------------- main
     def run(self):
-        try:
-            http("/api/wait?timeout=0&watcher=true")
-            self.healthy = True
-        except Exception:
-            pass
+        for _ in range(60):                    # Clad may still be starting: don't stay "not ready" until the first long poll ends
+            try:
+                http("/api/wait?timeout=0&watcher=true")
+                self.healthy = True
+                break
+            except Exception:
+                time.sleep(3)
         threading.Thread(target=self.report_forever, daemon=True, name="ready").start()
         threading.Thread(target=self.idle_forever, daemon=True, name="idle").start()
         threading.Thread(target=self.status_forever, daemon=True, name="status").start()

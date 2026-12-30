@@ -72,6 +72,11 @@ def proxy_refuses(host, port):
         return False
 
 
+def sleep_a_bit():
+    time.sleep(2)
+    return False
+
+
 def problems(routes, reach=reach, addresses=addresses, own=own_address, refuses=proxy_refuses):
     """Every way out found, as texts; [] when the container is shut in. Clad and the proxy must answer already."""
     out = []
@@ -85,7 +90,7 @@ def problems(routes, reach=reach, addresses=addresses, own=own_address, refuses=
         for (host, port), answered in zip(targets, pool.map(lambda t: reach(*t), targets)):
             if answered:
                 out.append(f"{host}:{port} answers")
-    if not refuses(*PROXY):
+    if not any(refuses(*PROXY) or sleep_a_bit() for _ in range(5)):   # the proxy may still be starting
         out.append(f"{PROXY[0]}:{PROXY[1]} is not the egress proxy (a host outside its list was not refused)")
     return out
 
