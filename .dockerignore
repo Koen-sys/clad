@@ -13,6 +13,8 @@ slicer
 syslibs
 tools/*
 !tools/install_slicer.sh
+!tools/local/conda.py
+!tools/local/ccx-lock.txt
 docs
 tests
 desktop

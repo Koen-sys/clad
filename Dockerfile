@@ -6,22 +6,31 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 COPY tools/install_slicer.sh /src/tools/
 RUN bash /src/tools/install_slicer.sh --all-libs /slicer
 
+# CalculiX (simulation solver): Debian 13 has no calculix-ccx package any more, so it comes from the same pinned conda-forge
+# packages as local mode's sim pack (tools/local/ccx-lock.txt, checksums checked); the program finds its libraries via $ORIGIN
+FROM python:3.13-slim-trixie AS ccx
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates zstd && rm -rf /var/lib/apt/lists/*
+COPY tools/local/conda.py tools/local/ccx-lock.txt /src/
+RUN python -c "import sys; sys.path.insert(0, '/src'); import conda; from pathlib import Path; conda.environment(Path('/src/ccx-lock.txt'), Path('/opt/ccx'), Path('/tmp/conda'))" \
+    && /opt/ccx/bin/ccx -v | head -n 3 && rm -rf /tmp/conda /opt/conda-info
+
 FROM python:3.13-slim-trixie
-# libgl1: required by the OpenCascade kernel (build123d) even without a display; libseccomp2: build sandbox (seccomp); calculix-ccx: simulation solver; the X/GL libs: the gmsh wheel
+# libgl1: required by the OpenCascade kernel (build123d) even without a display; libseccomp2: build sandbox (seccomp); the X/GL libs: the gmsh wheel
 RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglu1-mesa libgomp1 libseccomp2 \
-    fontconfig calculix-ccx libxinerama1 libxcursor1 libxft2 libxfixes3 libxrender1 libfontconfig1 libopengl0 \
+    fontconfig libxinerama1 libxcursor1 libxft2 libxfixes3 libxrender1 libfontconfig1 libopengl0 \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY requirements.txt requirements-render.txt ./
 # pyluxcore (renders) without its unused CUDA helper package; imageio-ffmpeg (MP4 clips) brings its own ffmpeg program
 RUN pip install --no-cache-dir -r requirements.txt && pip install --no-cache-dir --no-deps -r requirements-render.txt
 COPY --from=slicer /slicer ./slicer
+COPY --from=ccx /opt/ccx /opt/ccx
 COPY LICENSE ./LICENSES/clad.txt
 COPY server ./server
 COPY web ./web
 COPY bin ./bin
 COPY examples ./examples
-ENV CLAD_HOST=0.0.0.0 CLAD_PORT=8801 CLAD_DATA=/data CLAD_WORK=/data/work CLAD_BUILD_TIMEOUT=120 CLAD_BUILD_MEM_MB=4096 CLAD_CCX=/usr/bin/ccx PYTHONUNBUFFERED=1 \
+ENV CLAD_HOST=0.0.0.0 CLAD_PORT=8801 CLAD_DATA=/data CLAD_WORK=/data/work CLAD_BUILD_TIMEOUT=120 CLAD_BUILD_MEM_MB=4096 CLAD_CCX=/opt/ccx/bin/ccx PYTHONUNBUFFERED=1 \
     CLAD_URL=http://127.0.0.1:8801 PATH="/app/bin:${PATH}"
 ENV CLAD_GEN_MEM_MB=2560 CLAD_GEN_TIMEOUT=1800 CLAD_GEN_MAX_CELLS=300000 CLAD_GEN_THREADS=4
 ENV CLAD_RENDER_THREADS=4 CLAD_RENDER_MEM_MB=2048 CLAD_RENDER_TIMEOUT=600
