@@ -280,8 +280,8 @@ def fetch_conda(item, folder, cache):
     recipe = folder / "unpacked/info/recipe"
     shutil.move(recipe, folder / "recipe")
     shutil.rmtree(folder / "unpacked")
-    texts = [f for f in (folder / "recipe/rendered_recipe.yaml", folder / "recipe/parent/meta.yaml", folder / "recipe/meta.yaml")
-             if f.is_file()]
+    # the rendered ones first: parent/meta.yaml of a split package is the unfilled template
+    texts = [f for f in (folder / "recipe/rendered_recipe.yaml", folder / "recipe/meta.yaml") if f.is_file()]
     sources = [s for f in texts[:1] for s in recipe_sources(f.read_text())]
     if not sources:
         raise Missing(f"the recipe of {item['name']} names no source")
@@ -380,6 +380,8 @@ def fetch_btbn(folder, cache, vendor=True):
                 except (subprocess.CalledProcessError, FileNotFoundError):
                     raise Missing(f"cannot get revision {commit} of {address} (is subversion installed?)")
         tree = top / "repo"
+        if name.endswith("-amf"):                           # prebuilt third-party programs, which BtbN deletes too
+            shutil.rmtree(tree / "Thirdparty", ignore_errors=True)
         if name.endswith("shaderc"):                        # its DEPS names what goes under third_party
             deps = (tree / "DEPS").read_text()
             var = dict(re.findall(r"'(\w+)':\s*'([^']+)'", deps))
