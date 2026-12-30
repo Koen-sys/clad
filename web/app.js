@@ -1672,7 +1672,20 @@ function xhrPost(url, fd, onPct) {
     x.send(fd);
   });
 }
+const isProjectFile = f => /\.cladproj$/i.test(f.name);
+// A .cladproj (contract 44) goes up as the request body and becomes a new project.
+async function importProject(file) {
+  busy(`Uploading ${file.name}… 0%`);
+  try {
+    const data = await xhrPost('/api/projects/import', file, (pct, _l, _t, done) => busy(done ? `Importing ${file.name}…` : `Uploading ${file.name}… ${pct}%`));
+    toast(`Imported ${data.project.name}`);
+    navigate(`#/${data.project.slug}`);
+  } catch (e) { toast('Import failed: ' + e.message, true); }
+  finally { busy(false); }
+}
 async function importFiles(files) {
+  const project = [...files].find(isProjectFile);
+  if (project) return importProject(project);
   const steps = [...files].filter(isStep);
   if (!steps.length) return toast('Only .step and .stp files can be imported', true);
   const home = onHome();
@@ -1695,7 +1708,7 @@ let dragDepth = 0;
 const hasFiles = ev => [...(ev.dataTransfer?.types || [])].includes('Files');
 function showDrop(on) {
   $('#dropov').hidden = !on;
-  if (on) $('#dropov div').textContent = onHome() ? 'Drop STEP to create a new project' : `Drop STEP to add to ${S.project?.name || 'this project'}`;
+  if (on) $('#dropov div').textContent = onHome() ? 'Drop STEP or project file' : `Drop STEP to add to ${S.project?.name || 'this project'}`;
 }
 // The page-wide STEP overlay. Elements with their own drop handling (dialogs and their drop boxes, the comment
 // composer, the edit tray, the chat box) get no overlay, and the overlay is always removed when a drag ends,

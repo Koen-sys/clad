@@ -23,9 +23,10 @@ import numpy as np
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
-from . import activity, anchors, asks, assembly, auth, batches, commentimages, compress, designer, designerstatus, library, local, mates, mcp_server, printlist, projthumb, retention, sandbox, springs, tokens, usagelimits, viewmesh
+from . import activity, anchors, asks, assembly, auth, batches, commentimages, compress, designer, designerstatus, library, local, mates, mcp_server, printlist, projthumb, retention, sandbox, springs, tokens, transfer, usagelimits, viewmesh
 from .gen import routes as genroutes
 from .print import agent as printagent, routes as printroutes, store as printstore
 from .printer import routes as printerroutes
@@ -1460,8 +1461,20 @@ def _split_flag(split):
 
 
 @app.post("/api/projects/import", status_code=201)
-def import_new_project(file: list[UploadFile] = File(...), name: str | None = Form(None), split: str = Form("true")):
-    return import_into(None, file, name, _split_flag(split), None)
+async def import_new_project(request: Request):
+    """STEP files (multipart, fields file/name/split) make a new project; so does one .cladproj (contract 44), sent as the
+    request body itself or as the multipart file."""
+    if not request.headers.get("content-type", "").startswith("multipart/"):
+        return await transfer.receive(sys.modules[__name__], request)
+    async with request.form() as form:
+        files = [f for f in form.getlist("file") if not isinstance(f, str)]
+        if not files:
+            raise HTTPException(422, "no file")
+        if len(files) == 1 and transfer.is_project_file(files[0]):
+            return await transfer.receive(sys.modules[__name__], request, files[0])
+        name, split = form.get("name"), form.get("split")
+        return await run_in_threadpool(import_into, None, files, name if isinstance(name, str) else None,
+                                       _split_flag("true" if split is None else split), None)
 
 
 @app.post("/api/projects/{ref}/import", status_code=201)
@@ -2073,6 +2086,7 @@ renderroutes.register(app, sys.modules[__name__])   # still renders (contract 21
 printroutes.register(app, sys.modules[__name__])    # print window: slicing jobs (contract 23)
 printerroutes.register(app, sys.modules[__name__])  # the printer: settings, status, test (contract 29)
 library.register(app, sys.modules[__name__])       # component library (contract 13)
+transfer.register(app, sys.modules[__name__])       # GET .../export: a project as one file (contract 44)
 designerstatus.register(app, sys.modules[__name__])   # live status and tokens of the designer container (contract 39)
 app.router.on_startup.append(library.startup_seed)
 mcp_server.register(app, sys.modules[__name__])     # /mcp + OAuth for users' own Claude (contract 17; before the static mount)

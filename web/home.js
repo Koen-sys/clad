@@ -218,7 +218,7 @@ function render() {
   const back = '<button type="button" class="hback linkbtn" data-key="back" data-back>' + icon('left') + 'Projects</button>';
   const content = () => !H.ps.length
     ? emptyHtml('No projects yet', 'Start a project, or drop a <code>.step</code> file anywhere on this page. The Designer can also make one with <code>clad new "Name"</code>.',
-      '<button type="button" class="primary" data-new>New project</button><button type="button" data-import>Import STEP</button>')
+      '<button type="button" class="primary" data-new>New project</button><button type="button" data-import>Import</button>')
     : (q ? resultsHtml(found) : back + headHtml(p) + partsHtml(p)) + selbarHtml();
   let html = content();
   patch(main, html);

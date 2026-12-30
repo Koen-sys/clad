@@ -6,13 +6,15 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const toast = (m, bad) => { const t = $('#toast'); if (!t) return alert(m); t.textContent = m; t.className = bad ? 'bad' : ''; t.hidden = false; setTimeout(() => t.hidden = true, 4000); };
 const hashSlug = () => { const s = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean)[0]; return ['login', 'signup', 'settings'].includes(s) ? null : s; };
 
+const exportUrl = slug => `/api/projects/${encodeURIComponent(slug)}/export`;
+
 // ---- the floating menu (one element, so it survives the home list being re-rendered every few seconds)
 let menu = null;
 function closeMenu() { menu?.remove(); menu = null; }
 function openMenu(anchor, slug, name, { fromProject }) {
   closeMenu();
   menu = document.createElement('div'); menu.className = 'pmenu'; menu.setAttribute('role', 'menu');
-  menu.innerHTML = '<button role="menuitem" class="danger" data-del>Delete project…</button>';
+  menu.innerHTML = `<a role="menuitem" href="${exportUrl(slug)}" download>Export project</a><button role="menuitem" class="danger" data-del>Delete project…</button>`;
   document.body.appendChild(menu);
   if (anchor.getBoundingClientRect) {
     const r = anchor.getBoundingClientRect();
@@ -69,9 +71,9 @@ function rowMenu(at, row) {
   const { slug, name } = rowInfo(row);
   openMenu(at, slug, name, { fromProject: false });
   const m = menu, from = row.querySelector('.pmore');
-  setTimeout(() => m.querySelector('button')?.focus());
+  setTimeout(() => m.querySelector('[role=menuitem]')?.focus());
   m.addEventListener('keydown', e => {
-    const items = [...m.querySelectorAll('button')], i = items.indexOf(document.activeElement);
+    const items = [...m.querySelectorAll('[role=menuitem]')], i = items.indexOf(document.activeElement);
     const to = { ArrowDown: i + 1, ArrowUp: i - 1 }[e.key];
     if (to !== undefined) { e.preventDefault(); items[(to + items.length) % items.length].focus(); }
     else if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); e.stopPropagation(); closeMenu(); from?.focus(); }
@@ -96,7 +98,7 @@ function fillUserMenu() {
   const slug = hashSlug(); if (!(slug && $('#proj') && !$('#proj').hidden)) return;
   const S = window.CLAD?.S, name = S?.project?.slug === slug ? S.project.name || slug : slug;
   const sec = document.createElement('div'); sec.className = 'umproj';
-  sec.innerHTML = `<div class="mute umhead">Project: ${esc(name)}</div><button class="linkbtn umdanger" data-del>Delete project…</button><hr>`;
+  sec.innerHTML = `<div class="mute umhead">Project: ${esc(name)}</div><a class="linkbtn" href="${exportUrl(slug)}" download>Export project</a><button class="linkbtn umdanger" data-del>Delete project…</button><hr>`;
   um.insertBefore(sec, um.firstChild);
   sec.querySelector('[data-del]').onclick = e => { e.stopPropagation(); um.hidden = true; confirmDelete(slug, name, true); };
 }

@@ -352,6 +352,7 @@ list each in `clad-desktop.manifest` (`file <name> <size> <sha256>`) before it i
 | `CLAD_DESIGNER_NET` | unset | Networks (CIDR, comma separated) from which only the designer token is accepted, on every path |
 | `CLAD_MCP_ORIGINS` | none | Further allowed origins for that sign-in, comma separated |
 | `CLAD_MCP_ACCESS_TTL` | `3600` | Lifetime of MCP access tokens in seconds (refreshed automatically) |
+| `CLAD_IMPORT_MAX_MB` | `4096` | Largest `.cladproj` accepted by the project import, packed and unpacked |
 | `CLAD_SECURE_COOKIES` | unset | `1` adds `Secure` to the session cookie (use behind HTTPS) |
 
 ## Accounts and login
@@ -382,6 +383,23 @@ profile must allow the `landlock_*` syscalls (newer engines do); otherwise build
 
 Projects can be deleted from the "..." menu of a project on the start page or in the project header (type the project name to
 confirm), via `DELETE /api/projects/{ref}` (owner or admin) or `clad delete PROJECT --yes`.
+
+## Moving a project to another server
+**Export project** (the "..." menu of a project, or the menu top right) downloads `<slug>-<date>.cladproj`. On the other
+server drop that file on the start page or press **Import**. It always becomes a new project, owned by whoever imports it
+(a taken name gets `-2`). CLI: `clad export PROJECT out.cladproj`, `clad import-project file.cladproj` (the CLI's service
+token imports as an unowned project). API: `GET /api/projects/{ref}/export` (owner or admin),
+`POST /api/projects/import` with the file as the body. The designer token can do neither.
+
+- **In the file:** project settings, groups, parts with their code (and `source.step`), every kept version with its meshes
+  and exports, assembly, mates, springs, printlist marks, comments, chat and images, questions, batches, simulation and
+  generative studies with results, renders, print jobs, and the library components it uses. A component that is already
+  there (same geometry) is reused, else it is added to the library folder "Imported".
+- **Not in the file:** accounts, sessions, tokens, other projects, server and printer settings, Claude transcripts, the
+  activity log, failed builds, mesh and slice caches. A running simulation, render or print job is left out.
+- **Importing** runs no code from the file. Names, sizes, types and every stored id are checked; a file from a newer format
+  is refused. `CLAD_IMPORT_MAX_MB` (4096) limits the file and what it unpacks to. Behind a reverse proxy, allow request
+  bodies of that size.
 
 ## Security
 Clad now has accounts (see above). Put it behind HTTPS before exposing it beyond a trusted network (private network or Tailscale).
