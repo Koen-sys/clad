@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
 """Launcher: `python -m server.serve`. Runs uvicorn with a Server whose handle_exit first tells the SSE streams to end,
 so a restart is not held up by never-ending event streams while ordinary requests (builds) still drain.
 

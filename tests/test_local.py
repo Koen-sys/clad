@@ -287,6 +287,7 @@ def test_serve(tmp_path, releases):
         # the next start: the same account, a new link
         p, ready = start(tmp_path, data, env)
         again = wait_ready(p, ready)
+        assert again["port"] == info["port"], "the same address, so the browser keeps its localStorage"
         me2 = Client(f"http://127.0.0.1:{again['port']}")
         assert me2(again["login_url"].split(str(again["port"]), 1)[1])[0] == 303
         assert json.loads(me2("/api/auth/me")[2])["id"] == user["id"]
@@ -294,6 +295,24 @@ def test_serve(tmp_path, releases):
         if p.poll() is None:
             p.terminate()
             p.wait(15)
+
+
+def test_port_is_remembered(tmp_path):
+    from server.local_serve import listen_socket
+
+    def port_of(sock):
+        with sock:
+            return sock.getsockname()[1]
+
+    first = port_of(listen_socket(tmp_path, 0))
+    assert port_of(listen_socket(tmp_path, 0)) == first
+    with listen_socket(tmp_path, 0) as taken:
+        taken.listen()
+        other = port_of(listen_socket(tmp_path, 0))          # in use: a new one, which is then remembered
+    assert other != first and port_of(listen_socket(tmp_path, 0)) == other
+    (tmp_path / "local-port").write_text("nonsense")
+    assert port_of(listen_socket(tmp_path, 0)) > 0
+    assert port_of(listen_socket(tmp_path, first)) == first and (tmp_path / "local-port").read_text() != f"{first}\n"
 
 
 def test_serve_failures(tmp_path):

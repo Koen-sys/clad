@@ -11,7 +11,9 @@ import sys
 from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parent))     # build.py runs with python -I
+import conda  # noqa: E402
 import noble  # noqa: E402
+import sources  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
@@ -103,11 +105,15 @@ def python_licences(site, out):
     for info in sorted(site.glob("*.dist-info")):
         meta = email.parser.Parser().parsestr((info / "METADATA").read_text(errors="replace"), headersonly=True)
         name, version, files = meta["Name"], meta["Version"], 0
+        licence = licence_of(meta)
         for f in info.rglob("*"):
             if f.is_file() and (re.match(r"(?i)(licen[cs]e|copying|notice|authors)", f.name) or "licenses" in f.parts):
                 shutil.copyfile(f, out / f"{name}-{f.name}")
                 files += 1
-        rows.append((name, version, licence_of(meta), files))
+                # some packages (ocpsvg) name their licence only by its text
+                if licence == "not stated" and re.match(r"\s*Apache License\s+Version 2\.0", f.read_text(errors="replace")):
+                    licence = "Apache-2.0 (from its licence file)"
+        rows.append((name, version, licence, files))
     return rows
 
 
@@ -117,6 +123,18 @@ def write_index(out, rows, notes=()):
         flag = "  [COPYLEFT]" if re.search(r"(?i)\b(A|L)?GPL|General Public", lic) else ""
         lines.append(f"{name} {version}: {lic}{flag}" + ("" if files else "  (no licence file in the package)"))
     (out / "INDEX.txt").write_text("\n".join(lines + ["", *notes]) + "\n")
+
+
+def write_sources(folder, version):
+    """SOURCES.txt of one archive, from what its LICENSES say. Stops the build if a copyleft part has no known source."""
+    lic = folder / "LICENSES"
+    libs = sources.sbom_libs(f.read_text() for f in folder.rglob("*.dist-info/sboms/*.json"))
+    try:
+        items = sources.plan(sources.index_rows((lic / "INDEX.txt").read_text()), libs,
+                             lambda n: (lic / f"deb-{n}.copyright").read_text(errors="replace"), version)
+    except sources.Missing as ex:
+        sys.exit(f"sources: {ex}")
+    (folder / "SOURCES.txt").write_text(sources.sources_txt(items, version))
 
 
 def common_licence(name, out, as_name=None):
@@ -179,7 +197,9 @@ def build_core(stage, work, cache, version):
     write_index(lic, rows, [
         "Also inside: the libraries CPython is built with (python-build-*.txt) and OpenCascade (OCCT, LGPL-2.1 with the",
         "OCCT exception, in the nanocct wheel) [COPYLEFT]. three.js and fonts under app/web keep their own notices.",
-        "Clad itself (app/) has no licence file."])
+        "Clad itself (app/) is AGPL-3.0-or-later (clad.txt) [COPYLEFT]. Where the source of the copyleft parts is: ../SOURCES.txt."])
+    shutil.copyfile(ROOT / "LICENSE", lic / "clad.txt")
+    write_sources(top, version)
     compile_pyc(python, lib, top / "app")
 
     bad = {}
@@ -211,7 +231,8 @@ def pip_target(python, target, *reqs):
 def build_sim(stage, work, cache, version, python):
     d = pack_dir(stage, "sim", version)
     pip_target(python, d / "site-packages", requirement("gmsh"))
-    ccx_env = Path(os.environ.get("CLAD_CCX_ENV") or ROOT / "tools/ccx-env")
+    ccx_env = (Path(os.environ["CLAD_CCX_ENV"]) if os.environ.get("CLAD_CCX_ENV")
+               else conda.environment(HERE / "ccx-lock.txt", work / "ccx-env", cache / "conda"))
     pool = noble.Pool(SIM_PACKAGES, work, cache)
     if not (ccx_env / "bin/ccx").is_file():
         sys.exit(f"no CalculiX at {ccx_env}/bin/ccx (set CLAD_CCX_ENV)")
@@ -257,6 +278,7 @@ def build_sim(stage, work, cache, version, python):
     noble.check_glibc(d)
     write_index(lic, rows, ["gmsh is GPL/AGPL and is loaded into the server's Python as a library. CalculiX is a separate",
                             "program (GPL-2.0-or-later). CalculiX and its libraries are conda-forge builds."])
+    write_sources(d, version)
     return d
 
 
@@ -270,6 +292,7 @@ def build_render(stage, work, cache, version, python):
     for n in ("Apache-2.0", "GPL-3"):
         common_licence(n, lic)
     write_index(lic, rows, ["The ffmpeg program inside imageio-ffmpeg is a GPL build [COPYLEFT]; it is run, never linked."])
+    write_sources(d, version)
     compile_pyc(python, d / "site-packages")
     return d
 
@@ -294,6 +317,7 @@ def build_print(stage, work, cache, version, python):
         common_licence(n, lic)
     write_index(lic, rows, ["Source of Bambu Studio: https://github.com/bambulab/BambuStudio [COPYLEFT]. Its libraries come from",
                             "Ubuntu 24.04 packages (LGPL and others, see the copyright files)."])
+    write_sources(d, version)
     return d
 
 

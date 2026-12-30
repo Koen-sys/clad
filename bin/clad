@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
 """clad - command-line access to the Clad server (for Claude and humans).
 
   clad projects                              list projects

@@ -122,3 +122,16 @@ public: no token is built in. The `test-server` feature (other server, key, fold
 3. In the repository's settings add the variable `CLAD_DESKTOP_PUBKEY` (the second command's output) and the secret
    `CLAD_DESKTOP_SIGNING_KEY` (the whole `.pem` file).
 4. Set `version` in `Cargo.toml` (and `Cargo.lock`), commit, and push a tag `v<version>`.
+
+### What a release holds
+
+- `clad-desktop-linux-x86_64`, `clad-desktop-windows-x86_64.exe`: the app.
+- `clad-local-<version>-linux-x86_64.tar.zst` and `clad-pack-{sim,render,print}-…`: Local mode. CI builds them with
+  `tools/build_local_bundle.sh`; CalculiX is the conda-forge build pinned in `tools/local/ccx-lock.txt`.
+- `clad-desktop.manifest` and `.sig`: sizes and hashes of the files above, signed.
+- `clad-sources-<version>-<group>.tar`: the source of the AGPL, GPL and LGPL parts of those archives (Clad itself, core,
+  wheels, sim, render, print, ubuntu). Each archive's `SOURCES.txt` says which file holds what. `tools/local/sources.py`
+  collects them and pins the versions: after updating gmsh, nanocct, imageio-ffmpeg, Bambu Studio or a wheel with system
+  libraries, update it too, or the release stops with a message.
+
+Keep the source files on a release as long as its programs are offered there.

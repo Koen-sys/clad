@@ -59,6 +59,7 @@ class Pool:
                 pick = next((a for a in alts if a in index), None)
                 if pick and not SKIP.search(pick):
                     todo.append(pick)
+        self.chosen = chosen
         self.root = work / "noble"
         shutil.rmtree(self.root, ignore_errors=True)
         self.root.mkdir(parents=True)
@@ -85,7 +86,10 @@ class Pool:
             f = self.root / "usr/share/doc" / pkg / "copyright"
             if f.is_file():
                 shutil.copyfile(f, out / f"deb-{pkg}.copyright")
-                rows.append((pkg, "(Ubuntu 24.04)", f"see deb-{pkg}.copyright", 1))
+                p = self.chosen[pkg]
+                src = re.match(r"(\S+)(?: \((\S+)\))?", p.get("Source", pkg))
+                which = f"(Ubuntu 24.04, {p['Version']}, source {src[1]} {src[2] or p['Version']})"
+                rows.append((pkg, which, f"see deb-{pkg}.copyright", 1))
         return rows
 
 
