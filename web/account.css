@@ -30,6 +30,7 @@
 .acct-err{color:var(--err);font-size:13px;margin:8px 0;padding:6px 8px;border-radius:6px;background:color-mix(in srgb,var(--err) 10%,transparent)}
 .acct-err[hidden]{display:none}
 .acct-row{display:flex;gap:8px;margin-bottom:8px}.acct-row input{flex:1;padding:6px 9px}
+.acct-server{align-items:center;justify-content:space-between;margin-bottom:0;overflow-wrap:anywhere}
 .acct-col{display:flex;flex-direction:column;gap:8px}.acct-col input,.acct-col textarea{padding:7px 9px}
 .acct-status{font-size:13px;margin-bottom:8px;padding:6px 8px;border-radius:6px;background:var(--bg)}
 .acct-status.ok{color:var(--ok)}.acct-status.bad{color:var(--err)}

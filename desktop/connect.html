@@ -59,6 +59,7 @@ button:focus-visible,input:focus-visible{outline:2px solid color-mix(in srgb,var
 if (/^#go=http:\/\/127\.0\.0\.1:\d+\//.test(location.hash)) location.replace(location.hash.slice(4));
 // Finds Clad at the typed address and goes there. The saved address is only replaced after a successful connection.
 const KEY = 'clad.origin';
+const APPV = '';                                           // the app's version: written in by the program
 const PORT = Number(window.CLAD_DEFAULT_PORT) || 8801;      // the tests set this before the page runs
 const TIMEOUT = 5000;
 const ICON = 64;                                            // size of Clad's /favicon.png (pinned by tests/test_desktop_favicon.py)
@@ -156,7 +157,7 @@ function connect(text) {
     stop = null;
     if (!origin) { idle(true); show(`Can't reach Clad at ${last}. Check that Clad is running there, or change the address.`, true); field.focus(); return; }
     localStorage.setItem(KEY, origin);
-    location.replace(origin + '/?app=1');      // tells Clad that it is in the app (web/appmark.js)
+    location.replace(origin + '/?app=1' + (APPV && `&appv=${APPV}`));      // tells Clad that it is in the app (web/appmark.js)
   });
 }
 

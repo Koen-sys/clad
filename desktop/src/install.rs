@@ -2,6 +2,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[cfg(unix)]
+use crate::SCHEME;
 use crate::browser::{self, Browser, Kind};
 use crate::{paths, prefs, version};
 
@@ -137,7 +139,55 @@ fn desktop_files() -> Result<Vec<PathBuf>, String> {
 
 #[cfg(unix)]
 fn shortcuts(browser: &Browser, exe: &Path, icon: &Path) -> Result<(), String> {
-    desktop_entry(browser, exe, icon, true)
+    desktop_entry(browser, exe, icon, true)?;
+    url_handler(exe, true)
+}
+
+/// The hidden desktop file that opens clad-desktop: links.
+#[cfg(unix)]
+const HANDLER: &str = "clad-desktop-url.desktop";
+
+#[cfg(unix)]
+fn url_handler(exe: &Path, always: bool) -> Result<(), String> {
+    let exe = exe.to_str().ok_or("The home folder's name is not valid UTF-8.")?;
+    let apps = paths::share()?.join("applications");
+    let file = apps.join(HANDLER);
+    let mime = format!("x-scheme-handler/{SCHEME}");
+    let entry = format!(
+        "[Desktop Entry]\nType=Application\nVersion=1.0\nName=Clad\nExec={exe_arg} --open-url %u\nTerminal=false\n\
+         NoDisplay=true\nMimeType={mime};\n",
+        exe_arg = exec_arg(exe)
+    );
+    if !always && fs::read(&file).ok().as_deref() == Some(entry.as_bytes()) {
+        return Ok(());
+    }
+    fs::create_dir_all(&apps).map_err(fail("create", &apps))?;
+    fs::write(&file, entry).map_err(fail("write", &file))?;
+    refresh(&apps);
+    let _ = std::process::Command::new("xdg-mime")
+        .args(["default", HANDLER, &mime])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    Ok(())
+}
+
+/// Takes back what `xdg-mime default` noted (it has no command for that).
+#[cfg(unix)]
+fn forget_handler() {
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| paths::home().ok().map(|h| h.join(".config")));
+    let Some(list) = config.map(|c| c.join("mimeapps.list")) else {
+        return;
+    };
+    let Ok(text) = fs::read_to_string(&list) else { return };
+    let ours = format!("x-scheme-handler/{SCHEME}=");
+    if text.contains(&ours) {
+        let kept: String = text.split_inclusive('\n').filter(|l| !l.starts_with(&ours)).collect();
+        let _ = fs::write(list, kept);
+    }
 }
 
 /// Brings an existing desktop file up to date at a start; one the user removed stays away. A failure never stops the start.
@@ -146,6 +196,8 @@ pub fn refresh_shortcut(browser: &Browser) {
     let (Ok(base), Ok(exe), Ok(files)) = (paths::base(), paths::installed_exe(), desktop_files()) else {
         return;
     };
+    // hidden, so also without a menu entry: the Settings page's button must not be a dead one
+    let _ = url_handler(&exe, false);
     if files.iter().any(|f| f.exists()) {
         let _ = desktop_entry(browser, &exe, &base.join(ICON.0), false);
     }
@@ -265,6 +317,8 @@ fn remove_shortcuts(_exe: &Path) -> Result<(), String> {
     for file in desktop_files()? {
         let _ = fs::remove_file(file);
     }
+    let _ = fs::remove_file(paths::share()?.join("applications").join(HANDLER));
+    forget_handler();
     refresh(&paths::share()?.join("applications"));
     Ok(())
 }
@@ -298,6 +352,8 @@ fn remove_program(base: &Path, exe: &Path) {
 
 #[cfg(windows)]
 mod win;
+#[cfg(windows)]
+pub use win::register_scheme;
 #[cfg(windows)]
 use win::{remove_shortcuts, shortcuts};
 

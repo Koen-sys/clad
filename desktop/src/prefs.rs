@@ -1,17 +1,22 @@
 //! Settings the app's own browser profile gets before the browser starts (the user's normal browser is not touched):
 //! downloads over plain http are not held back and nothing is asked about them, and on Linux Chromium's GTK look, so that
 //! the window has the desktop's own title bar (GNOME). The update window's profile gets the same, new each time.
-//! On Linux, Clad's own address may also open Bambu Studio (bambustudio:) without the browser asking each time.
+//! Clad's own address may also open this app's clad-desktop: link (the "Switch" button) and, on Linux, Bambu Studio
+//! (bambustudio:) without the browser asking each time.
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
+/// The profile of the window on another computer's Clad.
+pub const WEB: &str = "profile";
 /// The update window's profile, next to "profile".
 pub const POPUP: &str = "popup-profile";
 
 use serde_json::{Map, Value, json};
+
+use crate::SCHEME;
 
 #[cfg(unix)]
 use crate::{paths, popup, ui};
@@ -38,12 +43,11 @@ pub fn apply(profile: &Path, system_frame: bool) {
     #[cfg(unix)]
     apply_noting(profile, system_frame, DONE, &visited(profile));
     #[cfg(windows)]
-    apply_noting(profile, system_frame, "", &[]);
+    apply_noting(profile, system_frame, "", &visited(profile));
 }
 
 /// The addresses of the Clad servers this profile has been to: connect.html goes to `<origin>/?app=1`, and the browser's
 /// history has that. (The address itself is in the page's storage, which only the browser can read.)
-#[cfg(unix)]
 fn visited(profile: &Path) -> Vec<String> {
     const MARK: &[u8] = b"/?app=1";
     let mut found = Vec::new();
@@ -158,6 +162,15 @@ pub fn fresh(dir: &Path, system_frame: bool) {
     }
 }
 
+/// Where `what` is in `bytes`.
+#[cfg(windows)]
+fn places<'a>(bytes: &'a [u8], what: &'a [u8]) -> impl Iterator<Item = usize> + 'a {
+    let found = bytes.windows(what.len()).enumerate();
+    found
+        .filter(move |(_, w)| w[0] == what[0] && *w == what)
+        .map(|(at, _)| at)
+}
+
 /// Where `what` is in `bytes` (memmem: this runs at every start, over a few megabytes).
 #[cfg(unix)]
 fn places<'a>(bytes: &'a [u8], what: &'a [u8]) -> impl Iterator<Item = usize> + 'a {
@@ -182,14 +195,43 @@ pub fn in_use(profile: &Path) -> bool {
     if fs::symlink_metadata(profile.join("SingletonLock")).is_err() {
         return false;
     }
-    let Ok(processes) = fs::read_dir("/proc") else {
-        return true;
-    };
+    processes(profile).is_none_or(|found| !found.is_empty())
+}
+
+/// (pid, command line) of every process with this profile; None if they cannot be listed.
+#[cfg(unix)]
+fn processes(profile: &Path) -> Option<Vec<(u32, Vec<u8>)>> {
+    let all = fs::read_dir("/proc").ok()?;
     let mut wanted = b"--user-data-dir=".to_vec();
     wanted.extend_from_slice(profile.as_os_str().as_encoded_bytes());
-    processes
-        .flatten()
-        .any(|p| fs::read(p.path().join("cmdline")).is_ok_and(|c| has_argument(&c, &wanted)))
+    let found = all.flatten().filter_map(|p| {
+        let pid = p.file_name().to_str()?.parse().ok()?;
+        let cmdline = fs::read(p.path().join("cmdline")).ok()?;
+        has_argument(&cmdline, &wanted).then_some((pid, cmdline))
+    });
+    Some(found.collect())
+}
+
+/// Closes the browser of one of the app's own profiles (it holds nothing but Clad's windows), and waits a moment until it
+/// is gone. True if there was one.
+#[cfg(target_os = "linux")]
+pub fn end(profile: &Path) -> bool {
+    // the browser itself, not its helpers, which have a --type: they end with it
+    let browsers = || {
+        let mut found = processes(profile).unwrap_or_default();
+        found.retain(|(pid, c)| *pid != std::process::id() && !c.windows(7).any(|w| w == b"--type="));
+        found
+    };
+    let found = browsers();
+    for (pid, _) in &found {
+        // SAFETY: a signal to a process that was just seen with our own profile
+        unsafe { libc::kill(*pid as libc::pid_t, libc::SIGTERM) };
+    }
+    let start = std::time::Instant::now();
+    while !browsers().is_empty() && start.elapsed() < std::time::Duration::from_secs(3) {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    !found.is_empty()
 }
 
 /// Arguments end with a NUL; Chromium's processes may have them all in one, with spaces between.
@@ -262,7 +304,7 @@ fn set(file: &Path, gtk: bool, frame: Option<bool>, clad: &[String]) -> Option<(
             .insert("custom_chrome_frame".into(), custom.into());
     }
     if !clad.is_empty() {
-        allow_bambu_studio(&mut all, clad)?;
+        allow_links(&mut all, clad)?;
     }
     if before.as_ref() == Some(&all) {
         return Some(());
@@ -270,22 +312,28 @@ fn set(file: &Path, gtk: bool, frame: Option<bool>, clad: &[String]) -> Option<(
     write(file, &all)
 }
 
-/// Only bambustudio:, only for `clad`. Two settings of Chromium (chrome/browser/external_protocol/
+/// Only these links, only for `clad`. Two settings of Chromium (chrome/browser/external_protocol/
 /// external_protocol_handler.cc, GetBlockState):
 /// - protocol_handler.allowed_origin_protocol_pairs {origin: {scheme: true}}, what "Always allow" writes. It is only read for
 ///   https and this computer's own addresses;
 /// - protocol_handler.policy.auto_launch_protocols_from_origins [{protocol, allowed_origins}], where the policy
 ///   AutoLaunchProtocolsFromOrigins arrives. It is read for plain http too, which is how Clad is served in a home network.
-fn allow_bambu_studio(all: &mut Value, clad: &[String]) -> Option<()> {
-    const SCHEME: &str = "bambustudio";
+fn allow_links(all: &mut Value, clad: &[String]) -> Option<()> {
+    // Bambu Studio: Linux only (contract 40)
+    let schemes: &[&str] = if cfg!(unix) {
+        &["bambustudio", SCHEME]
+    } else {
+        &[SCHEME]
+    };
     let handler = object(all, "protocol_handler")?;
     let pairs = object(handler, "allowed_origin_protocol_pairs")?;
     for origin in clad {
         // (a pattern without a port is no origin)
         if origin != "http://127.0.0.1" {
-            object(pairs, origin)?
-                .as_object_mut()?
-                .insert(SCHEME.into(), true.into());
+            let allowed = object(pairs, origin)?.as_object_mut()?;
+            for scheme in schemes {
+                allowed.insert((*scheme).into(), true.into());
+            }
         }
     }
     let list = object(handler, "policy")?
@@ -293,10 +341,12 @@ fn allow_bambu_studio(all: &mut Value, clad: &[String]) -> Option<()> {
         .entry("auto_launch_protocols_from_origins")
         .or_insert_with(|| json!([]))
         .as_array_mut()?;
-    let ours = json!({"protocol": SCHEME, "allowed_origins": clad});
-    match list.iter_mut().find(|e| e["protocol"] == SCHEME) {
-        Some(entry) => *entry = ours,
-        None => list.push(ours),
+    for scheme in schemes {
+        let ours = json!({"protocol": scheme, "allowed_origins": clad});
+        match list.iter_mut().find(|e| e["protocol"] == *scheme) {
+            Some(entry) => *entry = ours,
+            None => list.push(ours),
+        }
     }
     Some(())
 }
