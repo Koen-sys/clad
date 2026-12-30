@@ -5,6 +5,8 @@
   clad projects                              list projects
   clad new NAME [-d DESC]                    create a project
   clad delete PROJECT --yes                  delete a project (parts, versions, comments, chat, files). Cannot be undone
+  clad export PROJECT OUT.cladproj           the whole project as one file (all versions, assembly, comments, chat, studies)
+  clad import-project FILE.cladproj          import such a file as a new project (never overwrites one)
   clad parts PROJECT                         list the parts (slug, kind, status, work dir)
   clad group PROJECT GROUP PART...           put parts in a group of the parts tree ("" = ungroup); the user cannot regroup
   clad part new PROJECT NAME                 add an empty script part (placeholder part.py in its work dir)
@@ -706,6 +708,52 @@ def multipart(files, fields):
         out += (f'--{bd}\r\nContent-Disposition: form-data; name="file"; filename="{os.path.basename(f)}"\r\n'
                 'Content-Type: application/octet-stream\r\n\r\n').encode() + open(f, "rb").read() + b"\r\n"
     return out + f"--{bd}--\r\n".encode(), "multipart/form-data; boundary=" + bd
+
+
+def cmd_export(a):
+    part = a.out + ".part"
+    req = urllib.request.Request(URL + f"/api/projects/{a.project}/export", headers=_headers())
+    try:
+        with urllib.request.urlopen(req, timeout=600) as r, open(part, "wb") as f:
+            done = shown = 0
+            while chunk := r.read(1024 * 1024):
+                f.write(chunk)
+                done += len(chunk)
+                if sys.stderr.isatty() and done - shown >= 10 * 1024 * 1024:
+                    shown = done
+                    print(f"\r{done // (1024 * 1024)} MB", end="", file=sys.stderr, flush=True)
+        os.replace(part, a.out)
+    except urllib.error.HTTPError as e:
+        sys.exit(f"clad: export failed ({e.code}): {e.read().decode(errors='replace')[:300]}")
+    finally:
+        if os.path.exists(part):
+            os.unlink(part)
+    print(f"{a.out} ({done / 1e6:.1f} MB)")
+
+
+def cmd_import_project(a):
+    if not os.path.isfile(a.file):
+        sys.exit(f"clad: no such file {a.file}")
+    size = os.path.getsize(a.file)
+    print(f"uploading and importing {size / 1e6:.1f} MB...", file=sys.stderr)
+    with open(a.file, "rb") as f:                        # streamed: the file is never held in memory
+        req = urllib.request.Request(URL + "/api/projects/import", data=f, method="POST",
+                                     headers=_headers({"Content-Type": "application/zip", "Content-Length": str(size)}))
+        try:
+            with urllib.request.urlopen(req, timeout=1800) as r:
+                res = json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            raw = e.read().decode(errors="replace")
+            try:
+                raw = json.loads(raw).get("detail", raw)
+            except json.JSONDecodeError:
+                pass
+            sys.exit(f"clad: import failed ({e.code}): {raw}")
+        except urllib.error.URLError as e:
+            sys.exit(f"clad: import failed: {e.reason}")
+    print(f"imported {res['parts']} part(s) as project {res['project']['slug']}")
+    if res.get("library_added"):
+        print("added to the library (folder Imported): " + ", ".join(res["library_added"]))
 
 
 def cmd_import(a):
@@ -1841,6 +1889,8 @@ def main():
     sub.add_parser("projects").set_defaults(f=cmd_projects)
     s = sub.add_parser("new"); s.add_argument("name"); s.add_argument("-d", "--desc"); s.set_defaults(f=cmd_new)
     s = sub.add_parser("delete"); s.add_argument("project"); s.add_argument("--yes", action="store_true"); s.set_defaults(f=cmd_delete)
+    s = sub.add_parser("export"); s.add_argument("project"); s.add_argument("out"); s.set_defaults(f=cmd_export)
+    s = sub.add_parser("import-project"); s.add_argument("file"); s.set_defaults(f=cmd_import_project)
     s = sub.add_parser("parts"); s.add_argument("project"); s.set_defaults(f=cmd_parts)
     s = sub.add_parser("group"); s.add_argument("project"); s.add_argument("group"); s.add_argument("parts", nargs="+")
     s.set_defaults(f=cmd_group)

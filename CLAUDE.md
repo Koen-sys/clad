@@ -195,6 +195,12 @@ The kernel needs `libGL.so.1`. Until `sudo apt install libgl1` is done, it's loa
 - `clad delete PROJECT --yes` (or the "..." menu in the UI) deletes a project with all parts, versions, comments, chat and
   files. It cannot be undone. Never delete a project the user didn't ask me to delete.
 
+## Export and import of a project (contract 44: `docs/CONTRACT-44-project-export-import.md`)
+`clad export PROJECT out.cladproj` / `clad import-project file.cladproj` (always a new project). Code: `server/transfer.py`,
+tests `tests/test_project_transfer.py`. **A new table or column that belongs to a project must be added to `transfer.SPEC`**
+(a test fails otherwise); an id inside a stored JSON needs its key in `transfer.ID_KEYS` / `remap`, and new files under
+`data/projects/<pid>/` must be collected in `collect` and moved in `_write`. The designer token has no access.
+
 ## The Designer (contracts 17 and 26)
 - Every project is answered by one assistant, "the Designer": the project owner's own Claude, connected over MCP
   (`/mcp`, all projects they own) or, for **host projects** (no owner, or owned by an admin), also me through `clad wait` /

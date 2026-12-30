@@ -4,6 +4,7 @@
 .pmenu{position:fixed;z-index:60;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:4px;box-shadow:0 6px 24px #0003;min-width:160px}
 .pmenu button{display:block;width:100%;text-align:left;border:0;background:none;padding:6px 10px;border-radius:5px}
 .pmenu button:hover{background:var(--chip)}
+.pmenu a{display:block;padding:6px 10px;border-radius:5px;color:var(--fg);text-decoration:none}.pmenu a:hover{background:var(--chip)}
 .pmenu button.danger{color:var(--err);background:none;border-color:transparent}.pmenu button.danger:hover{background:color-mix(in srgb,var(--err) 14%,transparent)}
 .dangerbtn{background:var(--err)!important;color:var(--on-acc)!important;border-color:var(--err)!important}
 .dangerbtn:disabled{opacity:.4}
