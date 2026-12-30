@@ -5,6 +5,11 @@ name: desktop release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:          # dry run: builds everything and collects the sources, but does not sign or publish
+    inputs:
+      version:
+        description: version in desktop/Cargo.toml, e.g. 1.1.0
+        required: true
 permissions:
   contents: read
 env:
@@ -35,7 +40,7 @@ jobs:
           persist-credentials: false
       - name: Tag and key must fit
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || github.ref_name }}
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
           [ "$TAG" = "v$version" ] || { echo "tag $TAG does not match version $version in Cargo.toml"; exit 1; }
@@ -63,7 +68,7 @@ jobs:
       - run: pipx install uv==0.14.0
       - name: Build the bundle and the packs
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || github.ref_name }}
         run: |
           tools/build_local_bundle.sh --version "${TAG#v}" --out dist --work "$RUNNER_TEMP/build"
           [ "$("$RUNNER_TEMP/build/stage/clad-local/bin/clad-local" version)" = "${TAG#v}" ]
@@ -94,7 +99,7 @@ jobs:
           path: dist
       - name: Collect the sources
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || github.ref_name }}
         run: |
           python3 -I tools/local/sources.py --version "${TAG#v}" --archives dist --out out --work "$RUNNER_TEMP/sources"
           ls -l out
@@ -106,6 +111,7 @@ jobs:
           compression-level: 0
           if-no-files-found: error
   sign:
+    if: github.event_name == 'push'
     needs: [build, bundle, sources]
     runs-on: ubuntu-latest
     steps:
@@ -120,7 +126,7 @@ jobs:
       - name: Sign the manifest
         env:
           SIGNING_KEY: ${{ secrets.CLAD_DESKTOP_SIGNING_KEY }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || github.ref_name }}
         run: |
           umask 077
           key=$RUNNER_TEMP/key.pem
@@ -137,6 +143,7 @@ jobs:
           path: dist/clad-desktop.manifest*
           if-no-files-found: error
   publish:
+    if: github.event_name == 'push'
     needs: sign
     runs-on: ubuntu-latest
     permissions:
@@ -151,7 +158,7 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || github.ref_name }}
         run: |
           ls -l dist
           ls dist/clad-sources-*-clad.tar > /dev/null
