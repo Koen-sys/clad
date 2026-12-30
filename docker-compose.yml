@@ -46,10 +46,7 @@ services:
     # with Landlock (5.13 or newer, enabled in the kernel's LSM list) and Docker's default seccomp profile, which
     # allows the landlock_* syscalls. Otherwise builds fail with "sandbox unavailable". There is no systemd in the
     # container: a build is limited by rlimits, pids_limit and the memory limit below instead of its own cgroup.
-    deploy:
-      resources:
-        limits:
-          memory: 5g
+    mem_limit: 5g                                      # not deploy.resources: newer Compose refuses it next to pids_limit
 
   # ---- only with the profile "designer" (Portainer: stack variable COMPOSE_PROFILES=designer)
   egress-proxy:                                        # the designer's only way out: the few hosts Claude Code needs

@@ -348,9 +348,10 @@ def test_cli_leaves_other_users_projects_alone(live_server, appmod, admin):  # n
 
 # ---------------------------------------------------------------- no API use left
 def test_no_anthropic_api_left():
-    crypto = ROOT / "server/printer/store.py"       # encrypts the printer's access code (contract 29); it no longer guards API keys
+    crypto = {ROOT / "server/printer/store.py",     # encrypts the printer's access code (contract 29); it no longer guards API keys
+              ROOT / "server/local.py"}             # checks the ed25519 signature of local mode's packs (contract 41)
     for f in sorted((ROOT / "server").rglob("*.py")):
-        banned = ("anthropic",) if f == crypto else ("anthropic", "cryptography")
+        banned = ("anthropic",) if f in crypto else ("anthropic", "cryptography")
         src = f.read_text()
         assert not re.search(r"api\.anthropic\.com|console\.anthropic|x-api-key", src), f.name
         for node in ast.walk(ast.parse(src)):
