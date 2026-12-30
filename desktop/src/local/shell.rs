@@ -1,4 +1,5 @@
 //! The page the window shows until the server is ready, served on 127.0.0.1 under a random path while the launcher runs.
+//! Another start of the app asks here for a switch of server (it knows the path from a file only this user can read).
 use std::net::{Ipv4Addr, TcpListener};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -55,6 +56,8 @@ struct State {
     rev: u64,
     view: View,
     choice: Option<Choice>,
+    /// another start of the app asked for the chooser
+    switch: bool,
     /// the page has been told where to go, or to close
     delivered: bool,
     /// since the current page was expected
@@ -87,6 +90,7 @@ impl Shell {
                 rev: 1,
                 view,
                 choice: None,
+                switch: false,
                 delivered: false,
                 since: Instant::now(),
                 polled: None,
@@ -134,6 +138,11 @@ impl Shell {
             .wait_timeout_while(s, for_at_most, |s| s.choice.is_none())
             .unwrap();
         s.choice.take()
+    }
+
+    /// Was a switch asked for since the last time?
+    pub fn take_switch(&self) -> bool {
+        std::mem::take(&mut self.inner.state.lock().unwrap().switch)
     }
 
     pub fn delivered(&self) -> bool {
@@ -191,11 +200,12 @@ fn route(inner: &Inner, method: &str, target: &str, host: &[String], origin: &[S
             s.delivered |= matches!(s.view, View::Go(_) | View::Close);
             ("200 OK", "application/json", body.to_string().into())
         }
-        ("POST", "local" | "web" | "retry") => {
+        ("POST", "local" | "web" | "retry" | "switch") => {
             if origin != [format!("http://{}", inner.host)] {
                 return refuse("403 Forbidden");
             }
             let mut s = inner.state.lock().unwrap();
+            s.switch |= what == "switch";
             s.choice = match (what, &s.view) {
                 ("local", View::Choose) => Some(Choice::Local),
                 ("web", View::Choose) => Some(Choice::Web),

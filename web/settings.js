@@ -1,12 +1,23 @@
 // Settings page: name, connecting the Designer (your own Claude), the printer (printer.js, admins), password.
 const A = window.CladAccount, { jfetch, esc } = A;
 
+// From 1.1.1 the desktop app handles clad-desktop://switch-server (its own Local / Web question).
+function canSwitch() {
+  if (!document.documentElement.classList.contains('app')) return false;
+  let v;
+  try { v = localStorage.getItem('clad.appv'); } catch { return false; }
+  const [major = 0, minor = 0, patch = 0] = (v || '').split('.').map(Number);
+  return (major - 1 || minor - 1 || patch - 1) >= 0;
+}
+
 A.pages.settings = async root => {
   const u = A.user;
   root.innerHTML = `<h1>Settings</h1>
   <section class="acct-card"><h3>Profile</h3>
     <form id="s-name" class="acct-row"><input name="name" value="${esc(u.name)}" maxlength="80" aria-label="Name"><button>Save name</button></form>
     <div class="mute">${esc(u.email)}${u.is_admin ? ' · admin' : ''}</div></section>
+  ${canSwitch() ? `<section class="acct-card" id="s-server"><h3>Server</h3>
+    <div class="acct-row acct-server"><span>${A.cfg.local ? 'This PC' : esc(location.host)}</span><button type="button" id="s-switch">Switch</button></div></section>` : ''}
   <section class="acct-card" id="s-own"><h3>Connect the Designer</h3>
     <p class="mute">The Designer is your own Claude, on your own Claude plan (Claude Code or claude.ai). It works on all your projects. You sign in to Clad in the browser; Clad never sees your Claude login.</p>
     ${u.is_admin ? '<p class="mute">As an admin you can also use Claude Code on this server: ask it to watch Clad (it runs <code>clad wait</code>). It handles the projects of admins and those without an owner.</p>' : ''}
@@ -21,6 +32,7 @@ A.pages.settings = async root => {
   <p class="mute"><a href="https://github.com/Koen-sys/clad" target="_blank" rel="noopener">AGPL-3.0 · source</a></p>`;
   const $ = s => root.querySelector(s);
   loadMcp($);
+  $('#s-switch')?.addEventListener('click', () => { location.href = 'clad-desktop://switch-server'; });
   if (u.is_admin) import('./printer.js').then(m => m.card($('#s-printer')));
 
   $('#s-name').onsubmit = async e => {

@@ -652,6 +652,55 @@ fn a_download_installs_itself_opens_and_is_removed_again() {
 
 #[cfg(unix)]
 #[test]
+fn the_link_scheme_is_registered_and_taken_back() {
+    let user = User::new("scheme");
+    let calls = user.root.join("xdg.log");
+    write_program(
+        &user.root.join("bin/xdg-mime"),
+        format!("#!/bin/sh\necho \"$*\" >> \"{}\"\n", calls.display()).as_bytes(),
+    );
+    user.install("1.0.0");
+    let apps = user.home().join(".local/share/applications");
+    let handler = apps.join("clad-desktop-url.desktop");
+    let entry = std::fs::read_to_string(&handler).unwrap();
+    let exe = user.installed().to_str().unwrap().replace('%', "%%");
+    assert!(entry.contains(&format!("\nExec=\"{exe}\" --open-url %u\n")), "{entry}");
+    assert!(entry.contains("\nNoDisplay=true\n"), "{entry}");
+    assert!(entry.contains("\nMimeType=x-scheme-handler/clad-desktop;\n"), "{entry}");
+    let called = std::fs::read_to_string(&calls).unwrap();
+    assert_eq!(
+        called,
+        "default clad-desktop-url.desktop x-scheme-handler/clad-desktop\n"
+    );
+
+    // an update only replaces the program: the next start registers it, and only when something is missing
+    std::fs::remove_file(&handler).unwrap();
+    assert!(run(&mut user.command(&user.installed())).status.success());
+    assert_eq!(std::fs::read_to_string(&handler).unwrap(), entry);
+    assert!(run(&mut user.command(&user.installed())).status.success());
+    assert_eq!(std::fs::read_to_string(&calls).unwrap().lines().count(), 2);
+    // the connect page tells Clad which version of the app this is
+    let page = std::fs::read_to_string(user.base().join("connect.html")).unwrap();
+    assert!(page.contains("const APPV = '1.0.0';"));
+
+    let config = user.home().join(".config");
+    std::fs::create_dir_all(&config).unwrap();
+    let list = config.join("mimeapps.list");
+    std::fs::write(
+        &list,
+        "[Default Applications]\ntext/html=a.desktop\nx-scheme-handler/clad-desktop=clad-desktop-url.desktop\n",
+    )
+    .unwrap();
+    assert!(run(user.command(&user.installed()).arg("--uninstall")).status.success());
+    assert!(!handler.exists());
+    assert_eq!(
+        std::fs::read_to_string(&list).unwrap(),
+        "[Default Applications]\ntext/html=a.desktop\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn without_a_browser_nothing_is_changed() {
     let user = User::new("nobrowser");
     let out = run(user.command(std::path::Path::new(BIN)).arg("--install"));
@@ -744,7 +793,9 @@ fn the_desktop_file_follows_the_browser() {
     let apps = user.home().join(".local/share/applications");
     let names = || -> Vec<String> {
         let entries = std::fs::read_dir(&apps).unwrap();
-        entries.map(|e| e.unwrap().file_name().into_string().unwrap()).collect()
+        let names = entries.map(|e| e.unwrap().file_name().into_string().unwrap());
+        // (the hidden one for clad-desktop: links: see the_link_scheme_is_registered_and_taken_back)
+        names.filter(|n| n != "clad-desktop-url.desktop").collect()
     };
     let data = user.home().join(".var/app/com.brave.Browser/data/clad-desktop");
     let id = format!(

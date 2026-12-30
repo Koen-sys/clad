@@ -77,8 +77,9 @@ impl Browser {
             url.push_str("#change");
         }
         let system = self.system_frame();
-        crate::prefs::apply(&dir.join("profile"), system);
-        self.show(&url, "profile", system, &["--start-maximized"]).map(drop)
+        crate::prefs::apply(&dir.join(crate::prefs::WEB), system);
+        self.show(&url, crate::prefs::WEB, system, &["--start-maximized"])
+            .map(drop)
     }
 
     /// A window of local mode, with a profile of its own, so that the caller can tell when it is closed. It starts on the
@@ -206,8 +207,12 @@ impl Browser {
 /// The connect page in `dir`, written again when an update brought a new one.
 fn write_page(dir: &Path) -> Result<PathBuf, String> {
     let page = dir.join("connect.html");
-    if std::fs::read(&page).ok().as_deref() != Some(PAGE.as_bytes()) {
-        std::fs::write(&page, PAGE).map_err(|e| format!("Cannot write {}: {e}", page.display()))?;
+    let text = PAGE.replace(
+        "const APPV = '';",
+        &format!("const APPV = '{}';", crate::version::own()),
+    );
+    if std::fs::read(&page).ok().as_deref() != Some(text.as_bytes()) {
+        std::fs::write(&page, text).map_err(|e| format!("Cannot write {}: {e}", page.display()))?;
     }
     Ok(page)
 }

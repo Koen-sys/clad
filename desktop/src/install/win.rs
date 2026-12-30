@@ -12,7 +12,7 @@ use windows::Win32::UI::Shell::{
 use windows::core::{GUID, HSTRING, Interface};
 
 use crate::browser::Browser;
-use crate::{paths, version};
+use crate::{SCHEME, paths, version};
 
 const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\CladDesktop";
 
@@ -75,20 +75,43 @@ fn target(file: &Path) -> windows::core::Result<PathBuf> {
     Ok(PathBuf::from(String::from_utf16_lossy(&buf[..len])))
 }
 
-fn set_value(name: &str, value: &str) {
+/// (key under HKCU, value name, value) of the clad-desktop: scheme; "" is the key's default value.
+fn scheme_values(exe: &Path) -> [(String, &'static str, String); 3] {
+    let key = format!(r"Software\Classes\{SCHEME}");
+    [
+        (key.clone(), "", "URL:Clad".into()),
+        (key.clone(), "URL Protocol", String::new()),
+        (
+            format!(r"{key}\shell\open\command"),
+            "",
+            format!("\"{}\" --open-url \"%1\"", exe.display()),
+        ),
+    ]
+}
+
+fn set_value(key: &str, name: &str, value: &str) {
     let data = HSTRING::from(value);
     let bytes = (data.len() as u32 + 1) * 2;
     // SAFETY: the data pointer and size describe the zero terminated string
     let _ = unsafe {
         RegSetKeyValueW(
             HKEY_CURRENT_USER,
-            &HSTRING::from(UNINSTALL_KEY),
+            &HSTRING::from(key),
             &HSTRING::from(name),
             REG_SZ.0,
             Some(data.as_ptr().cast()),
             bytes,
         )
     };
+}
+
+/// At a start: an update only replaces the program, so an earlier version's install has no scheme yet.
+pub fn register_scheme(exe: &Path) {
+    if paths::test_env("CLAD_DESKTOP_TEST_HOME").is_none() {
+        for (key, name, value) in scheme_values(exe) {
+            set_value(&key, name, &value);
+        }
+    }
 }
 
 pub fn shortcuts(_: &Browser, exe: &Path, icon: &Path) -> Result<(), String> {
@@ -99,11 +122,20 @@ pub fn shortcuts(_: &Browser, exe: &Path, icon: &Path) -> Result<(), String> {
         save(&file, exe, args, icon).map_err(|e| format!("Cannot make the shortcut {}: {e}", file.display()))?;
     }
     if paths::test_env("CLAD_DESKTOP_TEST_HOME").is_none() {
-        set_value("DisplayName", "Clad");
-        set_value("DisplayVersion", &version::own());
-        set_value("DisplayIcon", &icon.display().to_string());
-        set_value("InstallLocation", &exe.parent().unwrap_or(exe).display().to_string());
-        set_value("UninstallString", &format!("\"{}\" --uninstall", exe.display()));
+        set_value(UNINSTALL_KEY, "DisplayName", "Clad");
+        set_value(UNINSTALL_KEY, "DisplayVersion", &version::own());
+        set_value(UNINSTALL_KEY, "DisplayIcon", &icon.display().to_string());
+        set_value(
+            UNINSTALL_KEY,
+            "InstallLocation",
+            &exe.parent().unwrap_or(exe).display().to_string(),
+        );
+        set_value(
+            UNINSTALL_KEY,
+            "UninstallString",
+            &format!("\"{}\" --uninstall", exe.display()),
+        );
+        register_scheme(exe);
     }
     Ok(())
 }
@@ -125,6 +157,22 @@ pub fn remove_shortcuts(exe: &Path) -> Result<(), String> {
     if paths::test_env("CLAD_DESKTOP_TEST_HOME").is_none() {
         // SAFETY: deletes our own key only
         let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(UNINSTALL_KEY)) };
+        let class = HSTRING::from(format!(r"Software\Classes\{SCHEME}"));
+        // SAFETY: as above
+        let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, &class) };
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_scheme_runs_open_url() {
+        let values = scheme_values(Path::new(r"C:\a b\clad-desktop.exe"));
+        assert_eq!(values[1].1, "URL Protocol");
+        assert_eq!(values[2].0, r"Software\Classes\clad-desktop\shell\open\command");
+        assert_eq!(values[2].2, r#""C:\a b\clad-desktop.exe" --open-url "%1""#);
+    }
 }

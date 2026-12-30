@@ -271,6 +271,7 @@ fn local_is_chosen_downloaded_started_and_stopped_with_the_window() {
     assert_eq!(page.post("local"), 204);
     let go = page.until("go");
     assert!(go.contains("http://127.0.0.1:4567/login/once?t=key"), "{go}");
+    assert!(go.contains("#appv=1.2.0\""), "{go}");
     assert!(
         page.get("state?seen=0").1.contains("\"state\":\"gone\""),
         "the login link is told once"
@@ -287,12 +288,13 @@ fn local_is_chosen_downloaded_started_and_stopped_with_the_window() {
     );
     assert_eq!(served.trim(), want);
     assert_eq!(s.data().metadata().unwrap().permissions().mode() & 0o777, 0o700);
-    // the window's profile: Bambu Studio opens from this computer's server without a question, and nothing else
+    // the window's profile: Bambu Studio and the app's own link open from this computer's server without a question
     let preferences = read(s.user.base().join("local-profile/Default/Preferences"));
     assert_eq!(
         preferences["protocol_handler"],
         serde_json::json!({"allowed_origin_protocol_pairs": {}, "policy": {"auto_launch_protocols_from_origins":
-            [{"protocol": "bambustudio", "allowed_origins": ["http://127.0.0.1"]}]}})
+            [{"protocol": "bambustudio", "allowed_origins": ["http://127.0.0.1"]},
+             {"protocol": "clad-desktop", "allowed_origins": ["http://127.0.0.1"]}]}})
     );
     let state = read(s.user.base().join("local-profile/Local State"));
     assert_eq!(state["background_mode"]["enabled"], false);
@@ -469,7 +471,7 @@ fn a_second_start_opens_a_window_on_the_running_server() {
     let mut second = s.start(&[]);
     let line = second.browser(&s.user);
     assert!(
-        line.contains("connect.html#go=http://127.0.0.1:4567/ ") && line.contains("/local-profile "),
+        line.contains("connect.html#go=http://127.0.0.1:4567/#appv=1.2.0 ") && line.contains("/local-profile "),
         "{line}"
     );
     second.ends();
@@ -530,6 +532,131 @@ fn ending_the_launcher_stops_the_server() {
         std::thread::sleep(Duration::from_millis(200));
         std::fs::write(s.user.root.join("window"), "").unwrap();
     }
+}
+
+const SWITCH: &str = "clad-desktop://switch-server";
+
+/// What the desktop does with the link of the Settings page.
+fn open_url(s: &Setup, url: &str) {
+    let out = run(s.user.command(&s.user.installed()).args(["--open-url", url]));
+    assert!(out.status.success(), "{}", text(&out));
+}
+
+#[test]
+fn only_the_exact_link_does_anything() {
+    let s = setup("open-url", "1.2.0");
+    std::fs::write(s.user.base().join("mode"), "web").unwrap();
+    for url in [
+        "clad-desktop://switch-server/",
+        "clad-desktop://switch-server?x=1",
+        "clad-desktop://switch-server#x",
+        "CLAD-DESKTOP://switch-server",
+        "clad-desktop://uninstall",
+        "--uninstall",
+        "",
+    ] {
+        open_url(&s, url);
+    }
+    for args in [&["--open-url"] as &[&str], &["--open-url", SWITCH, "more"] as &[&str]] {
+        assert!(run(s.user.command(&s.user.installed()).args(args)).status.success());
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(s.user.starts(), "");
+    assert!(s.user.installed().exists());
+}
+
+#[test]
+fn a_switch_stops_the_running_server_once_and_asks() {
+    let s = setup("switch", "1.2.0");
+    std::fs::write(s.user.base().join("mode"), "local").unwrap();
+    let mut app = s.start(&[]);
+    app.page(&s.user).until("go");
+    let pid = s.pid();
+    let control = s.user.base().join("local-control");
+    assert_eq!(control.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    // the button: the launcher that runs does it, this start only tells it
+    open_url(&s, SWITCH);
+    let page = app.page(&s.user);
+    page.until("choose");
+    assert!(!alive(&pid));
+    assert_eq!(s.served().matches("stopped").count(), 1, "{}", s.served());
+    // Local again: the server is started anew
+    assert_eq!(page.post("local"), 204);
+    page.until("go");
+    let pid = s.pid();
+    assert!(alive(&pid));
+    // the menu's "Switch server" goes the same way
+    let out = run(s.user.command(&s.user.installed()).arg("--switch-server"));
+    assert!(out.status.success(), "{}", text(&out));
+    let page = app.page(&s.user);
+    page.until("choose");
+    assert_eq!(page.post("web"), 204);
+    let line = app.browser(&s.user);
+    assert!(
+        line.contains("/profile ") && line.split(' ').next().unwrap().ends_with("connect.html"),
+        "{line}"
+    );
+    page.until("close");
+    app.ends();
+    assert!(!alive(&pid));
+    let served = s.served();
+    assert_eq!(served.matches("serve --data").count(), 2, "{served}");
+    assert_eq!(served.matches("stopped").count(), 2, "{served}");
+    assert_eq!(std::fs::read_to_string(s.user.base().join("mode")).unwrap(), "web");
+    assert!(!control.exists());
+}
+
+#[test]
+fn a_switch_from_a_web_window_replaces_it_after_the_choice() {
+    let s = setup("switch-web", "1.2.0");
+    std::fs::write(s.user.base().join("mode"), "web").unwrap();
+    // the open window, as its browser appears to the system
+    let profile = s.user.base().join("profile");
+    let mut window = Command::new("/bin/sh")
+        .args(["-c", "read line", "sh"])
+        .arg(format!("--user-data-dir={}", profile.display()))
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // closing the question changes nothing
+    let mut app = s.start(&["--open-url", SWITCH]);
+    app.page(&s.user).until("choose");
+    // a second click while it is open does nothing
+    open_url(&s, SWITCH);
+    assert_eq!(s.user.starts().lines().count(), 1, "{}", s.user.starts());
+    s.close_window();
+    app.ends();
+    assert!(window.try_wait().unwrap().is_none(), "the window was closed");
+
+    std::fs::write(s.user.root.join("window"), "").unwrap();
+    let mut app = s.start(&["--open-url", SWITCH]);
+    let page = app.page(&s.user);
+    page.until("choose");
+    assert_eq!(page.post("web"), 204);
+    let line = app.browser(&s.user);
+    assert!(
+        line.split(' ').next().unwrap().ends_with("connect.html#change"),
+        "{line}"
+    );
+    assert!(
+        wait_for_exit(&mut window),
+        "the old window stayed open next to the new one"
+    );
+    page.until("close");
+    app.ends();
+    assert!(s.served().is_empty());
+}
+
+fn wait_for_exit(child: &mut Child) -> bool {
+    let start = Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if start.elapsed() > Duration::from_secs(10) {
+            let _ = child.kill();
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    true
 }
 
 #[test]
@@ -596,13 +723,14 @@ fn bambu_studio_is_allowed_for_the_servers_visited() {
     ];
     let mut pairs = serde_json::json!({"https://other.example": {"mailto": true}});
     for origin in origins {
-        pairs[origin] = serde_json::json!({"bambustudio": true});
+        pairs[origin] = serde_json::json!({"bambustudio": true, "clad-desktop": true});
     }
     assert_eq!(handler["allowed_origin_protocol_pairs"], pairs);
     assert_eq!(
         handler["policy"]["auto_launch_protocols_from_origins"],
         serde_json::json!([{"protocol": "zoom", "allowed_origins": ["x"]},
-            {"protocol": "bambustudio", "allowed_origins": origins}])
+            {"protocol": "bambustudio", "allowed_origins": origins},
+            {"protocol": "clad-desktop", "allowed_origins": origins}])
     );
 }
 

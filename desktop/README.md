@@ -23,8 +23,9 @@ address and login.
 
 ## Local or Web (Linux x86_64)
 
-The first start asks: **Local** or **Web**. The choice is remembered; to change it, right-click the Clad icon > Switch server
-(or `clad-desktop --switch-server`).
+The first start asks: **Local** or **Web**. The choice is remembered; to change it, open **Settings** in the Clad window and
+press **Switch** in the "Server" row (or right-click the Clad icon > Switch server, or `clad-desktop --switch-server`).
+Clad asks again, and the window reopens on what you choose.
 
 - **Web** connects to a computer that runs Clad, as described below.
 - **Local** runs Clad on this computer. The first time, the app downloads it from its own release (a few hundred MB, checked
@@ -38,6 +39,13 @@ and for the Clad servers you have connected to. For a server added today, it app
 Your normal browser is unchanged.
 
 Windows has no Local mode yet: it connects to a server.
+
+The "Server" row is there when the app is 1.1.1 or newer and the Clad server is new enough to show it. On Windows,
+**Switch** opens the address page in a new window (close the old one yourself).
+
+The button opens the link `clad-desktop://switch-server`, which the app registers for your user (Linux: the hidden
+`clad-desktop-url.desktop`; Windows: `HKCU\Software\Classes\clad-desktop`). It is the only link the app answers to. For a
+server you connected to today, the browser may ask once whether to open Clad.
 
 ## Use (Web)
 
@@ -102,6 +110,7 @@ goes as well (in a terminal you are asked), your local projects stay unless you 
 ## Commands
 
 `clad-desktop [--change-address | --switch-server | --install | --uninstall | --check-update | --version]`; without one it opens Clad.
+(`--open-url <link>` is what the system runs for a `clad-desktop:` link.)
 
 ## For developers
 

@@ -23,6 +23,12 @@ mod version;
 const USAGE: &str =
     "usage: clad-desktop [--change-address | --switch-server | --install | --uninstall | --check-update | --version]";
 
+/// The one link the app answers to: the "Switch" button of the Settings page. Anything on any web page could try the
+/// scheme, so nothing else does anything.
+const SWITCH_URL: &str = "clad-desktop://switch-server";
+/// The scheme of SWITCH_URL, as it is registered and allowed.
+pub const SCHEME: &str = "clad-desktop";
+
 fn main() {
     ui::attach_console();
     let args: Vec<String> = std::env::args_os()
@@ -33,6 +39,16 @@ fn main() {
         [] => open(Start::Normal),
         ["--change-address"] => open(Start::ChangeAddress),
         ["--switch-server"] => open(Start::SwitchServer),
+        ["--open-url", url] if url == SWITCH_URL => {
+            // it may be a child of the window's browser, which is closed for the switch
+            #[cfg(unix)]
+            // SAFETY: no arguments; it fails harmlessly for a process group's leader
+            unsafe {
+                libc::setsid();
+            }
+            open(Start::SwitchServer)
+        }
+        ["--open-url", ..] => Ok(()),
         ["--install"] => install::install().map(|b| ui::info(&format!("Clad is installed (browser: {}).", b.program))),
         ["--uninstall"] => install::uninstall().map(|m| ui::info(&m)),
         ["--check-update"] => update::check_now().map(|m| ui::info(&m)),
@@ -67,6 +83,10 @@ fn open(how: Start) -> Result<(), String> {
     #[cfg(unix)]
     if installed {
         install::refresh_shortcut(&browser);
+    }
+    #[cfg(windows)]
+    if installed && let Ok(exe) = paths::installed_exe() {
+        install::register_scheme(&exe);
     }
     // local mode (a Clad of this computer's own) is for Linux on x86_64 only; elsewhere there is nothing to choose
     #[cfg(target_os = "linux")]
