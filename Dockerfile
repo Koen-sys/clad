@@ -15,14 +15,16 @@ RUN python -c "import sys; sys.path.insert(0, '/src'); import conda; from pathli
     && /opt/ccx/bin/ccx -v | head -n 3 && rm -rf /tmp/conda /opt/conda-info
 
 FROM python:3.13-slim-trixie
-# libgl1: required by the OpenCascade kernel (build123d) even without a display; libseccomp2: build sandbox (seccomp); the X/GL libs: the gmsh wheel
-RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglu1-mesa libgomp1 libseccomp2 \
+# libgl1: required by the OpenCascade kernel (build123d) even without a display; libseccomp2: build sandbox (seccomp); the X/GL libs: the gmsh wheel;
+# libatomic1: pyluxcore (renders and video)
+RUN apt-get update && apt-get install -y --no-install-recommends libgl1 libglu1-mesa libgomp1 libatomic1 libseccomp2 \
     fontconfig libxinerama1 libxcursor1 libxft2 libxfixes3 libxrender1 libfontconfig1 libopengl0 \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY requirements.txt requirements-render.txt ./
 # pyluxcore (renders) without its unused CUDA helper package; imageio-ffmpeg (MP4 clips) brings its own ffmpeg program
-RUN pip install --no-cache-dir -r requirements.txt && pip install --no-cache-dir --no-deps -r requirements-render.txt
+RUN pip install --no-cache-dir -r requirements.txt && pip install --no-cache-dir --no-deps -r requirements-render.txt \
+    && python -c "import pyluxcore"    # fails the build when a system library of the renderer is missing
 COPY --from=slicer /slicer ./slicer
 COPY --from=ccx /opt/ccx /opt/ccx
 COPY LICENSE ./LICENSES/clad.txt
