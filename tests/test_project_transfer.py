@@ -182,7 +182,7 @@ class Fresh:
             except OSError:
                 time.sleep(0.2)
         self.cl = httpx.Client(base_url=self.url, timeout=300)
-        ok(self.cl.post("/api/auth/signup", json={"email": "new@example.com", "name": "New", "password": "another pass 1"}))
+        ok(self.cl.post("/api/auth/signup", json={"name": "New", "password": "another pass 1"}))
 
     def db(self):
         con = sqlite3.connect(self.data / "clad.db")

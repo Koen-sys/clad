@@ -117,7 +117,7 @@ with sync_playwright() as p:
         (("base", [0, 0, 0]), ("arm", [0, 0, 20]), ("pin", [30, 0, 0]), ("pin", [-30, 0, 0]))], "PUT")
     api(f"/api/projects/{rig}/groups", {"groups": {"Frame": ["base", "arm"], "Drive": ["pin"]}})
     api(f"/api/projects/{rig}/parts/arm/comments", {"version_id": part(rig, "arm")["latest"]["id"], "text": "longer", "selections": []})
-    signup = ctx.request.post(f"{BASE}/api/auth/signup", data={"email": "home@example.com", "name": "Home", "password": "test-only-password"})
+    signup = ctx.request.post(f"{BASE}/api/auth/signup", data={"name": "Home", "password": "test-only-password"})
     assert signup.ok, signup.text()
     step = api(f"/api/projects/{rig}/parts/pin/files/part.step")
     lib = ctx.request.post(f"{BASE}/api/library", multipart={"name": "Test ring", "file": {"name": "ring.step", "mimeType": "application/step", "buffer": step}})
@@ -549,7 +549,7 @@ with sync_playwright() as p:
     two = b.new_context(viewport={"width": 1440, "height": 900})
     u = two.new_page()
     watch(u)
-    assert two.request.post(f"{BASE}/api/auth/signup", data={"email": "two@example.com", "name": "Two", "password": "test-only-password"}).ok
+    assert two.request.post(f"{BASE}/api/auth/signup", data={"name": "Two", "password": "test-only-password"}).ok
     u.goto(BASE)
     u.wait_for_selector(".hempty")
     check("sees none of it", "No projects yet" in u.inner_text(".hempty") and u.locator("#projlist a").count() == 0)

@@ -356,10 +356,12 @@ list each in `clad-desktop.manifest` (`file <name> <size> <sha256>`) before it i
 | `CLAD_SECURE_COOKIES` | unset | `1` adds `Secure` to the session cookie (use behind HTTPS) |
 
 ## Accounts and login
-- **Accounts:** sign up and log in on the web page (`#/signup`, `#/login`). The first account is the admin and takes over
+- **Accounts:** sign up and log in on the web page (`#/signup`, `#/login`) with a name and a password; no email. A name is
+  3 to 40 letters, digits, spaces or `-_.` and unique regardless of case. Accounts from older versions log in with their name
+  or their email address; if two had the same name, the newer one got `-2` (printed in the log). The first account is the admin and takes over
   the projects that existed before accounts. Users see only their own projects
   (other people's projects answer 404 everywhere); admins see all. Passwords use scrypt; sessions are random tokens in an
-  HttpOnly cookie, stored only as SHA-256 hashes, valid 30 days (sliding). Login is limited to 10 failures per email and per
+  HttpOnly cookie, stored only as SHA-256 hashes, valid 30 days (sliding). Login is limited to 10 failures per name and per
   IP per 15 minutes.
 - **New project:** import a STEP file, or describe the part (a prompt plus up to 6 PNG/JPEG/WebP/GIF pictures of 5 MB
   each, by drop, paste or picker). The prompt and pictures become the first chat message, which the Designer picks up

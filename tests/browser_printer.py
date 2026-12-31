@@ -85,11 +85,11 @@ try:
             pg.evaluate("([u, b]) => fetch(u, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(b)})", [url, body])
 
         admin = page()
-        post(admin, "/api/auth/signup", {"email": "admin@example.com", "name": "Ada", "password": "correct horse"})
+        post(admin, "/api/auth/signup", {"name": "Ada", "password": "correct horse"})
 
         def settings(pg):
+            pg.goto("about:blank")          # a full load: a hash change alone does not know of the login just made
             pg.goto(f"{BASE}/#/settings")
-            pg.reload()
             pg.wait_for_selector("#pr-form")
 
         def card(pg, name, full=False):
@@ -229,7 +229,7 @@ try:
 
         # ---- a user who is no admin
         bob = page()
-        post(bob, "/api/auth/signup", {"email": "bob@example.com", "name": "Bob", "password": "another pass 1"})
+        post(bob, "/api/auth/signup", {"name": "Bob", "password": "another pass 1"})
         post(bob, "/api/projects", {"name": "Bobs"})
         calls.clear()
         bob.goto(f"{BASE}/#/settings")

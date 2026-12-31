@@ -384,7 +384,7 @@ def authorize_page(request: Request):
              else "a program running on the computer this browser is on")
     body = f"""<p><b class="consent-name">{e(client['name'])}</b> wants to connect to your Clad account.</p>
 <p class="mute">The name is what the app says about itself; Clad can't verify it. Continue only if you just started this sign-in yourself.</p>
-<p class="mute">Signed in as {e(principal['user']['email'])}.</p>
+<p class="mute">Signed in as {e(principal['user']['name'])}.</p>
 <p>It will be able to:</p>
 <ul><li>read and change your projects: parts, assemblies and simulations, and create projects</li>
 <li>read your messages and comments, including their pictures</li>

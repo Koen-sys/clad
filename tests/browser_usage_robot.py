@@ -494,11 +494,11 @@ try:
 
         # ---- not a host project, and a user who is no admin: hidden, no polling
         write(10, 19)
-        api("/api/auth/signup", {"email": "admin@example.com", "name": "Ada", "password": "correct horse"})
+        api("/api/auth/signup", {"name": "Ada", "password": "correct horse"})
         pg = page()
         pg.goto(BASE)
         pg.evaluate("""async () => { const post = (u, b) => fetch(u, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(b)});
-            await post('/api/auth/signup', {email: 'bob@example.com', name: 'Bob', password: 'another pass 1'});
+            await post('/api/auth/signup', {name: 'Bob', password: 'another pass 1'});
             await post('/api/projects', {name: 'Bobs'}); }""")
         calls.clear()
         pg.goto(f"{BASE}/#/bobs")
@@ -511,7 +511,7 @@ try:
         pg = page()
         pg.goto(BASE)
         pg.evaluate("""() => fetch('/api/auth/login', {method: 'POST', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({email: 'admin@example.com', password: 'correct horse'})})""")
+            body: JSON.stringify({name: 'Ada', password: 'correct horse'})})""")
         calls.clear()
         pg.goto(f"{BASE}/#/bobs")
         pg.reload()

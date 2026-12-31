@@ -3,6 +3,7 @@
 // HTML strings and morphed into the live DOM, so a poll only touches what changed: focus, scroll, typed text, open
 // menus and pictures stay. Project rows stay `a.card.proj` with a `.pmore` button: deleteproject.js hangs its menu on those.
 import { icon } from './icons.js';
+import { statusRobot } from './robotstatus.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -22,9 +23,16 @@ const home = $('#home'), body = $('.hbody', home), list = $('#projlist'), main =
 const narrow = matchMedia('(max-width:899px)');
 const H = {
   ps: null, sel: local.get('clad.home.sel', null), q: '', filter: 'all', picked: new Set(), anchor: null, edit: null,
-  detail: false, scroll: 0, seq: 0, busy: false, mcp: null, mcpAt: 0, rendering: false,
+  detail: false, scroll: 0, seq: 0, busy: false, mcp: null, mcpAt: 0, rendering: false, pose: '',
 };
 $('.hsearch', home).insertAdjacentHTML('afterbegin', icon('search'));
+
+// The page has no header of its own (style.css): the account menu sits at the end of its bar, and goes back after it.
+const menuEl = $('#usermenu');
+const placeMenu = () => (home.hidden ? $('#top').insertBefore(menuEl, $('#pill')) : $('.hbar', home).append(menuEl));
+const drawRobot = () => statusRobot($('#hrobot'), home.hidden ? '' : H.pose);    // nothing is kept or animated elsewhere
+new MutationObserver(() => { placeMenu(); drawRobot(); }).observe(home, { attributeFilter: ['hidden'] });
+placeMenu();
 
 // ---------------------------------------------------------------- data
 const project = slug => H.ps?.find(p => p.slug === slug);
@@ -543,6 +551,8 @@ async function presence(pr) {
   } else if (H.mcp) { st = 'on'; text = 'Designer connected'; more = 'Through your Claude app'; extra = ''; }
   else if (seen) { st = 'idle'; text = 'Designer idle'; more = `Last seen ${seen}`; extra = ''; }
   el.className = `hstatus ${st}`;
+  H.pose = st !== 'on' ? 'dead' : pr?.busy || (pr?.activity && !pr.waiting) ? 'work' : 'sun';
+  drawRobot();
   patch(el, `<i></i><span>${text}${extra}</span>`);
   el.title = more;
 }

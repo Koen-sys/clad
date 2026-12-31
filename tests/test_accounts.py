@@ -1,5 +1,6 @@
 import os
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
@@ -71,7 +72,7 @@ def test_cross_origin_post_refused(admin):
 # 2 -------------------------------------------------------------------------------- sessions
 def test_cookie_flags_and_hashed_tokens(appmod, admin):
     cl = TestClient(appmod.app)
-    r = cl.post("/api/auth/login", json={"email": "ADMIN@example.com", "password": "correct horse"})
+    r = cl.post("/api/auth/login", json={"name": "  ADA ", "password": "correct horse"})
     assert r.status_code == 200
     sc = r.headers["set-cookie"].lower()
     assert "httponly" in sc and "samesite=lax" in sc and "clad_session=" in sc
@@ -80,19 +81,19 @@ def test_cookie_flags_and_hashed_tokens(appmod, admin):
     con = sqlite3.connect(appmod.DB_PATH)
     hashes = [x[0] for x in con.execute("SELECT token_hash FROM sessions")]
     assert token not in hashes and len(hashes[0]) == 64
-    stored = con.execute("SELECT pw_hash FROM users WHERE email='admin@example.com'").fetchone()[0]
+    stored = con.execute("SELECT pw_hash FROM users WHERE name='Ada'").fetchone()[0]
     assert stored.startswith("scrypt$16384$8$1$") and "correct horse" not in stored
 
 
 def test_secure_cookie_flag(appmod, admin, monkeypatch):
     monkeypatch.setenv("CLAD_SECURE_COOKIES", "1")
-    r = TestClient(appmod.app).post("/api/auth/login", json={"email": "admin@example.com", "password": "correct horse"})
+    r = TestClient(appmod.app).post("/api/auth/login", json={"name": "Ada", "password": "correct horse"})
     assert "secure" in r.headers["set-cookie"].lower()
 
 
 def test_logout_invalidates_session(appmod, admin):
     cl = TestClient(appmod.app)
-    cl.post("/api/auth/login", json={"email": "admin@example.com", "password": "correct horse"})
+    cl.post("/api/auth/login", json={"name": "Ada", "password": "correct horse"})
     token = cl.cookies.get("clad_session")
     assert cl.get("/api/auth/me").status_code == 200
     assert cl.post("/api/auth/logout").status_code == 200
@@ -103,47 +104,94 @@ def test_logout_invalidates_session(appmod, admin):
 
 
 def test_password_change(appmod, admin):
-    u = new_user(appmod, "pw@example.com", "old password 1")
+    u = new_user(appmod, "pwuser@example.com", "old password 1")
     other = TestClient(appmod.app)
-    other.post("/api/auth/login", json={"email": "pw@example.com", "password": "old password 1"})
+    other.post("/api/auth/login", json={"name": "pwuser", "password": "old password 1"})
     assert u.post("/api/me/password", json={"old": "wrong", "new": "new password 1"}).status_code == 400
     assert u.post("/api/me/password", json={"old": "old password 1", "new": "short"}).status_code == 400
     assert u.post("/api/me/password", json={"old": "old password 1", "new": "new password 1"}).status_code == 200
     assert u.get("/api/auth/me").status_code == 200                      # this session stays
     assert other.get("/api/auth/me").status_code == 401                  # others are logged out
     fresh = TestClient(appmod.app)
-    assert fresh.post("/api/auth/login", json={"email": "pw@example.com", "password": "old password 1"}).status_code == 401
-    assert fresh.post("/api/auth/login", json={"email": "pw@example.com", "password": "new password 1"}).status_code == 200
+    assert fresh.post("/api/auth/login", json={"name": "pwuser", "password": "old password 1"}).status_code == 401
+    assert fresh.post("/api/auth/login", json={"name": "pwuser", "password": "new password 1"}).status_code == 200
 
 
 def test_login_rate_limit_and_identical_errors(appmod, admin):
     from server import auth
     auth.reset_rate_limits()
     cl = TestClient(appmod.app)
-    a = cl.post("/api/auth/login", json={"email": "ghost@example.com", "password": "whatever 123"})
-    b = cl.post("/api/auth/login", json={"email": "admin@example.com", "password": "whatever 123"})
+    a = cl.post("/api/auth/login", json={"name": "Ghost", "password": "whatever 123"})
+    b = cl.post("/api/auth/login", json={"name": "Ada", "password": "whatever 123"})
     assert a.status_code == b.status_code == 401 and a.json() == b.json()
     for _ in range(8):
-        assert cl.post("/api/auth/login", json={"email": "admin@example.com", "password": "nope nope"}).status_code == 401
+        assert cl.post("/api/auth/login", json={"name": "Ada", "password": "nope nope"}).status_code == 401
     # 10 failures so far: the next attempt is blocked, even with the right password
-    r = cl.post("/api/auth/login", json={"email": "admin@example.com", "password": "correct horse"})
+    r = cl.post("/api/auth/login", json={"name": "Ada", "password": "correct horse"})
     assert r.status_code == 429
     auth.reset_rate_limits()
-    assert cl.post("/api/auth/login", json={"email": "admin@example.com", "password": "correct horse"}).status_code == 200
+    assert cl.post("/api/auth/login", json={"name": "Ada", "password": "correct horse"}).status_code == 200
 
 
 def test_signup_validation_and_duplicates(appmod, admin):
     cl = TestClient(appmod.app)
-    assert cl.post("/api/auth/signup", json={"email": "bad", "password": "long enough 1"}).status_code == 400
-    assert cl.post("/api/auth/signup", json={"email": "a@b.co", "password": "short"}).status_code == 400
-    assert cl.post("/api/auth/signup", json={"email": "ADMIN@example.com", "password": "long enough 1"}).status_code == 409
+    for name in ("", "ab", "x" * 41, "a@b.example", "<b>bold</b>", "tab\x00name"):
+        assert cl.post("/api/auth/signup", json={"name": name, "password": "long enough 1"}).status_code == 400, name
+    assert cl.post("/api/auth/signup", json={"name": "Valid Name", "password": "short"}).status_code == 400
+    assert cl.post("/api/auth/signup", json={"name": "aDa", "password": "long enough 1"}).status_code == 409
+    r = cl.post("/api/auth/signup", json={"name": "  José  van_Dijk-2. ", "password": "long enough 1"})
+    assert r.status_code == 201 and r.json()["name"] == "José van_Dijk-2." and "email" not in r.json()
+    assert cl.post("/api/auth/signup", json={"name": "JOSÉ VAN_DIJK-2.", "password": "long enough 1"}).status_code == 409
+    assert cl.put("/api/me/settings", json={"name": "ADA"}).status_code == 409
+    assert cl.put("/api/me/settings", json={"name": "a"}).status_code == 400
+    assert cl.put("/api/me/settings", json={"name": "Jose"}).json()["name"] == "Jose"
+    fresh = TestClient(appmod.app)
+    assert fresh.post("/api/auth/login", json={"name": "jose", "password": "long enough 1"}).status_code == 200
+    from server import auth
+    auth.reset_rate_limits()                 # the sign-ups above must not count against the rest of the suite
+
+
+def test_old_accounts_get_unique_names_and_keep_their_email_login(tmp_path, capsys):
+    """A database from before names were unique: clashes get -2 once; name and email both still log in."""
+    from fastapi import FastAPI
+    from server import auth
+    db = tmp_path / "old.db"
+    con = sqlite3.connect(db)
+    con.executescript(auth.TABLES + "CREATE TABLE projects(id INTEGER PRIMARY KEY, owner_id INTEGER);"
+                                    "CREATE TABLE messages(id INTEGER PRIMARY KEY, images TEXT);")
+    pw = auth.hash_password("correct horse")
+    for email, name in [("a@old.example", "Sam"), ("b@old.example", "sam"), ("c@old.example", "Sam-2"), ("d@old.example", "Al")]:
+        con.execute("INSERT INTO users(email, name, pw_hash, created) VALUES(?,?,?,0)", (email, name, pw))
+    con.commit()
+    auth.migrate(db, tmp_path, tmp_path / "work", tmp_path / "bk")
+    auth.migrate(db, tmp_path, tmp_path / "work", tmp_path / "bk")          # idempotent
+    names = [r[0] for r in con.execute("SELECT name FROM users ORDER BY id")]
+    assert names == ["Sam", "sam-3", "Sam-2", "Al"]
+    assert capsys.readouterr().err.count("names must be unique") == 1
+
+    def connect():
+        c = sqlite3.connect(db)
+        c.row_factory = sqlite3.Row
+        return c
+
+    old, auth._db = auth._db, connect
+    try:
+        app = FastAPI()
+        app.include_router(auth.router)
+        cl = TestClient(app)
+        for who, uid in [("sam", 1), ("SAM-3", 2), ("sam-2", 3), ("B@old.example", 2), ("al", 4), ("d@old.example", 4)]:
+            r = cl.post("/api/auth/login", json={"name": who, "password": "correct horse"})
+            assert r.status_code == 200 and r.json()["id"] == uid, who
+    finally:
+        auth._db = old
+        auth.reset_rate_limits()
 
 
 def test_signup_closed(appmod, admin, monkeypatch):
     monkeypatch.setenv("CLAD_SIGNUP", "closed")
     cl = TestClient(appmod.app)
     assert cl.get("/api/auth/config").json() == {"signup": False}
-    assert cl.post("/api/auth/signup", json={"email": "c@example.com", "password": "long enough 1"}).status_code == 403
+    assert cl.post("/api/auth/signup", json={"name": "Closed", "password": "long enough 1"}).status_code == 403
 
 
 # 3 -------------------------------------------------------------------------------- secrets

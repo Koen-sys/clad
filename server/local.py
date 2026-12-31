@@ -68,8 +68,8 @@ def ensure_owner(db):
         row = con.execute("SELECT id FROM users WHERE is_admin=1 ORDER BY email!=?, id LIMIT 1", (OWNER_EMAIL,)).fetchone()
         if row:
             return row["id"]
-        uid = con.execute("INSERT INTO users(email, name, pw_hash, is_admin, created) VALUES(?,?,?,1,?)",
-                          (OWNER_EMAIL, "Me", auth.hash_password(secrets.token_urlsafe(32)), time.time())).lastrowid
+        uid = auth.add_user(con, auth.free_name(con, "Me"), auth.hash_password(secrets.token_urlsafe(32)), True,
+                            OWNER_EMAIL)
         con.execute("UPDATE projects SET owner_id=? WHERE owner_id IS NULL", (uid,))
         return uid
 

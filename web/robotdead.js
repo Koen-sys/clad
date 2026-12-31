@@ -9,7 +9,7 @@ const cross = x => `<path d="M${x - 3} 20.5l6 6M${x + 3} 20.5l-6 6"/>`;
 const lamp = x => `<circle class="rd-glow" cx="${x}" cy="23.5" r="6"/><rect class="lit" x="${x - 2.6}" y="19.5" width="5.2" height="8" rx="2.6"/>`;
 const leg = (d, x, y, r) => `<path class="limb" d="${d}"/><g transform="translate(${x} ${y}) rotate(${r})"><rect class="shoe" x="-6.5" y="-4" width="13" height="7.5" rx="3.6"/><path class="sole" d="M-4.500-3.500h9"/></g>`;
 const petals = [0, 72, 144, 216, 288].map(a => `<circle class="petal" cx="0" cy="-3.6" r="2.9" transform="rotate(${a})"/>`).join('');
-const svg = bot => `<svg width="112" height="58" viewBox="0 0 112 58" aria-hidden="true">
+export const deadSvg = bot => `<svg width="112" height="58" viewBox="0 0 112 58" aria-hidden="true">
 <g class="rd-body">
   <g class="rd-legs far">${leg('M73 38L82 20', 83.2, 17.5, 28)}</g>
   <g transform="translate(5 12)"><g transform="${HEAD}">${bot.TORSO}</g></g>
@@ -43,7 +43,7 @@ export function setupDead(root, tab, bot) {
       if (gone === true && !busy) {
         if (now && stood === slug) return;                   // lying already
         clearTimeout(fallT); calm();
-        if (!el.firstChild) el.innerHTML = svg(bot);
+        if (!el.firstChild) el.innerHTML = deadSvg(bot);
         const falls = stood === slug && !tab.hidden && !document.hidden && !reduced.matches;
         stood = slug;
         set(falls ? 'fall' : 'dead');

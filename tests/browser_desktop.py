@@ -20,7 +20,7 @@ OUT.mkdir(parents=True, exist_ok=True)
 PAGE = (ROOT / "desktop" / "connect.html").as_uri()
 ENV = {**os.environ, "CLAD_URL": BASE}
 NAME = f"desktop-ui-{int(time.time())}"
-EMAIL, PASSWORD = f"desk{int(time.time())}@example.com", "correct horse battery"
+NAME, PASSWORD = f"desk{int(time.time())}", "correct horse battery"
 res, errs = [], []
 
 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:     # no packet is sent
@@ -351,7 +351,7 @@ with sync_playwright() as p:
     pg.evaluate("localStorage.removeItem('clad.app')"); pg.reload(); pg.wait_for_selector("#authform")    # a normal browser tab
     h = header(pg)
     check("tab, login: header and card both have their logo", h["logos"] == 2 and h["name"] and not h["home"], h)
-    pg.fill("#authform [name=name]", "Desk"); pg.fill("#authform [name=email]", EMAIL); pg.fill("#authform [name=password]", PASSWORD)
+    pg.fill("#authform [name=name]", NAME); pg.fill("#authform [name=password]", PASSWORD)
     pg.click("#authbtn")
     pg.wait_for_selector("#usermenu .umbtn", timeout=15000)
     check("login works", pg.is_visible("#usermenu .umbtn"))
@@ -435,7 +435,7 @@ def app_window(b, pg, home):
     pg.goto(home + "/#/login"); pg.wait_for_selector("#authform")
     h = header(pg)
     check("app, login: only the card has the logo", h["logos"] == 1 and not h["name"], h)
-    pg.fill("#authform [name=email]", EMAIL); pg.fill("#authform [name=password]", PASSWORD); pg.click("#authbtn")
+    pg.fill("#authform [name=name]", NAME); pg.fill("#authform [name=password]", PASSWORD); pg.click("#authbtn")
     pg.wait_for_selector("#usermenu .umbtn", timeout=15000)
     pg.goto(home + "/#/"); pg.wait_for_selector("#projlist [data-key]")
     h = header(pg)

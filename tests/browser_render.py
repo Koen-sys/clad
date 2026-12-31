@@ -293,7 +293,7 @@ with sync_playwright() as p:
     watch(pg, "APP")
 
     # an account on the test server (the project's account menu section needs a login)
-    who = {"email": "render-test@example.com", "password": "test-server-only-pw"}
+    who = {"name": "render-test", "password": "test-server-only-pw"}
     if not ctx.request.post(f"{BASE}/api/auth/signup", data=who).ok:
         assert ctx.request.post(f"{BASE}/api/auth/login", data=who).ok, "cannot log in to the test server"
 

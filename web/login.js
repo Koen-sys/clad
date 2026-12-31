@@ -39,8 +39,8 @@ A.load = async () => {
 A.renderMenu = () => {
   const m = $('#usermenu'); if (!m) return;
   if (!A.user) { m.innerHTML = A.loaded ? '<a href="#/login">Log in</a>' : ''; return; }
-  m.innerHTML = `<button class="umbtn" aria-haspopup="true">${esc(A.user.name || A.user.email)} ${icon('down')}</button>
-    <div class="umenu" hidden><div class="mute">${esc(A.user.email)}</div><a href="#/settings">Settings</a>${A.cfg.local ? '' : '<button class="linkbtn" data-logout>Log out</button>'}</div>`;
+  m.innerHTML = `<button class="umbtn" aria-haspopup="true">${esc(A.user.name)} ${icon('down')}</button>
+    <div class="umenu" hidden><a href="#/settings">Settings</a>${A.cfg.local ? '' : '<button class="linkbtn" data-logout>Log out</button>'}</div>`;
   const btn = m.querySelector('.umbtn'), menu = m.querySelector('.umenu');
   btn.onclick = e => { e.stopPropagation(); menu.hidden = !menu.hidden; };
   menu.onclick = e => { if (e.target.dataset.logout !== undefined) A.logout(); else if (e.target.tagName === 'A') menu.hidden = true; };
@@ -85,8 +85,7 @@ function authPage(kind) {
   const r = show(`<div class="acct-card auth"><div class="acct-brand"><img src="/logo.png" alt="">Clad</div>
     <p class="mute">${signup ? 'Create an account to design and review 3D parts.' : 'Log in to your projects.'}</p>
     <form id="authform" autocomplete="on">
-      ${signup ? '<label>Name<input name="name" autocomplete="name" placeholder="Your name"></label>' : ''}
-      <label>Email<input name="email" type="email" autocomplete="email" required autofocus></label>
+      <label>Name<input name="name" autocomplete="username" required autofocus${signup ? ' minlength="3" maxlength="40"' : ''}></label>
       <label>Password<input name="password" type="password" required minlength="${signup ? 8 : 1}" autocomplete="${signup ? 'new-password' : 'current-password'}">
         ${signup ? '<span class="mute">At least 8 characters</span>' : ''}</label>
       <div class="acct-err" id="autherr" role="alert" hidden></div>
@@ -125,7 +124,7 @@ A.homeBanner = async () => {
   b.innerHTML = `<div><b>Connect the Designer to get to work.</b> Connect your own Claude in <a href="#/settings">Settings</a>, then describe a part or import one.${
     A.user.is_admin ? ' On this server you can also open Claude Code and ask it to watch Clad (<code>clad wait</code>).' : ''}</div><button class="linkbtn" title="Dismiss" aria-label="Dismiss">${icon('x')}</button>`;
   b.querySelector('button').onclick = () => { sessionStorage.removeItem('clad_banner'); b.remove(); };
-  wrap.prepend(b);
+  wrap.querySelector('.hbar').after(b);
 };
 addEventListener('hashchange', () => setTimeout(A.homeBanner, 50));
 

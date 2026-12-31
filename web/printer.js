@@ -73,7 +73,7 @@ export async function card(root) {
   root.innerHTML = '<section class="acct-card pr-card"><h3>Printer</h3><p class="mute">Loading…</p></section>';
   let info, setup;
   try { [info, setup] = await Promise.all([api('/api/printer'), api('/api/print-status')]); }
-  catch (e) { root.querySelector('p').textContent = 'Not available: ' + e.message; return; }
+  catch { root.querySelector('p').textContent = 'The printer settings cannot be loaded.'; return; }
   const models = setup.printers.map(p => p.model);
   if (info.model && !models.includes(info.model)) models.push(info.model);
   const field = (name, label, hint, attrs = '') => `<label>${label}<input name="${name}" autocomplete="off" spellcheck="false" ${attrs}>

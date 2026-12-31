@@ -24,8 +24,11 @@ def binary():
 
 def slicer_status():
     """(ok, message, version)."""
-    if not (binary().is_file() and os.access(binary(), os.X_OK) and (slicer_dir() / "VERSION").is_file()):
-        return False, "The slicer is not installed. On the server run: tools/install_slicer.sh", None
+    try:
+        if not (binary().is_file() and os.access(binary(), os.X_OK) and (slicer_dir() / "VERSION").is_file()):
+            return False, "The slicer is not installed. On the server run: tools/install_slicer.sh", None
+    except OSError:                                     # e.g. a directory this user may not enter
+        return False, "The slicer cannot be read on this server.", None
     try:
         version = (slicer_dir() / "VERSION").read_text().strip()[:40]
     except OSError:

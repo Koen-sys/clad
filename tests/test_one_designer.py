@@ -90,7 +90,7 @@ def test_migration_drops_the_choice_and_the_keys(appmod, admin, tmp_path):
 def boss(web, appmod, admin):
     """The admin, on a client that can sign in an MCP app."""
     c = TestClient(appmod.app, base_url=ORIGIN)
-    r = c.post("/api/auth/login", json={"email": "admin@example.com", "password": "correct horse"})
+    r = c.post("/api/auth/login", json={"name": "Ada", "password": "correct horse"})
     assert r.status_code == 200, r.text
     c.user = r.json()
     return c
@@ -316,7 +316,7 @@ def test_old_clients_change_nothing(appmod, admin):
     for body in ({"api_key": "x" * 40}, {"default_assistant": "resident"}, {"model": "some-model"}):
         r = user.put("/api/me/settings", json=body)
         assert r.status_code < 500, r.text
-    assert user.get("/api/auth/me").json() == me and set(me) == {"id", "email", "name", "is_admin"}
+    assert user.get("/api/auth/me").json() == me and set(me) == {"id", "name", "is_admin"}
     assert user.delete("/api/me/api_key").status_code in (404, 405)
     assert user.get("/api/me/usage").status_code == 404
     assert user.get(f"/api/projects/{slug}/designer").status_code in (404, 405)

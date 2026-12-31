@@ -32,7 +32,7 @@ def open_settings(browser, mark, local=False, shot=None):
     if local:
         pg.route("**/api/auth/config", lambda r: r.fulfill(json={**r.fetch().json(), "local": True}))
     pg.goto(BASE + "/" + mark)
-    r = pg.request.post(BASE + "/api/auth/signup", data={"name": "A", "email": f"s{time.time_ns()}@example.com",
+    r = pg.request.post(BASE + "/api/auth/signup", data={"name": f"s{time.time_ns()}",
                                                           "password": "correct horse battery"}, headers={"Origin": BASE})
     assert r.ok, r.text()
     address = pg.url

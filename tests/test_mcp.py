@@ -33,7 +33,7 @@ def web(appmod, admin):
 
 def account(appmod, email, password="another pass 1"):
     c = TestClient(appmod.app, base_url=ORIGIN)
-    r = c.post("/api/auth/signup", json={"email": email, "name": email.split("@")[0], "password": password})
+    r = c.post("/api/auth/signup", json={"name": email.split("@")[0], "password": password})
     assert r.status_code == 201, r.text
     assert not r.json()["is_admin"]
     c.user = r.json()
@@ -479,7 +479,7 @@ def test_isolation_every_tool(web, alice, bob, atok, btok, victim, mods, appmod)
         assert con.execute("SELECT read_by_claude FROM messages WHERE id=?", (victim["mid"],)).fetchone()[0] == 0
     # the admin's own token is no admin through MCP
     boss = TestClient(appmod.app, base_url=ORIGIN)
-    assert boss.post("/api/auth/login", json={"email": "admin@example.com", "password": "correct horse"}).status_code == 200
+    assert boss.post("/api/auth/login", json={"name": "Ada", "password": "correct horse"}).status_code == 200
     adm = sign_in(web, boss)["access_token"]
     content, err = call(web, adm, "project_overview", project=victim["slug"])
     assert err and content[0]["text"].startswith("not found")
