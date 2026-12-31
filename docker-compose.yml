@@ -4,6 +4,7 @@ services:
   clad:
     build: .
     image: clad:latest
+    pull_policy: build    # built from this repo, never pulled: every (re)deploy rebuilds
     container_name: clad
     restart: unless-stopped
     stop_grace_period: 180s                            # lets a running build finish on stop (build timeout + 30 s)
@@ -53,6 +54,7 @@ services:
     profiles: [designer]
     build: {context: ., dockerfile: designer/Dockerfile, target: proxy}
     image: clad-proxy:latest
+    pull_policy: build    # built from this repo, never pulled: every (re)deploy rebuilds
     restart: unless-stopped
     networks: [designer, egress]
     read_only: true
@@ -66,6 +68,7 @@ services:
     profiles: [designer]
     build: {context: ., dockerfile: designer/Dockerfile, target: designer}
     image: clad-designer:latest
+    pull_policy: build    # built from this repo, never pulled: every (re)deploy rebuilds
     restart: unless-stopped
     init: true
     depends_on: [clad, egress-proxy]

@@ -244,12 +244,14 @@ On this VM it runs as the systemd user service `clad.service`:
 ## Option 2: Docker / Portainer
 **A. Portainer → Stacks → Add stack → Repository:** point it at a Git repo holding this folder.
 Portainer builds the image from the `Dockerfile`.
+**Updating:** open the stack, press **Pull and redeploy** and leave **Re-pull image** off: the images are built from the
+repository, not pulled from a registry (`pull_policy: build` rebuilds them on every deploy).
 
 **B. Build on the Docker host, then use the Portainer web editor:**
 ```bash
 docker build -t clad:latest .
 ```
-Paste `docker-compose.yml` into Portainer and remove the `build: .` line.
+Paste `docker-compose.yml` into Portainer and remove the `build:` and `pull_policy: build` lines.
 
 **CLI:** `docker compose up -d --build`
 
