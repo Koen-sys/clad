@@ -68,8 +68,8 @@ struct State {
     rev: u64,
     view: View,
     choice: Option<Choice>,
-    /// another start of the app asked for the chooser
-    switch: bool,
+    /// another start of the app asked for the chooser (None inside), or for a saved server
+    switch: Option<Option<String>>,
     /// the page may hand over an earlier app's address, once
     migrate: bool,
     /// the page has been told where to go, or to close
@@ -110,7 +110,7 @@ impl Shell {
                 rev: 1,
                 view,
                 choice: None,
-                switch: false,
+                switch: None,
                 migrate: false,
                 delivered: false,
                 since: Instant::now(),
@@ -169,8 +169,8 @@ impl Shell {
     }
 
     /// Was a switch asked for since the last time?
-    pub fn take_switch(&self) -> bool {
-        std::mem::take(&mut self.inner.state.lock().unwrap().switch)
+    pub fn take_switch(&self) -> Option<Option<String>> {
+        self.inner.state.lock().unwrap().switch.take()
     }
 
     pub fn delivered(&self) -> bool {
@@ -279,7 +279,7 @@ fn change(inner: &Inner, what: &str, query: &str) -> Result<(), String> {
     let mut s = inner.state.lock().unwrap();
     let choosing = matches!(s.view, View::Choose(_));
     match what {
-        "switch" => s.switch = true,
+        "switch" => s.switch = Some(Some(url).filter(|u| !u.is_empty())),
         "local" if choosing && LOCAL => s.choice = Some(Choice::Local),
         "open" if choosing && list.get(&url).is_some() => s.choice = Some(Choice::Server(url)),
         "retry" if matches!(s.view, View::Error { .. }) => s.choice = Some(Choice::Retry),
@@ -309,7 +309,7 @@ fn change(inner: &Inner, what: &str, query: &str) -> Result<(), String> {
 }
 
 /// encodeURIComponent undone.
-fn decode(text: &str) -> String {
+pub fn decode(text: &str) -> String {
     let mut bytes = Vec::with_capacity(text.len());
     let mut rest = text.as_bytes();
     while let [first, tail @ ..] = rest {

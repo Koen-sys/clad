@@ -281,7 +281,7 @@ fn local_is_chosen_downloaded_started_and_stopped_with_the_window() {
     assert_eq!(page.post("local"), 204);
     let go = page.until("go");
     assert!(go.contains("http://127.0.0.1:4567/login/once?t=key"), "{go}");
-    assert!(go.contains("#appv=1.2.0\""), "{go}");
+    assert!(go.contains("#appv=1.2.0&servers=%7B"), "{go}");
     assert!(
         page.get("state?seen=0").1.contains("\"state\":\"gone\""),
         "the login link is told once"
@@ -352,8 +352,8 @@ fn open_web(s: &Setup, page: &Page) {
 
 fn opened(s: &Setup, line: &str) {
     let url = line.split(' ').next().unwrap();
-    let want = format!("connect.html#open={}&name=127.0.0.1", enc(&s.server.url));
-    assert!(line.contains("/profile ") && url.ends_with(&want), "{line}");
+    let want = format!("connect.html#open={}&name=127.0.0.1&servers=", enc(&s.server.url));
+    assert!(line.contains("/profile ") && url.contains(&want), "{line}");
 }
 
 fn saved(s: &Setup) -> serde_json::Value {
@@ -635,7 +635,8 @@ fn a_second_start_opens_a_window_on_the_running_server() {
     let mut second = s.start(&[]);
     let line = second.browser(&s.user);
     assert!(
-        line.contains("connect.html#go=http://127.0.0.1:4567/#appv=1.2.0 ") && line.contains("/local-profile "),
+        line.contains("connect.html#go=http://127.0.0.1:4567/#appv=1.2.0&servers=%7B")
+            && line.contains("/local-profile "),
         "{line}"
     );
     second.ends();
@@ -696,6 +697,108 @@ fn ending_the_launcher_stops_the_server() {
         std::thread::sleep(Duration::from_millis(200));
         std::fs::write(s.user.root.join("window"), "").unwrap();
     }
+}
+
+/// The list handed to the Settings page, out of a browser start's address.
+fn handed_over(line: &str) -> serde_json::Value {
+    let url = line.split(' ').next().unwrap();
+    let mut rest = url.split("servers=").nth(1).expect(line).bytes();
+    let mut bytes = Vec::new();
+    while let Some(b) = rest.next() {
+        bytes.push(match b {
+            b'%' => u8::from_str_radix(
+                &format!("{}{}", rest.next().unwrap() as char, rest.next().unwrap() as char),
+                16,
+            )
+            .unwrap(),
+            b => b,
+        });
+    }
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+/// What an entry of the Settings page's list asks for.
+fn entry(server: &str) -> String {
+    format!("clad-desktop://open?server={}", enc(server))
+}
+
+/// Saved servers: the fake Clad by name, and a second one.
+fn two_saved(s: &Setup) {
+    let text =
+        serde_json::json!({"servers": [{"name": "Work shop", "url": s.server.url}, {"url": "http://attic:8801"}]});
+    std::fs::write(s.user.base().join("servers.json"), text.to_string()).unwrap();
+}
+
+#[test]
+fn an_entry_of_the_list_opens_only_a_saved_server() {
+    let s = setup("open-entry", "1.2.0");
+    std::fs::write(s.user.base().join("mode"), "web").unwrap();
+    two_saved(&s);
+    let port = s.server.url.rsplit(':').next().unwrap();
+    for url in [
+        entry("http://evil.example"),
+        entry(&format!("{}/", s.server.url)),
+        entry(&format!("http://localhost:{port}")),
+        entry(""),
+        entry("0"),
+        format!("{}&x=1", entry(&s.server.url)),
+        format!("{}#x", entry(&s.server.url)),
+        format!("clad-desktop://open/?server={}", enc(&s.server.url)),
+    ] {
+        open_url(&s, &url);
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(s.user.starts(), "");
+    open_url(&s, &entry("http://attic:8801"));
+    assert!(wait_for(|| s.user.starts().lines().count() == 1));
+    let line = s.user.starts();
+    assert!(
+        line.contains("/profile ") && line.contains("#open=http%3A%2F%2Fattic%3A8801&name=attic&servers="),
+        "{line}"
+    );
+    assert_eq!(
+        handed_over(&line),
+        serde_json::json!({"local": true, "on": "http://attic:8801", "servers":
+            [{"name": "Work shop", "url": s.server.url}, {"name": "attic", "url": "http://attic:8801"}]})
+    );
+    assert_eq!(saved(&s)["last"], "http://attic:8801");
+}
+
+#[test]
+fn an_entry_of_the_list_leaves_and_enters_this_pc() {
+    let s = setup("entry-local", "1.2.0");
+    std::fs::write(s.user.base().join("mode"), "local").unwrap();
+    two_saved(&s);
+    let mut app = s.start(&[]);
+    let line = app.browser(&s.user);
+    app.page_of(&line, &s.user).until("go");
+    let go = app.page_of(&line, &s.user).get("state?seen=0").1;
+    assert!(go.contains("gone"), "{go}");
+    let pid = s.pid();
+    // straight to the server: the launcher that runs stops its own, once, and asks nothing
+    open_url(&s, &entry(&s.server.url));
+    let web = app.browser(&s.user);
+    assert!(web.contains("/profile "), "{web}");
+    assert_eq!(handed_over(&web)["on"], s.server.url.as_str());
+    app.ends();
+    assert!(!alive(&pid));
+    assert_eq!(s.served().matches("stopped").count(), 1, "{}", s.served());
+    assert_eq!(std::fs::read_to_string(s.user.base().join("mode")).unwrap(), "web");
+    assert_eq!(saved(&s)["last"], s.server.url.as_str());
+    // and back: "This PC" from a server's page, whose window makes way
+    let mut window = Command::new("/bin/sh")
+        .args(["-c", "read line", "sh"])
+        .arg(format!("--user-data-dir={}", s.user.base().join("profile").display()))
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut app = s.start(&["--open-url", &entry("local")]);
+    app.page(&s.user).until("go");
+    assert!(wait_for_exit(&mut window), "the web window stayed open");
+    assert_eq!(std::fs::read_to_string(s.user.base().join("mode")).unwrap(), "local");
+    s.close_window();
+    app.ends();
+    assert_eq!(s.served().matches("serve --data").count(), 2, "{}", s.served());
 }
 
 const SWITCH: &str = "clad-desktop://switch-server";

@@ -24,16 +24,73 @@ mod update;
 mod version;
 
 use chooser::{Ask, Mode};
-use servers::Servers;
+use servers::{Server, Servers};
 
 const USAGE: &str =
     "usage: clad-desktop [--change-address | --switch-server | --install | --uninstall | --check-update | --version]";
 
-/// The one link the app answers to: the "Switch" button of the Settings page. Anything on any web page could try the
-/// scheme, so nothing else does anything.
+/// The links the app answers to, both from the Settings page: the chooser, and one entry of its list. Anything on any web
+/// page could try the scheme, so nothing else does anything.
 const SWITCH_URL: &str = "clad-desktop://switch-server";
-/// The scheme of SWITCH_URL, as it is registered and allowed.
+const OPEN_URL: &str = "clad-desktop://open?server=";
+/// The scheme of these, as it is registered and allowed.
 pub const SCHEME: &str = "clad-desktop";
+
+enum Link {
+    Chooser,
+    Local,
+    Server(Server),
+}
+
+/// None for everything else, also for a server that is not in the saved list.
+fn link(url: &str) -> Option<Link> {
+    if url == SWITCH_URL {
+        return Some(Link::Chooser);
+    }
+    let server = shell::decode(url.strip_prefix(OPEN_URL)?);
+    if server == servers::LOCAL {
+        return shell::LOCAL.then_some(Link::Local);
+    }
+    let list = Servers::load(&paths::base().ok()?)?;
+    list.get(&server).cloned().map(Link::Server)
+}
+
+/// Goes where a link says.
+fn follow(link: Link) -> Result<(), String> {
+    let target = match link {
+        Link::Chooser => return open(Ask::Switch),
+        Link::Local => None,
+        Link::Server(server) => Some(server),
+    };
+    let base = paths::base()?;
+    // a local server runs: its own launcher stops it and opens the server
+    #[cfg(target_os = "linux")]
+    if let Some(server) = &target
+        && local::switch_running(&base, Some(&server.url))
+    {
+        return Ok(());
+    }
+    // two clicks open one window
+    let Some(one) = chooser::hold_switch(&base)? else {
+        return Ok(());
+    };
+    let browser = install::browser()?;
+    // the window of another computer's Clad makes way (Windows: it stays)
+    #[cfg(target_os = "linux")]
+    prefs::end(&browser.dir()?.join(prefs::WEB));
+    let Some(server) = target else {
+        chooser::remember(Mode::Local);
+        drop(one);
+        return open(Ask::No);
+    };
+    chooser::remember_server(&server.url)?;
+    browser.open_server(&server)?;
+    drop(one);
+    if paths::running_installed() {
+        popup::at_start(&browser);
+    }
+    Ok(())
+}
 
 fn main() {
     ui::attach_console();
@@ -44,15 +101,18 @@ fn main() {
     let result = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => open(Ask::No),
         ["--change-address" | "--switch-server"] => open(Ask::Switch),
-        ["--open-url", url] if url == SWITCH_URL => {
-            // it may be a child of the window's browser, which is closed for the switch
-            #[cfg(unix)]
-            // SAFETY: no arguments; it fails harmlessly for a process group's leader
-            unsafe {
-                libc::setsid();
+        ["--open-url", url] => match link(url) {
+            Some(link) => {
+                // it may be a child of the window's browser, which is closed for the switch
+                #[cfg(unix)]
+                // SAFETY: no arguments; it fails harmlessly for a process group's leader
+                unsafe {
+                    libc::setsid();
+                }
+                follow(link)
             }
-            open(Ask::Switch)
-        }
+            None => Ok(()),
+        },
         ["--open-url", ..] => Ok(()),
         ["--install"] => install::install().map(|b| ui::info(&format!("Clad is installed (browser: {}).", b.program))),
         ["--uninstall"] => install::uninstall().map(|m| ui::info(&m)),

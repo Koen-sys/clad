@@ -14,6 +14,8 @@ use serde_json::{Value, json};
 
 pub const FILE: &str = "servers.json";
 pub const MAX: usize = 20;
+/// Where a link and the handed over list say "This PC".
+pub const LOCAL: &str = "local";
 const NAME_MAX: usize = 40;
 /// Clad's port, for an address that names none.
 const PORT: u16 = 8801;
@@ -120,6 +122,13 @@ impl Servers {
             self.last.clear();
         }
     }
+}
+
+/// The list for the Settings page of the window that shows `on` (an origin, or LOCAL), as JSON.
+pub fn handover(base: &Path, on: &str) -> String {
+    let list = Servers::load(base).unwrap_or_default().list;
+    let list: Vec<Value> = list.iter().map(|s| json!({"name": s.title(), "url": s.url})).collect();
+    json!({"local": crate::shell::LOCAL, "on": on, "servers": list}).to_string()
 }
 
 fn clean(name: &str) -> String {

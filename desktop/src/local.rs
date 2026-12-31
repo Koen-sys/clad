@@ -13,8 +13,9 @@ use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::Duration;
 
-use crate::browser::Browser;
+use crate::browser::{self, Browser};
 use crate::chooser::{self, Ask, Mode, Picked, STEP, Window};
+use crate::servers::{self, Servers};
 use crate::shell::{Shell, View};
 use crate::{paths, popup, prefs, version};
 
@@ -64,8 +65,13 @@ impl Drop for Control {
     }
 }
 
-/// Asks the launcher that runs the local server to show the chooser. False: there is none that can.
-fn ask_running(base: &Path) -> bool {
+/// Asks the launcher that runs the local server to show the chooser, or to open the saved server `to`. False: there is none
+/// that can (also: none runs).
+pub fn switch_running(base: &Path, to: Option<&str>) -> bool {
+    matches!(lock(base), Ok(None)) && ask_running(base, to)
+}
+
+fn ask_running(base: &Path, to: Option<&str>) -> bool {
     let post = || -> Option<bool> {
         let url = fs::read_to_string(base.join(CONTROL)).ok()?;
         let rest = url.strip_prefix("http://127.0.0.1:")?;
@@ -73,7 +79,9 @@ fn ask_running(base: &Path) -> bool {
         let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port.parse().ok()?)).ok()?;
         stream.set_read_timeout(Some(Duration::from_secs(10))).ok()?;
         let host = format!("127.0.0.1:{port}");
-        let request = format!("POST {path}switch HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n\r\n");
+        // (an origin needs no encoding here)
+        let query = to.map(|url| format!("?url={url}")).unwrap_or_default();
+        let request = format!("POST {path}switch{query} HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n\r\n");
         stream.write_all(request.as_bytes()).ok()?;
         let mut reply = String::new();
         stream.read_to_string(&mut reply).ok()?;
@@ -82,10 +90,13 @@ fn ask_running(base: &Path) -> bool {
     post() == Some(true)
 }
 
-/// A link to the local server with the app's version, for the Settings page (web/appmark.js). A fragment: it stays through
-/// the login's redirect.
+/// A link to the local server with the app's version and server list, for the Settings page (web/appmark.js). A fragment: it
+/// stays through the login's redirect.
 fn marked(url: &str) -> String {
-    format!("{url}#appv={}", version::own())
+    let list = browser::handover(servers::LOCAL)
+        .map(|l| format!("&{l}"))
+        .unwrap_or_default();
+    format!("{url}#appv={}{list}", version::own())
 }
 
 /// `ask`: show the chooser. `installed`: this is the installed program, so it also looks for updates.
@@ -94,7 +105,7 @@ pub fn run(browser: &Browser, ask: Ask, installed: bool) -> Result<(), String> {
     if ask == Ask::Switch {
         let base = paths::base()?;
         // a server runs: its own launcher stops it and asks
-        if lock(&base)?.is_none() && ask_running(&base) {
+        if switch_running(&base, None) {
             return Ok(());
         }
         switching = chooser::hold_switch(&base)?;
@@ -212,8 +223,8 @@ fn session(browser: &Browser, ask: Ask, switching: Option<File>, mut at_start: i
             asked = true;
             at_start();
         }
-        let mut switch = false;
-        while server.alive() && !switch {
+        let mut switch = None;
+        while server.alive() && switch.is_none() {
             if window.closed(&shell) {
                 server.stop();
                 return Ok(());
@@ -223,9 +234,15 @@ fn session(browser: &Browser, ask: Ask, switching: Option<File>, mut at_start: i
         }
         // stops it, if it still runs
         drop(server);
-        if switch {
+        if let Some(to) = switch {
             window.end();
             prefs::end(&window.profile);
+            // an entry of the Settings page's list: straight there
+            if let Some(server) = to.and_then(|url| Servers::load(&base)?.get(&url).cloned()) {
+                chooser::remember_server(&server.url)?;
+                prefs::end(&browser.dir()?.join(prefs::WEB));
+                return browser.open_server(&server);
+            }
             shell.show(chooser::first_view(browser, &base, Ask::Switch)?);
             window = Window::chooser(browser, &base, &shell)?;
             match chooser::choose(&shell, &mut window, &base, Ask::Switch) {

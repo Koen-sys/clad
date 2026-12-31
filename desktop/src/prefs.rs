@@ -1,7 +1,7 @@
 //! Settings the app's own browser profile gets before the browser starts (the user's normal browser is not touched):
 //! downloads over plain http are not held back and nothing is asked about them, and on Linux Chromium's GTK look, so that
 //! the window has the desktop's own title bar (GNOME). The update window's profile gets the same, new each time.
-//! Clad's own address may also open this app's clad-desktop: link (the "Switch" button) and, on Linux, Bambu Studio
+//! Clad's own address may also open this app's clad-desktop: links (the Settings page's server list) and, on Linux, Bambu Studio
 //! (bambustudio:) without the browser asking each time.
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
