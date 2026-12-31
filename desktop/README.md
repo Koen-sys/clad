@@ -77,6 +77,10 @@ version 160 (not Flatpak, Snap or Vivaldi), the app runs as an X11 window (Xwayl
 bar; from version 160 the browser draws a GNOME header bar itself. This is set once, and again when the browser passes 160:
 a theme or title bar setting you pick in the app's browser settings stays.
 
+The browser's own popups do not show in the Clad window: no "Save password?", autofill, translate, "Restore pages?" or
+download list, and permission questions are answered with no (copy and paste in Clad work). The source link in Settings
+opens in your normal browser.
+
 With a Flatpak browser, a Clad icon you pinned may have to be pinned again after version 1.0.3.
 
 **Change the address**: add the new one in the list and remove the old one (Windows: also Start menu > "Clad - change

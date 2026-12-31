@@ -21,6 +21,9 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "docs" / "screens"
 
 
+OK_DIALOGS = "new MutationObserver(() => document.querySelector('dialog.cdlg [data-ok]')?.click()).observe(document, {childList: true, subtree: true})"      # answers Clad's own questions with OK
+
+
 def api(path, method="GET", body=None):
     r = urllib.request.Request(BASE + path, method=method, data=json.dumps(body).encode() if body is not None else None,
                                headers={"Content-Type": "application/json"})
@@ -63,7 +66,7 @@ with sync_playwright() as p:
     def open_window(context=ctx):
         w = context.new_page()
         w.on("pageerror", lambda e: errs.append(f"PAGEERR {e}"))
-        w.on("dialog", lambda d: d.accept())
+        w.add_init_script(OK_DIALOGS)
         w.goto(f"{BASE}/gen.html#/{SLUG}/{sid}")
         return w
 

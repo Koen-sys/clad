@@ -1,5 +1,6 @@
 // Settings page: name, connecting the Designer (your own Claude), the printer (printer.js, admins), password.
 import { icon } from './icons.js';
+import { ask } from './dialog.js';
 
 const A = window.CladAccount, { jfetch, esc } = A;
 // the address of the app's page on this computer
@@ -54,12 +55,17 @@ A.pages.settings = async root => {
     <form id="s-pw" class="acct-col"><input type="password" name="old" placeholder="Current password" autocomplete="current-password" required>
       <input type="password" name="new" placeholder="New password (at least 8 characters)" autocomplete="new-password" required minlength="8">
       <div><button>Change password</button> <span id="s-pwmsg" class="mute"></span></div></form></section>
-  <p class="mute"><a href="https://github.com/Koen-sys/clad" target="_blank" rel="noopener">AGPL-3.0 · source</a></p>`;
+  <p class="mute"><a id="s-source" href="https://github.com/Koen-sys/clad" target="_blank" rel="noopener">AGPL-3.0 · source</a></p>`;
   const $ = s => root.querySelector(s);
   loadMcp($);
   $('#s-update')?.addEventListener('click', e => {
     e.target.disabled = true; e.target.textContent = 'Updating…';
     location.href = servers.door + '?update=' + encodeURIComponent(servers.on);
+  });
+  // the app opens it in the computer's own browser, not in the Clad window
+  $('#s-source').addEventListener('click', e => {
+    if (!servers?.source) return;
+    e.preventDefault(); location.href = 'clad-desktop://source';
   });
   $('#s-manage')?.addEventListener('click', () => switchTo(servers, ''));
   root.querySelectorAll('[data-server]:not([aria-current])').forEach(b => b.onclick = () => switchTo(servers, b.dataset.server));
@@ -67,7 +73,7 @@ A.pages.settings = async root => {
 
   $('#s-name').onsubmit = async e => {
     e.preventDefault();
-    try { A.user = await jfetch('/api/me/settings', { method: 'PUT', body: { name: new FormData(e.target).get('name') } }); A.renderMenu(); } catch (ex) { alert(ex.message); }
+    try { A.user = await jfetch('/api/me/settings', { method: 'PUT', body: { name: new FormData(e.target).get('name') } }); A.renderMenu(); } catch (ex) { window.CladApp?.toast(ex.message, true); }
   };
   $('#s-pw').onsubmit = async e => {
     e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)), m = $('#s-pwmsg'); m.textContent = '';
@@ -105,8 +111,8 @@ function renderApps($, apps) {
   el.innerHTML = apps.length ? apps.map(a => `<div class="mcp-app"><div><b>${esc(a.name)}</b><br><span class="mute">connected ${esc(when(a.created))} · last used ${esc(when(a.last_used))}</span></div>
     <button type="button" data-id="${a.id}">Disconnect</button></div>`).join('') : 'None yet.';
   el.querySelectorAll('[data-id]').forEach(b => b.onclick = async () => {
-    if (!confirm('Disconnect this app? It has to sign in again to use Clad.')) return;
-    try { await jfetch(`/api/me/mcp/${b.dataset.id}`, { method: 'DELETE' }); } catch (ex) { alert(ex.message); }
+    if (!await ask('Disconnect this app? It has to sign in again to use Clad.', { ok: 'Disconnect', danger: true })) return;
+    try { await jfetch(`/api/me/mcp/${b.dataset.id}`, { method: 'DELETE' }); } catch (ex) { window.CladApp?.toast(ex.message, true); }
     loadMcp($);
   });
 }

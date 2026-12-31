@@ -24,7 +24,7 @@ async function api(path, opt = {}) {
   if (!r.ok) { if (r.status === 401) window.CladAccount?.onUnauth(); throw new Error(typeof data?.detail === 'string' ? data.detail : r.statusText); }
   return data;
 }
-const toast = (m, err = true) => window.CladApp?.toast ? window.CladApp.toast(m, err) : alert(m);
+const toast = (m, err = true) => window.CladApp?.toast(m, err);
 const busy = m => window.CladApp?.busy?.(m);
 
 const L = { q: '', folder: null, everywhere: false, items: [], folders: [], counts: null, sel: new Set(), selMode: false, dragFolder: null, seeding: false, slug: null, item: null, rev: null, mesh: null, picks: [], mode: 'face', measure: false, edges: true };

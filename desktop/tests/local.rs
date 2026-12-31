@@ -814,7 +814,7 @@ fn an_entry_of_the_list_opens_only_a_saved_server() {
     assert!(link.as_str().unwrap().starts_with("http://127.0.0.1:"), "{link}");
     assert_eq!(
         list,
-        serde_json::json!({"local": true, "on": "http://attic:8801", "servers":
+        serde_json::json!({"local": true, "on": "http://attic:8801", "source": true, "servers":
             [{"name": "Work shop", "url": s.server.url}, {"name": "attic", "url": "http://attic:8801"}]})
     );
     assert_eq!(saved(&s)["last"], "http://attic:8801");

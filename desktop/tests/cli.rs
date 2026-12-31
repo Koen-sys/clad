@@ -901,7 +901,8 @@ fn the_profile_allows_downloads_and_gets_the_gtk_look_once_and_only_when_unused(
     let profile = user.base().join("profile");
     let file = profile.join("Default/Preferences");
     let marker = user.base().join("gtk-look");
-    let read = || std::fs::read_to_string(&file).unwrap();
+    let raw = || std::fs::read_to_string(&file).unwrap();
+    let read = || besides_quiet(&raw());
     let start = |program: &std::path::Path| {
         let out = run(&mut user.command(program));
         assert!(out.status.success() && text(&out).is_empty(), "{}", text(&out));
@@ -951,7 +952,12 @@ fn the_profile_allows_downloads_and_gets_the_gtk_look_once_and_only_when_unused(
     ] {
         std::fs::write(&file, &kept).unwrap();
         start(&user.installed());
-        assert_eq!(read(), kept);
+        assert_eq!(read(), besides_quiet(&kept));
+        // (written by hand, with a space the launcher would not leave)
+        let spaced = raw().replacen('{', "{ ", 1);
+        std::fs::write(&file, &spaced).unwrap();
+        start(&user.installed());
+        assert_eq!(raw(), spaced);
     }
 
     // an existing profile keeps its other settings (and numbers as they were)
@@ -964,14 +970,14 @@ fn the_profile_allows_downloads_and_gets_the_gtk_look_once_and_only_when_unused(
     // in use (the lock and a process with this profile): left alone, and tried again at the next start
     let lock = profile.join("SingletonLock");
     std::os::unix::fs::symlink("somewhere-1", &lock).unwrap();
-    let before = read();
+    let before = raw();
     let told = user.base().join("told-restart");
     let ours = format!("--user-data-dir={}", profile.display());
     // as its own argument, and in one with the others, as Chromium's processes have it
     for argument in [ours.clone(), format!("browser --type=renderer {ours} --lang=en")] {
         let _browser = Running::with(&argument);
         start_in_use(&user);
-        assert_eq!(read(), before, "{argument}");
+        assert_eq!(raw(), before, "{argument}");
         assert!(!marker.exists());
     }
     // the user was asked to start Clad again, and is not asked twice on one day
@@ -1019,13 +1025,53 @@ fn the_profile_allows_downloads_and_gets_the_gtk_look_once_and_only_when_unused(
     for broken in ["{\"extensions\":", "[1]", r#"{"extensions":5}"#] {
         std::fs::write(&file, broken).unwrap();
         start(&user.installed());
-        assert_eq!(read(), broken);
+        assert_eq!(raw(), broken);
         assert!(!marker.exists());
     }
-    assert!(wait_for(|| user.starts().lines().count() == 12), "{}", user.starts());
+    assert!(wait_for(|| user.starts().lines().count() == 14), "{}", user.starts());
 
     assert!(run(user.command(&user.installed()).arg("--uninstall")).status.success());
     assert!(!user.base().exists());
+}
+
+/// The preferences without what keeps the browser's popups away (prefs.rs has the tests of that).
+#[cfg(unix)]
+fn besides_quiet(text: &str) -> String {
+    let Ok(mut all) = serde_json::from_str::<serde_json::Value>(text) else {
+        return text.to_string();
+    };
+    let drop = |at: &mut serde_json::Value, names: &[&str]| {
+        if let Some(map) = at.as_object_mut() {
+            for name in names {
+                map.remove(*name);
+            }
+        }
+    };
+    drop(
+        &mut all,
+        &[
+            "credentials_enable_service",
+            "credentials_enable_autosignin",
+            "translate",
+            "autofill",
+        ],
+    );
+    drop(&mut all, &["download_bubble", "signin", "custom_handlers"]);
+    if let Some(profile) = all.get_mut("profile") {
+        drop(
+            profile,
+            &[
+                "password_manager_enabled",
+                "password_manager_leak_detection",
+                "exit_type",
+            ],
+        );
+        drop(profile, &["exited_cleanly", "default_content_setting_values"]);
+        if let Some(exceptions) = profile.pointer_mut("/content_settings/exceptions") {
+            drop(exceptions, &["clipboard"]);
+        }
+    }
+    all.to_string()
 }
 
 /// A start while a browser has the profile: the launcher stays as long as that is so, so it is ended here.
@@ -1255,6 +1301,8 @@ fn the_update_window_has_a_new_profile_of_its_own() {
     // the app's profile also allows the saved server's links; the update window needs none
     let mut app: serde_json::Value = serde_json::from_str(&prefs(&profile)).unwrap();
     assert!(app.as_object_mut().unwrap().remove("protocol_handler").is_some());
+    let exceptions = app.pointer_mut("/profile/content_settings/exceptions").unwrap();
+    assert!(exceptions.as_object_mut().unwrap().remove("clipboard").is_some());
     assert_eq!(serde_json::from_str::<serde_json::Value>(&prefs(&popup)).unwrap(), app);
     // (its browser does not stay after the last window)
     let mut kept: serde_json::Value =

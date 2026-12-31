@@ -35,6 +35,9 @@ const USAGE: &str =
 /// nothing else does anything.
 const SWITCH_URL: &str = "clad-desktop://switch-server";
 const OPEN_URL: &str = "clad-desktop://open?server=";
+/// Settings' source link: this one address, in the computer's own browser (a link in the app's window would replace Clad).
+const SOURCE_LINK: &str = "clad-desktop://source";
+const SOURCE: &str = "https://github.com/Koen-sys/clad";
 /// The scheme of these, as it is registered and allowed.
 pub const SCHEME: &str = "clad-desktop";
 
@@ -42,12 +45,16 @@ enum Link {
     Chooser,
     /// servers::LOCAL, or a saved server's origin
     Open(String),
+    Source,
 }
 
 /// None for everything else, also for a server that is not in the saved list.
 fn link(url: &str) -> Option<Link> {
     if url == SWITCH_URL {
         return Some(Link::Chooser);
+    }
+    if url == SOURCE_LINK {
+        return Some(Link::Source);
     }
     let server = shell::decode(url.strip_prefix(OPEN_URL)?);
     if server == servers::LOCAL {
@@ -59,8 +66,10 @@ fn link(url: &str) -> Option<Link> {
 
 /// Goes where a link says.
 fn follow(link: Link) -> Result<(), String> {
-    let Link::Open(target) = link else {
-        return open(Ask::Switch);
+    let target = match link {
+        Link::Open(target) => target,
+        Link::Chooser => return open(Ask::Switch),
+        Link::Source => return browse(SOURCE),
     };
     let base = paths::base()?;
     // a launcher runs: it does it
@@ -76,6 +85,13 @@ fn follow(link: Link) -> Result<(), String> {
         chooser::remember_server(&target)?;
     }
     open(Ask::No)
+}
+
+/// Opens `url` in the computer's default browser.
+fn browse(url: &str) -> Result<(), String> {
+    let opener = if cfg!(windows) { "explorer" } else { "xdg-open" };
+    let child = std::process::Command::new(opener).arg(url).spawn();
+    child.map(drop).map_err(|e| format!("Cannot run {opener}: {e}"))
 }
 
 fn main() {
@@ -135,4 +151,21 @@ fn open(ask: Ask) -> Result<(), String> {
         install::register_scheme(&exe);
     }
     app::run(&browser, ask, installed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_exact_source_link_opens_the_source() {
+        assert!(matches!(link(SOURCE_LINK), Some(Link::Source)));
+        for url in [
+            "clad-desktop://source/",
+            "clad-desktop://source?url=http://x",
+            "https://github.com/Koen-sys/clad",
+        ] {
+            assert!(link(url).is_none(), "{url}");
+        }
+    }
 }

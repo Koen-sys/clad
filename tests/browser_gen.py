@@ -24,6 +24,9 @@ assert os.environ.get("CLAD_DATA"), "set CLAD_DATA to the test server's data dir
 ROOT = Path(__file__).resolve().parent.parent
 
 
+OK_DIALOGS = "new MutationObserver(() => document.querySelector('dialog.cdlg [data-ok]')?.click()).observe(document, {childList: true, subtree: true})"      # answers Clad's own questions with OK
+
+
 def clad(*args):
     return subprocess.run([str(ROOT / "bin" / "clad"), *args], env={**os.environ, "CLAD_URL": BASE}, check=True, capture_output=True, text=True).stdout
 SLUG = sys.argv[1] if len(sys.argv) > 1 else "gen-demo"
@@ -53,7 +56,7 @@ errs = []
 def watch(page, who):
     page.on("pageerror", lambda e: errs.append(f"{who} PAGEERR {e}"))
     page.on("console", lambda m: errs.append(f"{who} {m.text}") if m.type == "error" else None)
-    page.on("dialog", lambda d: d.accept())
+    page.add_init_script(OK_DIALOGS)
 
 
 with sync_playwright() as p:

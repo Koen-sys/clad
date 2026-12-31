@@ -3,6 +3,8 @@
 //! the window has the desktop's own title bar (GNOME). The update window's profile gets the same, new each time.
 //! Clad's own address may also open this app's clad-desktop: links (the Settings page's server list) and, on Linux, Bambu Studio
 //! (bambustudio:) without the browser asking each time.
+//! And none of the browser's own popups and bars show in Clad's window (contract 52): passwords, autofill, translate,
+//! restore after a crash, the download bubble, permission questions.
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 #[cfg(unix)]
@@ -34,6 +36,23 @@ const TOLD: &str = "told-restart";
 /// Where the download setting is in the file.
 #[cfg(unix)]
 const ALLOWED: &str = "/profile/content_settings/exceptions/mixed_script/http:~1~1*,*";
+
+/// Permissions that no page of Clad uses.
+const BLOCKED: [&str; 13] = [
+    "notifications",
+    "geolocation",
+    "media_stream_camera",
+    "media_stream_mic",
+    "midi_sysex",
+    "usb_guard",
+    "serial_guard",
+    "hid_guard",
+    "bluetooth_guard",
+    "bluetooth_scanning",
+    "window_placement",
+    "local_fonts",
+    "idle_detection",
+];
 
 /// Call before the browser starts. A failure is never a reason not to start: it is simply tried again the next time.
 pub fn apply(profile: &Path, system_frame: bool) {
@@ -110,10 +129,68 @@ fn keep_no_background(profile: &Path) {
         Err(e) if e.kind() == ErrorKind::NotFound => Value::Object(Map::new()),
         Err(_) => return,
     };
-    let background = object(&mut all, "background_mode").and_then(|o| o.as_object_mut());
-    if background.is_some_and(|o| o.insert("enabled".into(), false.into()) != Some(false.into())) {
+    let before = all.clone();
+    let _ = local_state(&mut all);
+    if all != before {
         let _ = write(&file, &all);
     }
+}
+
+/// The settings that are the whole browser's ("Local State").
+fn local_state(all: &mut Value) -> Option<()> {
+    put(all, "background_mode", "enabled", false)?;
+    // Brave's bar about its usage statistics: not shown, and nothing is sent without it having been seen
+    let p3a = object(object(all, "brave")?, "p3a")?.as_object_mut()?;
+    if p3a.get("notice_acknowledged") != Some(&true.into()) {
+        p3a.insert("notice_acknowledged".into(), true.into());
+        p3a.insert("enabled".into(), false.into());
+    }
+    Some(())
+}
+
+/// `all[group][name] = value`.
+fn put(all: &mut Value, group: &str, name: &str, value: impl Into<Value>) -> Option<()> {
+    object(all, group)?.as_object_mut()?.insert(name.into(), value.into());
+    Some(())
+}
+
+/// No popup or bar of the browser's own over Clad's window.
+fn quiet(all: &mut Value, clad: &[String]) -> Option<()> {
+    for (group, name) in [
+        // "Save password?", "Change your password", autofill of addresses and cards
+        ("profile", "password_manager_enabled"),
+        ("profile", "password_manager_leak_detection"),
+        ("autofill", "profile_enabled"),
+        ("autofill", "credit_card_enabled"),
+        ("translate", "enabled"),
+        // the list that opens by itself when a download finishes (the page says that one started)
+        ("download_bubble", "partial_view_enabled"),
+        ("signin", "allowed_on_next_startup"),
+        // "open these links with this site?"
+        ("custom_handlers", "enabled"),
+    ] {
+        put(all, group, name, false)?;
+    }
+    let map = all.as_object_mut()?;
+    map.insert("credentials_enable_service".into(), false.into());
+    map.insert("credentials_enable_autosignin".into(), false.into());
+    // ended cleanly, so no "Restore pages?" after a crash or a kill
+    put(all, "profile", "exit_type", "Normal")?;
+    put(all, "profile", "exited_cleanly", true)?;
+    // questions for permissions Clad does not use are answered with no (2 = block)
+    let defaults = object(object(all, "profile")?, "default_content_setting_values")?.as_object_mut()?;
+    for name in BLOCKED {
+        defaults.insert(name.into(), 2.into());
+    }
+    // copying and pasting in Clad's own pages never asks (1 = allow)
+    for origin in clad {
+        let clipboard = object(
+            object(object(object(all, "profile")?, "content_settings")?, "exceptions")?,
+            "clipboard",
+        )?;
+        put(clipboard, &format!("{origin},*"), "setting", 1)?;
+    }
+    Some(())
 }
 
 fn apply_noting(profile: &Path, system_frame: bool, done: &str, clad: &[String]) {
@@ -318,6 +395,7 @@ fn set(file: &Path, gtk: bool, frame: Option<bool>, clad: &[String]) -> Option<(
     if !clad.is_empty() {
         allow_links(&mut all, clad)?;
     }
+    quiet(&mut all, clad)?;
     if before.as_ref() == Some(&all) {
         return Some(());
     }
@@ -331,12 +409,8 @@ fn set(file: &Path, gtk: bool, frame: Option<bool>, clad: &[String]) -> Option<(
 /// - protocol_handler.policy.auto_launch_protocols_from_origins [{protocol, allowed_origins}], where the policy
 ///   AutoLaunchProtocolsFromOrigins arrives. It is read for plain http too, which is how Clad is served in a home network.
 fn allow_links(all: &mut Value, clad: &[String]) -> Option<()> {
-    // Bambu Studio: Linux only (contract 40)
-    let schemes: &[&str] = if cfg!(unix) {
-        &["bambustudio", SCHEME]
-    } else {
-        &[SCHEME]
-    };
+    // (Bambu Studio also on Windows: the question would be a popup, contract 52)
+    let schemes: &[&str] = &["bambustudio", SCHEME];
     let handler = object(all, "protocol_handler")?;
     let pairs = object(handler, "allowed_origin_protocol_pairs")?;
     for origin in clad {
@@ -391,4 +465,95 @@ fn object<'a>(parent: &'a mut Value, name: &str) -> Option<&'a mut Value> {
         .entry(name)
         .or_insert_with(|| Value::Object(Map::new()));
     child.is_object().then_some(child)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("clad-prefs-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn read(file: &Path) -> Value {
+        serde_json::from_slice(&fs::read(file).unwrap()).unwrap()
+    }
+
+    fn assert_quiet(all: &Value) {
+        for at in [
+            "/credentials_enable_service",
+            "/credentials_enable_autosignin",
+            "/profile/password_manager_enabled",
+            "/profile/password_manager_leak_detection",
+            "/autofill/profile_enabled",
+            "/autofill/credit_card_enabled",
+            "/translate/enabled",
+            "/download_bubble/partial_view_enabled",
+            "/signin/allowed_on_next_startup",
+            "/custom_handlers/enabled",
+        ] {
+            assert_eq!(all.pointer(at), Some(&false.into()), "{at}");
+        }
+        assert_eq!(all["profile"]["exit_type"], "Normal");
+        assert_eq!(all["profile"]["exited_cleanly"], true);
+        for name in BLOCKED {
+            assert_eq!(all["profile"]["default_content_setting_values"][name], 2, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_new_profile_is_quiet_and_may_use_the_clipboard_on_clad() {
+        let dir = dir("new");
+        let file = dir.join("Default/Preferences");
+        let clad = ["http://192.168.1.20:8801".to_string()];
+        assert!(set(&file, false, None, &clad).is_some());
+        let all = read(&file);
+        assert_quiet(&all);
+        assert_eq!(
+            all["profile"]["content_settings"]["exceptions"]["clipboard"],
+            json!({"http://192.168.1.20:8801,*": {"setting": 1}})
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_existing_profile_keeps_everything_else() {
+        let dir = dir("old");
+        let file = dir.join("Preferences");
+        let before = json!({
+            "credentials_enable_service": true,
+            "translate": {"enabled": true, "other": 1},
+            "profile": {"name": "x", "exit_type": "Crashed",
+                "default_content_setting_values": {"notifications": 1, "images": 1},
+                "content_settings": {"exceptions": {"clipboard": {"https://other.example,*": {"setting": 2}}}}},
+        });
+        fs::write(&file, before.to_string()).unwrap();
+        assert!(set(&file, false, None, &["https://clad.example.org".to_string()]).is_some());
+        let all = read(&file);
+        assert_quiet(&all);
+        assert_eq!(all["translate"]["other"], 1);
+        assert_eq!(all["profile"]["name"], "x");
+        assert_eq!(all["profile"]["default_content_setting_values"]["images"], 1);
+        let clipboard = &all["profile"]["content_settings"]["exceptions"]["clipboard"];
+        assert_eq!(clipboard["https://other.example,*"]["setting"], 2);
+        assert_eq!(clipboard["https://clad.example.org,*"]["setting"], 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn braves_statistics_bar_stays_away_and_an_answered_one_is_left() {
+        let mut all = json!({});
+        local_state(&mut all).unwrap();
+        assert_eq!(
+            all["brave"]["p3a"],
+            json!({"enabled": false, "notice_acknowledged": true})
+        );
+        assert_eq!(all["background_mode"]["enabled"], false);
+        let mut answered = json!({"brave": {"p3a": {"enabled": true, "notice_acknowledged": true}}});
+        local_state(&mut answered).unwrap();
+        assert_eq!(answered["brave"]["p3a"]["enabled"], true);
+    }
 }

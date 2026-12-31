@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { Nav } from './nav.js';
 import { icon } from './icons.js';
 import { createFrames } from './ondemand.js';
+import { ask } from './dialog.js';
 
 // ---------------------------------------------------------------- helpers
 const $ = s => document.querySelector(s);
@@ -388,10 +389,11 @@ function renderDesign() {
     ${mf.printed ? `<span title="Printed parts are weaker than the datasheet: strength is multiplied by this factor">Print knock-down</span><input data-d="knockdown" type="number" step="0.05" min="0.05" max="1" value="${mf.knockdown ?? 0.5}">` : ''}</div>`;
 }
 $('#designbox').addEventListener('change', async e => {
-  const k = e.target.dataset.d, cfg = S.cfg; if (!k) return;
+  const k = e.target.dataset.d; let cfg = S.cfg; if (!k) return;
   if (k === 'part') {
     const picked = [...faceRegions(), ...cfg.supports, ...allLoads()].some(x => x.face_ids?.length);
-    if (picked && !confirm('Another part has other faces: all picked faces will be cleared. Continue?')) { e.target.value = cfg.design.part; return; }
+    if (picked && !await ask('Another part has other faces: all picked faces will be cleared. Continue?', { ok: 'Clear', danger: true })) { e.target.value = S.cfg.design.part; return; }
+    cfg = S.cfg;      // (a save may have replaced it meanwhile)
     cfg.design = { part: e.target.value, version: 'latest' };
     for (const it of [...faceRegions(), ...cfg.supports, ...allLoads().filter(l => l.kind !== 'weight')]) { it.face_ids = []; delete it.face_ids_now; it._edited = false; }
     cfg.regions = cfg.regions.filter(r => !(r.source === 'part' && r.part === e.target.value));
@@ -586,11 +588,11 @@ $('#casetabs').onclick = e => {
   if (S.mode !== 'setup') setMode('setup');
   showCase(+b.dataset.i);
 };
-$('#casebox').addEventListener('click', e => {
+$('#casebox').addEventListener('click', async e => {
   const k = e.target.dataset.load; if (k) return addLoad(k);
   if (e.target.closest('[data-delcase]')) {
     const c = S.cfg.cases[S.caseIdx];
-    if (c.loads.length && !confirm(`Delete "${c.name}" and its ${c.loads.length} load${c.loads.length > 1 ? 's' : ''}?`)) return;
+    if (c.loads.length && !await ask(`Delete "${c.name}" and its ${c.loads.length} load${c.loads.length > 1 ? 's' : ''}?`, { ok: 'Delete', danger: true })) return;
     S.cfg.cases.splice(S.caseIdx, 1); S.active = null; touch(); showCase(Math.max(0, S.caseIdx - 1));
   }
 });
@@ -633,7 +635,7 @@ function renderRuns() {
   }
 }
 async function deleteRun(n) {
-  if (!confirm(`Delete run #${n} and its results?`)) return;
+  if (!await ask(`Delete run #${n} and its results?`, { ok: 'Delete', danger: true })) return;
   try {
     await api(`/api/gens/${S.sid}/runs/${n}`, { method: 'DELETE' });
     if (S.run === n) { closeShape(); if (S.mode !== 'setup') setMode('setup'); }
@@ -989,7 +991,7 @@ async function tick() {
 // ---------------------------------------------------------------- buttons, canvas input
 $('#sdup').onclick = async () => { await save(); try { const d = await api(`/api/gens/${S.sid}/duplicate`, { method: 'POST' }); location.hash = `#/${S.ref}/${d.id}`; } catch (e) { toast(e.message); } };
 $('#sdel').onclick = async () => {
-  if (!confirm(`Delete the study "${S.study.name}" and all its results?`)) return;
+  if (!await ask(`Delete the study "${S.study.name}" and all its results?`, { ok: 'Delete', danger: true })) return;
   clearTimeout(saveT); S.dirty = false;
   try { await api(`/api/gens/${S.sid}`, { method: 'DELETE' }); } catch (e) { return toast(e.message); }
   if (opener && !opener.closed) window.close(); else location.href = `/#/${S.ref}`;
@@ -1059,7 +1061,12 @@ async function init() {
 }
 addEventListener('hashchange', () => location.reload());
 addEventListener('focus', () => { if (S.study && !S.dirty && !S.saving && !S.polling) refreshStudy().catch(() => {}); });
-addEventListener('beforeunload', e => { if (S.dirty) { save(); e.preventDefault(); } });
+// leaving with unsaved work: it is sent along without asking, and the request outlives the page
+addEventListener('pagehide', () => {
+  if (!(S.dirty || S.saving)) return;
+  const body = JSON.stringify(payload());      // (a browser takes at most 64 KB along)
+  fetch(`/api/gens/${S.sid}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body, keepalive: body.length < 60000 }).catch(() => {});
+});
 
 const frames = createFrames({ renderer, scene, camera, canvas, twoPass: true,   // ondemand.js: draw only when something changed
   state: () => [S.mode, S.field, S.run, S.resCase].join() });

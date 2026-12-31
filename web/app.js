@@ -16,6 +16,7 @@ import { accelerate } from './bvh.js';
 import { screenCandidates } from './pickfast.js';
 import { addThreads, threadAttributes, threadText, threadsOn } from './threads.js';
 import { createPrintlist } from './printlist.js';
+import { askText } from './dialog.js';
 
 // ---------------------------------------------------------------- helpers
 const $ = s => document.querySelector(s);
@@ -515,10 +516,10 @@ function renderComments() {
   window.CladEditTray?.sync();          // edittray.js: the comment being edited
 }
 // clicking a comment of the user's own (open or draft) opens it in the edit tray; Claude's comments only toggle focus
-function clickComment(id) {
+async function clickComment(id) {
   const c = S.comments.find(x => x.id === id);
   if (c && c.author === 'user' && (c.status === 'open' || c.status === 'draft') && window.CladEditTray) {
-    if (window.CladEditTray.open(id) === false) return;          // refused (unsaved text in another comment)
+    if (!await window.CladEditTray.open(id)) return;          // refused (unsaved text in another comment)
     if (S.focusComment !== id) focusComment(id);
   } else focusComment(id);
 }
@@ -613,7 +614,7 @@ async function postComment(now) {        // default: a draft in the Edits tray; 
     await loadComments(true);
     if (now) pollChat();
     else toast('Added to edits');
-  } catch (e) { alert('Could not post comment: ' + e.message); }
+  } catch (e) { toast('Could not post comment: ' + e.message, true); }
   $('#cpost').disabled = false;
 }
 $('#cpost').onclick = () => postComment();
@@ -647,7 +648,7 @@ function renderPart() {
   window.CladLibrary?.partExtras(S.part, S.project);      // library parts: read-only note + "Update to revision N"
   const labels = { 'part.stl': 'STL', 'part.step': 'STEP' };
   $('#downloads').innerHTML = (S.version.files.includes('part.stl') ? printLink(`${S.project.slug}/${S.part.slug}`) : '')
-    + S.version.files.filter(f => labels[f]).map(f => `<a href="/api/versions/${S.versionId}/files/${f}">${labels[f]}</a>`).join('');
+    + S.version.files.filter(f => labels[f]).map(f => `<a href="/api/versions/${S.versionId}/files/${f}" download>${labels[f]}</a>`).join('');
   const tt = hasTok(S.version.tokens) ? S.version.tokens : null, tp = hasTok(S.part.tokens_total) ? S.part.tokens_total : null;
   $('#tokrow').hidden = !(tt || tp);
   if (tt || tp) {
@@ -841,7 +842,7 @@ async function answerQuestion(qid, text) {
     const m = await api(`/api/projects/${S.project.slug}/messages`, { method: 'POST', body: { text, author: 'user', reply_to: qid, selections: [] } });
     if (!window.CladLive?.connected()) C.queued.add(m.id);
     addMsgs([m], false); C.ok = true; updateStatus();
-  } catch (e) { btns().forEach(b => b.disabled = false); alert('Could not send answer: ' + e.message); }
+  } catch (e) { btns().forEach(b => b.disabled = false); toast('Could not send answer: ' + e.message, true); }
 }
 // ---- assembly guides (server/guides.py): a card in the chat; guide.js plays it and is loaded on the first Show
 const guideCard = m => `<div class="msg claude gcard" data-id="${m.id}" data-guide="${m.guide?.id ?? ''}"><div class="qhd">${icon('box')}<span>Assembly guide</span><button type="button" class="gmore" aria-label="More">${icon('more')}</button></div>
@@ -940,7 +941,7 @@ async function sendMsg() {
     $('#mtext').value = ''; if (att) { S.selection = []; renderChips(); paint(); }
     if (!window.CladLive?.connected()) C.queued.add(m.id);
     addMsgs([m], false); C.ok = true; updateStatus();
-  } catch (e) { alert('Could not send message: ' + e.message); }
+  } catch (e) { toast('Could not send message: ' + e.message, true); }
   $('#msend').disabled = false;
 }
 $('#msend').onclick = sendMsg;
@@ -1681,8 +1682,8 @@ function renderPartsList() {
   $$('#partslist [data-open]').forEach(b => b.onclick = e => { e.stopPropagation(); navigate(`#/${p.slug}/part/${b.dataset.open}`); });
 }
 $('#newpart').onclick = async () => {
-  const name = prompt('Name of the new part'); if (!name) return;
-  try { await api(`/api/projects/${S.project.slug}/parts`, { method: 'POST', body: { name } }); await reloadProject(); }
+  const slug = S.project.slug, name = await askText('Name of the new part', '', { ok: 'Create' }); if (!name) return;
+  try { await api(`/api/projects/${slug}/parts`, { method: 'POST', body: { name } }); await reloadProject(); }
   catch (e) { toast(e.message, true); }
 };
 $('#viewport').addEventListener('dblclick', ev => {

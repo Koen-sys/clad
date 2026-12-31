@@ -22,6 +22,9 @@ SERIAL, CODE = "01P00A000000000", "12345678"
 results, errors = [], []
 
 
+OK_DIALOGS = "new MutationObserver(() => document.querySelector('dialog.cdlg [data-ok]')?.click()).observe(document, {childList: true, subtree: true})"      # answers Clad's own questions with OK
+
+
 def check(name, ok, extra=""):
     results.append(bool(ok))
     print(("PASS " if ok else "FAIL ") + name + ("" if ok else f"  [{extra}]"), flush=True)
@@ -77,7 +80,7 @@ try:
             pg.on("pageerror", lambda e: errors.append("pageerror " + str(e)))
             pg.on("console", lambda m: errors.append(m.text) if m.type == "error" and "Failed to load resource" not in m.text else None)
             pg.on("request", lambda r: calls.append(r.url) if "/api/printer" in r.url else None)
-            pg.on("dialog", lambda d: d.accept())
+            pg.add_init_script(OK_DIALOGS)
             pg.goto(BASE)
             return pg
 

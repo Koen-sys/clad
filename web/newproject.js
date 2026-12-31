@@ -3,7 +3,7 @@ import { icon } from './icons.js';
 const A = window.CladAccount, { jfetch, esc } = A;
 const $ = s => document.querySelector(s);
 const MAX_IMAGES = 6, MAX_BYTES = 5 * 1024 * 1024, TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
-const toast = (m, bad) => { const t = $('#toast'); if (!t) return alert(m); t.textContent = m; t.className = bad ? 'bad' : ''; t.hidden = false; setTimeout(() => t.hidden = true, 4000); };
+const toast = (m, bad) => { const t = $('#toast'); if (!t) return; t.textContent = m; t.className = bad ? 'bad' : ''; t.hidden = false; setTimeout(() => t.hidden = true, 4000); };
 
 // ---- shared image picker: drag and drop, paste, file picker, thumbnails with remove buttons
 function picker(host, { onChange } = {}) {

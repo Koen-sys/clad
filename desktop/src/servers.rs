@@ -129,7 +129,8 @@ impl Servers {
 pub fn handover(base: &Path, on: &str, door: Option<&str>) -> String {
     let list = Servers::load(base).unwrap_or_default().list;
     let list: Vec<Value> = list.iter().map(|s| json!({"name": s.title(), "url": s.url})).collect();
-    let mut all = json!({"local": crate::shell::LOCAL, "on": on, "servers": list});
+    // (source: this app knows the clad-desktop://source link)
+    let mut all = json!({"local": crate::shell::LOCAL, "on": on, "servers": list, "source": true});
     if let Some(door) = door {
         all["door"] = door.into();
     }
