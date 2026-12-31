@@ -201,6 +201,13 @@ tests `tests/test_project_transfer.py`. **A new table or column that belongs to 
 (a test fails otherwise); an id inside a stored JSON needs its key in `transfer.ID_KEYS` / `remap`, and new files under
 `data/projects/<pid>/` must be collected in `collect` and moved in `_write`. The designer token has no access.
 
+## Export and import of the library (contract 51: `docs/CONTRACT-51-library-transfer.md`)
+`clad library export out.cladlib [--folder PATH] [--items a,b]`. Import (`clad library import file.cladlib --user NAME`) is a
+user action: the service token gets 403, so **leave importing to the user**. Code: `server/libtransfer.py` (also the library
+matching of project import), zip writing/reading shared with contract 44 in `server/archive.py`, tests
+`tests/test_library_transfer.py`, `tests/browser_library_transfer.py`. A new column of `library_items`/`library_revisions`
+that should travel must be added to `libtransfer`. The designer token has no access.
+
 ## The Designer (contracts 17 and 26)
 - Every project is answered by one assistant, "the Designer": the project owner's own Claude, connected over MCP
   (`/mcp`, all projects they own) or, for **host projects** (no owner, or owned by an admin), also me through `clad wait` /

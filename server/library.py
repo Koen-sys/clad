@@ -31,7 +31,7 @@ DATA = Path(os.environ.get("CLAD_DATA", ROOT / "data")).resolve()
 LIBDIR = DATA / "library"
 TRASH_MINUTES = max(1, int(os.environ.get("CLAD_LIBRARY_TRASH_MINUTES", "30")))   # deleted components are purged after this long
 READONLY_MSG = "library parts are read-only; place, measure or reference them (library(\"slug\") in another part's part.py)"
-RESERVED_SLUGS = {"categories", "reseed", "new", "search", "folders", "move", "bulk-delete", "deleted"}
+RESERVED_SLUGS = {"categories", "reseed", "new", "search", "folders", "move", "bulk-delete", "deleted", "export", "import"}
 CATEGORIES = ["motor", "bearing", "fastener", "extrusion", "linear motion", "pulley", "electronics", "other"]
 STEP_PY = '''from pathlib import Path
 from build123d import *

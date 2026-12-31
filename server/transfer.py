@@ -11,51 +11,26 @@ Import trusts nothing in the file: names, sizes and types are checked, only know
 (an id the file does not define becomes -1), stored paths are rebuilt, and no code from the file is run.
 """
 import ast
-import asyncio
-import gzip
-import hashlib
-import io
 import json
 import logging
-import math
 import os
 import re
 import shutil
-import stat
-import threading
 import time
-import uuid
-import zipfile
 from pathlib import Path
 
-from fastapi import HTTPException, Request
+from fastapi import Request
 from fastapi.responses import StreamingResponse
-from starlette.concurrency import run_in_threadpool
 
-from . import activity, assembly, auth, designer, guides, library, projthumb, springs
+from . import activity, archive, assembly, auth, designer, guides, library, libtransfer, projthumb, springs
+from .archive import (CLAD_VERSION, MAX_DATA_JSON, _bad, _check_value, _extract, _json, _new_tmp, _ok_name, _one, _open, _walk,
+                      stream)
+from .libtransfer import brep_hash as _brep_hash, insert as _insert, move as _move
 
 log = logging.getLogger("clad.transfer")
 FORMAT, VERSION = "clad-project", 1
-CLAD_VERSION = "1.1.0"
-CHUNK = 1024 * 1024
-
-
-def max_bytes():
-    """CLAD_IMPORT_MAX_MB: the largest file accepted, and the largest total it may unpack to."""
-    try:
-        return max(1, int(os.environ.get("CLAD_IMPORT_MAX_MB", "4096"))) * 1024 * 1024
-    except ValueError:
-        return 4096 * 1024 * 1024
-
-
-MAX_ENTRIES = 200_000
-MAX_DIRECTORY = 64 * 1024 * 1024        # the zip's own file list
-MAX_DATA_JSON = 256 * 1024 * 1024
-MAX_FILE = 2 * 1024 * 1024 * 1024
-MAX_JSON_FILE = 256 * 1024 * 1024
-MAX_VIEW = 512 * 1024 * 1024            # a view mesh, unpacked
 MAX_ROWS = 500_000
-MAX_TEXT = 4 * 1024 * 1024
+
 
 # table -> {column: type}: i int, f float, s text, j JSON text; a trailing ? allows null. Only these are exported and read.
 SPEC = {
@@ -91,67 +66,13 @@ PROJECT_SPEC = dict(c.split(":") for c in "name:s slug:s description:s? printer:
 SKIPPED_TABLES = {"activity", "designer_runs"}          # logs
 FINAL = ("done", "failed", "cancelled")
 
-SEG = re.compile(r"[A-Za-z0-9_](?:[A-Za-z0-9_ .+()-]{0,118}[A-Za-z0-9_)+-])?")
-EXTS = {".py", ".step", ".stp", ".stl", ".3mf", ".brep", ".json", ".log", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".gz",
-        ".bin", ".npz", ".mp4", ".txt", ".csv", ".dxf"}
-STORED = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".gz", ".3mf", ".npz", ".mp4"}
 PART_SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,99}")
-_import_lock = threading.Lock()
-
-
-class TransferError(Exception):
-    def __init__(self, msg, status=400):
-        super().__init__(msg)
-        self.status = status
-
-
-def _ext(name):
-    return os.path.splitext(name)[1].lower()
-
-
-def _ok_name(name):
-    return bool(SEG.fullmatch(name)) and _ext(name) in EXTS
 
 
 # ====================================================================== export
-def _walk(base, arc, out):
-    """Every regular, allowed file under base -> (arcname, path). Symlinks and hidden files are left out."""
-    try:
-        entries = sorted(os.scandir(base), key=lambda e: e.name)
-    except OSError:
-        return
-    for e in entries:
-        if e.is_symlink() or not SEG.fullmatch(e.name) or ".tmp." in e.name:      # a picture being written
-            continue
-        if e.is_dir():
-            _walk(e.path, f"{arc}/{e.name}", out)
-        elif e.is_file() and _ext(e.name) in EXTS:
-            out.append((f"{arc}/{e.name}", Path(e.path)))
-
-
-def _one(path, arc, out):
-    path = Path(path)
-    if _ok_name(path.name) and path.is_file() and not path.is_symlink():
-        out.append((arc, path))
-        return True
-    return False
-
-
 def _rows(con, table, where, args):
     cols = SPEC[table]
     return [{c: r[c] for c in cols if c in r.keys()} for r in con.execute(f"SELECT * FROM {table} WHERE {where}", args)]
-
-
-def _brep_hash(d):
-    for name in ("part.brep", "source.step"):
-        f = Path(d) / name
-        if f.is_file() and not f.is_symlink():
-            h = hashlib.sha256()
-            with open(f, "rb") as fh:
-                while chunk := fh.read(CHUNK):
-                    h.update(chunk)
-            return f"{name}:{h.hexdigest()}"
-    return None
 
 
 def _used_components(con, data, work_sources):
@@ -262,19 +183,7 @@ def collect(m, ref, stage):
                     comps.append(entry)
             data["library"] = comps
 
-        # a hard link costs nothing and keeps the content when a version is pruned or deleted meanwhile
-        staged = []
-        for i, (arc, path) in enumerate(files):
-            dest = stage / str(i)
-            try:
-                os.link(path, dest)
-            except OSError:
-                shutil.copyfile(path, dest)
-            staged.append((arc, dest))
-        for arc, path in work:                       # work files are edited in place: copies
-            dest = stage / f"w{len(staged)}"
-            shutil.copyfile(path, dest)
-            staged.append((arc, dest))
+        staged = archive.link_files(files, stage, work)     # work files are edited in place: copies
 
     counts = {t: len(data[t]) for t in SPEC}
     counts.update(library=len(data["library"]), files=len(staged), bytes=sum(d.stat().st_size for _, d in staged))
@@ -291,145 +200,7 @@ def _names(images):
     return [n for n in names if isinstance(n, str) and designer._NAME_RE.match(n)] if isinstance(names, list) else []
 
 
-class _Sink(io.RawIOBase):
-    """What zipfile writes, collected until the response takes it (not seekable: zipfile adds data descriptors)."""
-    def __init__(self):
-        self.parts, self.size = [], 0
-
-    def writable(self):
-        return True
-
-    def write(self, b):
-        self.parts.append(bytes(b))
-        self.size += len(b)
-        return len(b)
-
-    def take(self):
-        out, self.parts, self.size = b"".join(self.parts), [], 0
-        return out
-
-
-def _zipinfo(name, stored=False):
-    zi = zipfile.ZipInfo(name, time.localtime()[:6])
-    zi.compress_type = zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED
-    zi._compresslevel = zi.compress_level = 1          # fast; the big files are meshes and STEP text
-    return zi
-
-
-def stream(manifest, data, staged, stage):
-    """The zip, piece by piece: at most about one chunk is held."""
-    sink = _Sink()
-    try:
-        with zipfile.ZipFile(sink, "w", allowZip64=True) as z:
-            z.writestr(_zipinfo("manifest.json"), json.dumps(manifest))
-            z.writestr(_zipinfo("data.json"), json.dumps(data))
-            for arc, path in staged:
-                with open(path, "rb") as src, z.open(_zipinfo(arc, _ext(arc) in STORED), "w", force_zip64=True) as dst:
-                    while chunk := src.read(CHUNK):
-                        dst.write(chunk)
-                        if sink.size >= CHUNK:
-                            yield sink.take()
-                if sink.size >= CHUNK:
-                    yield sink.take()
-        yield sink.take()
-    finally:
-        shutil.rmtree(stage, ignore_errors=True)
-
-
-def _new_tmp(m, kind):
-    root = m.DATA / "tmp"
-    root.mkdir(parents=True, exist_ok=True)
-    for old in root.glob(f"{kind}-*"):               # left by a server that was stopped half way
-        try:
-            if time.time() - old.stat().st_mtime > 86400:
-                shutil.rmtree(old, ignore_errors=True)
-        except OSError:
-            pass
-    d = root / f"{kind}-{uuid.uuid4().hex}"
-    d.mkdir()
-    return d
-
-
 # ====================================================================== import: the archive
-def _bad(msg):
-    return TransferError(f"not a valid Clad project file: {msg}")
-
-
-def _open(path):
-    """The zip with every entry checked; -> (ZipFile, {name: ZipInfo})."""
-    try:
-        with open(path, "rb") as f:
-            end = zipfile._EndRecData(f)
-        if not end:
-            raise _bad("not a zip file")
-        if end[zipfile._ECD_SIZE] > MAX_DIRECTORY or end[zipfile._ECD_ENTRIES_TOTAL] > MAX_ENTRIES:
-            raise _bad("too many files")
-        z = zipfile.ZipFile(path)
-    except (zipfile.BadZipFile, OSError, ValueError, UnicodeDecodeError, NotImplementedError) as ex:
-        raise _bad(str(ex)) from None
-    infos, total = {}, 0
-    for zi in z.infolist():
-        name = zi.orig_filename
-        parts = name.split("/")
-        if name in ("manifest.json", "data.json"):
-            pass
-        elif len(parts) < 3 or parts[0] != "files" or parts[1] not in ("data", "work", "library") or \
-                not all(SEG.fullmatch(x) for x in parts[2:]) or _ext(name) not in EXTS or len(name) > 400:
-            raise _bad(f"unexpected entry {name[:80]!r}")
-        mode = zi.external_attr >> 16
-        if mode and stat.S_IFMT(mode) not in (0, stat.S_IFREG):
-            raise _bad(f"{name[:80]!r} is not a plain file")
-        if zi.flag_bits & 1 or zi.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
-            raise _bad(f"{name[:80]!r}: encrypted or unknown compression")
-        if name in infos:
-            raise _bad(f"{name[:80]!r} is in it twice")
-        if zi.file_size > MAX_FILE:
-            raise TransferError(f"{name[:80]!r} is too large", 413)
-        total += zi.file_size
-        infos[name] = zi
-    if total > max_bytes():
-        raise TransferError(f"the file unpacks to more than {max_bytes() // CHUNK} MB (CLAD_IMPORT_MAX_MB)", 413)
-    return z, infos, total
-
-
-def _json(z, infos, name, limit):
-    zi = infos.get(name)
-    if zi is None:
-        raise _bad(f"{name} is missing")
-    if zi.file_size > limit:
-        raise TransferError(f"{name} is too large", 413)
-    try:
-        return json.loads(z.read(zi), parse_constant=_no_constant)
-    except (ValueError, RecursionError, zipfile.BadZipFile, EOFError) as ex:
-        raise _bad(f"{name}: {str(ex)[:120]}") from None
-
-
-def _no_constant(s):
-    raise ValueError(f"{s} is not allowed")
-
-
-def _check_value(v, typ, where):
-    if v is None:
-        if typ.endswith("?"):
-            return None
-        raise _bad(f"{where} is missing")
-    k = typ[0]
-    if k == "i" and isinstance(v, int) and not isinstance(v, bool) and abs(v) < 2 ** 62:
-        return v
-    if k == "f" and isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
-        return float(v)
-    if k == "s" and isinstance(v, str) and len(v) <= MAX_TEXT:
-        return v
-    if k == "j" and isinstance(v, str) and len(v) <= 16 * MAX_TEXT:
-        try:
-            x = json.loads(v, parse_constant=_no_constant)
-        except (ValueError, RecursionError):
-            raise _bad(f"{where} is not JSON") from None
-        if isinstance(x, (dict, list)):
-            return v
-    raise _bad(f"{where} has the wrong type")
-
-
 def _check_data(data):
     """Only the known columns, each of its type. A column an older Clad did not have stays out (its default applies)."""
     if not isinstance(data, dict) or not isinstance(data.get("project"), dict):
@@ -449,120 +220,13 @@ def _check_data(data):
             ids = [r["id"] for r in out[table]]
             if len(set(ids)) != len(ids):
                 raise _bad(f"{table}: ids repeat")
-    out["library"] = _check_library(data.get("library", []))
+    out["library"] = libtransfer.check_items(data.get("library", []))
     return out
 
 
 _NEEDED = {"id", "part_id", "slug", "name", "kind", "num", "study_id", "n", "status", "version_id", "comment_id", "a_inst",
            "b_inst", "a_conn", "b_conn", "type", "config", "snapshot", "data", "key", "text", "selections", "author",
            "title", "steps"} - {"snapshot"}
-
-
-def _check_library(items):
-    if not isinstance(items, list) or len(items) > 10_000:
-        raise _bad("library")
-    out = []
-    for it in items:
-        try:
-            x = {"key": _check_value(it["key"], "i", "library.key"), "slug": _check_value(it["slug"], "s", "library.slug"),
-                 "name": _check_value(it["name"], "s", "library.name")[:80], "revisions": []}
-            if not library.slug_ok(x["slug"]):
-                raise _bad("library slug")
-            for k in ("category", "description", "tags", "specs", "source_kind", "creator_name"):
-                x[k] = _check_value(it.get(k), "s?", f"library.{k}")
-            x["generic"] = 1 if it.get("generic") else 0
-            for k in ("tags", "specs"):
-                v = json.loads(x[k] or "[]")
-                if not isinstance(v, list):
-                    raise _bad(f"library.{k}")
-            x["tags"] = json.dumps(library.clean_tags(json.loads(x["tags"] or "[]")))
-            x["specs"] = json.dumps(library.clean_specs(json.loads(x["specs"] or "[]")))
-            for r in it["revisions"]:
-                rv = {"rev": _check_value(r["rev"], "i", "library.rev"), "solids": _check_value(r.get("solids", 1), "i", "library.solids"),
-                      "faces": _check_value(r.get("faces", 0), "i", "library.faces"),
-                      "volume": _check_value(r.get("volume"), "f?", "library.volume")}
-                for k in ("creator_name", "note", "source_kind", "filename"):
-                    rv[k] = _check_value(r.get(k), "s?", f"library.{k}")
-                for k in ("bbox", "stats"):
-                    rv[k] = _check_value(r.get(k), "j?", f"library.{k}")
-                if not 0 < rv["rev"] < 10_000:
-                    raise _bad("library.rev")
-                x["revisions"].append(rv)
-            if not x["revisions"] or len({r["rev"] for r in x["revisions"]}) != len(x["revisions"]):
-                raise _bad("library revisions")
-        except (KeyError, TypeError, ValueError, HTTPException) as ex:
-            raise _bad(f"library: {ex}") from None
-        out.append(x)
-    if len({x["key"] for x in out}) != len(out):
-        raise _bad("library keys repeat")
-    return out
-
-
-def _check_content(path, name):
-    """The file is what its name says. Nothing is executed or parsed by the CAD kernel."""
-    ext = _ext(name)
-    with open(path, "rb") as f:
-        head = f.read(2048)
-    size = path.stat().st_size
-    magic = {".png": (b"\x89PNG",), ".jpg": (b"\xff\xd8",), ".jpeg": (b"\xff\xd8",), ".gif": (b"GIF8",), ".webp": (b"RIFF",),
-             ".gz": (b"\x1f\x8b",), ".3mf": (b"PK",), ".npz": (b"PK",)}.get(ext)
-    ok = True
-    if not size:
-        return
-    if magic:
-        ok = head.startswith(magic)
-    elif ext == ".mp4":
-        ok = head[4:8] == b"ftyp"
-    elif ext in (".step", ".stp"):
-        ok = head.lstrip().upper().startswith(b"ISO-10303-21")
-    elif ext == ".json":
-        ok = size <= MAX_JSON_FILE
-        if ok:
-            try:
-                json.loads(path.read_bytes())
-            except (ValueError, RecursionError):
-                ok = False
-    if ok and ext == ".gz":                     # the server unpacks view meshes for some browsers
-        total = 0
-        try:
-            with gzip.open(path, "rb") as z:
-                while chunk := z.read(CHUNK):
-                    total += len(chunk)
-                    if total > MAX_VIEW:
-                        ok = False
-                        break
-        except (OSError, EOFError, ValueError):
-            ok = False
-        except Exception:                       # zlib.error
-            ok = False
-    if not ok:
-        raise _bad(f"{name[:80]!r} is not a {ext[1:]} file")
-
-
-def _extract(z, infos, stage):
-    """Every file into stage/<its name under files/>. The names were checked in _open."""
-    for name, zi in infos.items():
-        if not name.startswith("files/"):
-            continue
-        dest = stage.joinpath(*name.split("/")[1:])
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        left = zi.file_size
-        try:
-            with z.open(zi) as src, open(dest, "xb") as out:
-                while chunk := src.read(CHUNK):
-                    left -= len(chunk)
-                    if left < 0:
-                        raise _bad(f"{name[:80]!r} is larger than it says")
-                    out.write(chunk)
-        except (zipfile.BadZipFile, EOFError, FileExistsError, NotADirectoryError, IsADirectoryError) as ex:
-            raise _bad(f"{name[:80]!r}: {ex}") from None
-        except OSError as ex:
-            raise TransferError(f"could not unpack: {ex.strerror}", 507) from None
-        except Exception as ex:                  # zlib.error
-            if isinstance(ex, TransferError):
-                raise
-            raise _bad(f"{name[:80]!r}: {ex}") from None
-        _check_content(dest, name)
 
 
 # ====================================================================== import: new ids
@@ -655,40 +319,17 @@ def rewrite_library(source, renames):
 
 
 # ====================================================================== import: rows and files
-def _insert(con, table, row):
-    cols = list(row)
-    return con.execute(f"INSERT INTO {table}({','.join(cols)}) VALUES({','.join('?' * len(cols))})",
-                       [row[c] for c in cols]).lastrowid
-
-
-def _move(src, dest):
-    if src.exists():
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(src), str(dest))
-        return True
-    return False
-
-
 def _library_import(m, con, comps, stage, made):
     """Each referenced component: an identical one already here (same geometry), else a new one in the folder "Imported".
     -> ({old key: (item id, {old rev: new rev}, new slug)}, {old slug: (new slug, revs)}, names added)"""
     by_key, renames, added = {}, {}, []
+    here = libtransfer.Matcher(con)
     for c in comps:
         dirs = {r["rev"]: stage / "library" / str(c["key"]) / f"rev-{r['rev']}" for r in c["revisions"]}
         hashes = {rev: _brep_hash(d) for rev, d in dirs.items()}
         if not all(hashes.values()):
             raise _bad(f"the files of the library component {c['slug']!r} are missing")
-        match = None
-        candidates = {}
-        for r in c["revisions"]:
-            for row in con.execute("SELECT r.item_id, r.rev FROM library_revisions r JOIN library_items i ON i.id=r.item_id "
-                                   "WHERE i.deleted=0 AND r.faces=? AND r.solids=?", (r["faces"], r["solids"])):
-                if _brep_hash(library.rev_dir(row["item_id"], row["rev"])) == hashes[r["rev"]]:
-                    candidates.setdefault(row["item_id"], {}).setdefault(r["rev"], row["rev"])
-        for iid, revs in sorted(candidates.items()):
-            if len(revs) == len(c["revisions"]):
-                match = (iid, revs)
-                break
+        match = here.containing({r["rev"]: (r["solids"], r["faces"], hashes[r["rev"]]) for r in c["revisions"]})
         if match:
             iid, revs = match
             slug = con.execute("SELECT slug FROM library_items WHERE id=?", (iid,)).fetchone()["slug"]
@@ -699,24 +340,9 @@ def _library_import(m, con, comps, stage, made):
             folder = folder[0] if folder else _insert(con, "library_folders",
                                                       {"name": "Imported", "parent_id": None, "created_by": uid,
                                                        "created": time.time(), "sort": 1000})
-            slug = library.unique_slug(con, c["slug"])
-            now = time.time()
-            iid = _insert(con, "library_items", {
-                "slug": slug, "name": c["name"], "category": library.clean_category(c["category"] or "other"),
-                "description": (c["description"] or "")[:2000], "tags": c["tags"], "specs": c["specs"], "generic": c["generic"],
-                "source_kind": (c["source_kind"] or "step")[:20], "creator_id": uid,
-                "creator_name": (c["creator_name"] or "")[:80], "created": now, "updated": now,
-                "current_rev": max(r["rev"] for r in c["revisions"]), "folder_id": folder})
-            root = library.LIBDIR / str(iid)
-            shutil.rmtree(root, ignore_errors=True)          # a leftover of an item that is gone
-            made.append(root)
-            for r in c["revisions"]:
-                _insert(con, "library_revisions", {
-                    "item_id": iid, "rev": r["rev"], "created": now, "creator_id": uid,
-                    "creator_name": (r["creator_name"] or "")[:80], "note": (r["note"] or "")[:500],
-                    "source_kind": (r["source_kind"] or "step")[:20], "filename": (r["filename"] or "")[:120] or None,
-                    "solids": r["solids"], "faces": r["faces"], "volume": r["volume"], "bbox": r["bbox"], "stats": r["stats"]})
-                _move(dirs[r["rev"]], library.rev_dir(iid, r["rev"]))
+            now = time.time()                            # a project brings only the revisions it uses: dated now
+            fresh = {**c, "revisions": [{**r, "created": now} for r in c["revisions"]]}
+            iid, slug = libtransfer.new_item(con, fresh, dirs, uid, folder, made)
             revs = {r["rev"]: r["rev"] for r in c["revisions"]}
             added.append(c["name"])
         by_key[c["key"]] = (iid, revs, slug)
@@ -1016,21 +642,12 @@ def _run_files(src, dest, maps):
 
 def import_file(m, path, tmp):
     """Import the archive at `path` (inside the scratch folder `tmp`) as a new project of whoever asks."""
-    z, infos, total = _open(path)
+    z, infos, total = _open(path, lambda name: archive.plain_name(name, ("data", "work", "library")))
     made = []
     try:
         with z:
-            manifest = _json(z, infos, "manifest.json", 1024 * 1024)
-            if not isinstance(manifest, dict) or manifest.get("format") != FORMAT or not isinstance(manifest.get("version"), int):
-                raise _bad("manifest")
-            if manifest["version"] > VERSION:
-                raise TransferError(f"this file was made by a newer Clad (project format {manifest['version']}, "
-                                    f"this server reads {VERSION}). Update this server first.")
-            if manifest["version"] < 1:
-                raise _bad("manifest version")
-            free = shutil.disk_usage(tmp).free
-            if total + 200 * CHUNK > free:
-                raise TransferError(f"not enough disk space: the project needs {total // CHUNK} MB, {free // CHUNK} MB are free", 507)
+            archive.read_manifest(z, infos, FORMAT, VERSION)
+            archive.check_space(total, tmp)
             data = _check_data(_json(z, infos, "data.json", MAX_DATA_JSON))
             _check_rows(data)
             stage = tmp / "files"
@@ -1040,10 +657,9 @@ def import_file(m, path, tmp):
     except BaseException as ex:
         for d in made:                               # the transaction is rolled back already
             shutil.rmtree(d, ignore_errors=True)
-        if isinstance(ex, (KeyError, TypeError, ValueError, AttributeError, RecursionError)) \
-                or type(ex).__name__ in ("IntegrityError", "InterfaceError"):
-            log.warning("project import refused", exc_info=True)
-            raise _bad("its data does not fit together") from None
+        refusal = archive.refused(ex, log)
+        if refusal:
+            raise refusal from None
         raise
 
 
@@ -1054,39 +670,7 @@ def is_project_file(upload):
 
 async def receive(m, request: Request, upload=None):
     """The import route's project branch: the body (or one multipart file) is streamed to disk, then imported."""
-    limit = max_bytes()
-    tmp = await run_in_threadpool(_new_tmp, m, "import")
-    try:
-        path, size = tmp / "upload.cladproj", 0
-        too_big = TransferError(f"the file is larger than {limit // CHUNK} MB (CLAD_IMPORT_MAX_MB)", 413)
-        try:
-            declared = int(request.headers.get("content-length", "0"))
-        except ValueError:
-            declared = 0
-        if upload is None and declared > limit:
-            raise too_big
-        with open(path, "wb") as f:
-            if upload is None:
-                async for chunk in request.stream():
-                    size += len(chunk)
-                    if size > limit:
-                        raise too_big
-                    await run_in_threadpool(f.write, chunk)
-            else:
-                while chunk := await upload.read(CHUNK):
-                    size += len(chunk)
-                    if size > limit:
-                        raise too_big
-                    await run_in_threadpool(f.write, chunk)
-
-        def run():
-            with _import_lock:                       # one at a time: memory and disk
-                return import_file(m, path, tmp)
-        return await run_in_threadpool(run)
-    except TransferError as ex:
-        raise HTTPException(ex.status, str(ex)) from None
-    finally:
-        await asyncio.shield(run_in_threadpool(shutil.rmtree, tmp, True))
+    return await archive.receive(m, request, upload, "upload.cladproj", lambda path, tmp: import_file(m, path, tmp))
 
 
 def register(app, m):

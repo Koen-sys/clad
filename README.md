@@ -354,7 +354,7 @@ list each in `clad-desktop.manifest` (`file <name> <size> <sha256>`) before it i
 | `CLAD_DESIGNER_NET` | unset | Networks (CIDR, comma separated) from which only the designer token is accepted, on every path |
 | `CLAD_MCP_ORIGINS` | none | Further allowed origins for that sign-in, comma separated |
 | `CLAD_MCP_ACCESS_TTL` | `3600` | Lifetime of MCP access tokens in seconds (refreshed automatically) |
-| `CLAD_IMPORT_MAX_MB` | `4096` | Largest `.cladproj` accepted by the project import, packed and unpacked |
+| `CLAD_IMPORT_MAX_MB` | `4096` | Largest `.cladproj` or `.cladlib` accepted by an import, packed and unpacked |
 | `CLAD_SECURE_COOKIES` | unset | `1` adds `Secure` to the session cookie (use behind HTTPS) |
 
 ## Accounts and login
@@ -404,6 +404,14 @@ token imports as an unowned project). API: `GET /api/projects/{ref}/export` (own
 - **Importing** runs no code from the file. Names, sizes, types and every stored id are checked; a file from a newer format
   is refused. `CLAD_IMPORT_MAX_MB` (4096) limits the file and what it unpacks to. Behind a reverse proxy, allow request
   bodies of that size.
+
+## Moving the component library to another server
+**Export** on the library page (or **Export folder** in a folder's menu, or **Export N** in select mode) downloads
+`<server>-library-<date>.cladlib`; **Import** on the other server's library page (or drop the file on it) adds it. Nothing is
+deleted or overwritten: components that are already there are skipped, newer revisions of one are appended (only for its
+creator or an admin), and one with another history is added under a new name (`-2`). CLI: `clad library export OUT.cladlib
+[--folder PATH] [--items a,b]`, `clad library import FILE.cladlib --user NAME` (importing needs a user account; the password is
+asked for, or read from `CLAD_PASSWORD`).
 
 ## Security
 Clad now has accounts (see above). Put it behind HTTPS before exposing it beyond a trusted network (private network or Tailscale).

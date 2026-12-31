@@ -91,6 +91,8 @@
   clad lib measure SLUG face:3 [face:7]                      exact measurement on a component (indices as in `lib show`)
   clad lib add PROJECT SLUG [--at x,y,z] [--rot rx,ry,rz] [--name N]   add it to a project as a read-only part + instance
   clad lib download SLUG out.step                            the component's STEP file (adding/editing components: UI only)
+  clad library export OUT.cladlib [--folder PATH] [--items a,b]   the library (or a folder, or some components) as one file
+  clad library import FILE.cladlib [--user NAME]             add such a file's components (logs in; never overwrites)
   clad build PROJECT part.py [-m MSG] [-a 3,4]  build a new version (-a: comment ids it addresses)
   clad comments PROJECT [-s open,addressed|all] [--json]   comments with geometry + snapshot paths
 
@@ -712,11 +714,11 @@ def multipart(files, fields):
     return out + f"--{bd}--\r\n".encode(), "multipart/form-data; boundary=" + bd
 
 
-def cmd_export(a):
-    part = a.out + ".part"
-    req = urllib.request.Request(URL + f"/api/projects/{a.project}/export", headers=_headers())
+def _download(path, out, headers):
+    """A file of the server -> `out`, complete or not at all. -> its size."""
+    part = out + ".part"
     try:
-        with urllib.request.urlopen(req, timeout=600) as r, open(part, "wb") as f:
+        with urllib.request.urlopen(urllib.request.Request(URL + path, headers=headers), timeout=600) as r, open(part, "wb") as f:
             done = shown = 0
             while chunk := r.read(1024 * 1024):
                 f.write(chunk)
@@ -724,35 +726,118 @@ def cmd_export(a):
                 if sys.stderr.isatty() and done - shown >= 10 * 1024 * 1024:
                     shown = done
                     print(f"\r{done // (1024 * 1024)} MB", end="", file=sys.stderr, flush=True)
-        os.replace(part, a.out)
+        os.replace(part, out)
     except urllib.error.HTTPError as e:
         sys.exit(f"clad: export failed ({e.code}): {e.read().decode(errors='replace')[:300]}")
+    except urllib.error.URLError as e:
+        sys.exit(f"clad: export failed: {e.reason}")
     finally:
         if os.path.exists(part):
             os.unlink(part)
+    return done
+
+
+def cmd_export(a):
+    done = _download(f"/api/projects/{a.project}/export", a.out, _headers())
     print(f"{a.out} ({done / 1e6:.1f} MB)")
 
 
-def cmd_import_project(a):
-    if not os.path.isfile(a.file):
-        sys.exit(f"clad: no such file {a.file}")
-    size = os.path.getsize(a.file)
+def _upload(path, file, headers, what):
+    """A file streamed to the server as the request body (never held in memory). -> the answer."""
+    size = os.path.getsize(file)
     print(f"uploading and importing {size / 1e6:.1f} MB...", file=sys.stderr)
-    with open(a.file, "rb") as f:                        # streamed: the file is never held in memory
-        req = urllib.request.Request(URL + "/api/projects/import", data=f, method="POST",
-                                     headers=_headers({"Content-Type": "application/zip", "Content-Length": str(size)}))
+    with open(file, "rb") as f:
+        req = urllib.request.Request(URL + path, data=f, method="POST",
+                                     headers={**headers, "Content-Type": "application/zip", "Content-Length": str(size)})
         try:
             with urllib.request.urlopen(req, timeout=1800) as r:
-                res = json.loads(r.read())
+                return json.loads(r.read())
         except urllib.error.HTTPError as e:
             raw = e.read().decode(errors="replace")
             try:
                 raw = json.loads(raw).get("detail", raw)
             except json.JSONDecodeError:
                 pass
-            sys.exit(f"clad: import failed ({e.code}): {raw}")
+            sys.exit(f"clad: {what} failed ({e.code}): {raw}")
         except urllib.error.URLError as e:
-            sys.exit(f"clad: import failed: {e.reason}")
+            sys.exit(f"clad: {what} failed: {e.reason}")
+
+
+def _login(name):
+    """-> headers of a user session: importing into the library is a user action, the service token may not."""
+    import getpass
+    name = name or os.environ.get("CLAD_USER") or (input("Name: ") if sys.stdin.isatty() else "")
+    password = os.environ.get("CLAD_PASSWORD") or (getpass.getpass() if sys.stdin.isatty() else "")
+    if not name or not password:
+        sys.exit("clad: log in with --user NAME and the password (asked for, or CLAD_PASSWORD)")
+    req = urllib.request.Request(URL + "/api/auth/login", data=json.dumps({"name": name, "password": password}).encode(),
+                                 method="POST", headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            cookie = next((c.split(";")[0] for c in r.headers.get_all("set-cookie") or [] if c.startswith("clad_session=")), None)
+    except urllib.error.HTTPError as e:
+        sys.exit(f"clad: log in failed ({e.code})")
+    except urllib.error.URLError as e:
+        sys.exit(f"clad: log in failed: {e.reason}")
+    if not cookie:
+        sys.exit("clad: log in failed: no session")
+    return {"Cookie": cookie}
+
+
+def _logout(headers):
+    try:
+        urllib.request.urlopen(urllib.request.Request(URL + "/api/auth/logout", data=b"", method="POST", headers=headers), timeout=30).close()
+    except (OSError, urllib.error.URLError):
+        pass
+
+
+def _library_folder(ref, headers):
+    """'Bearings/Linear' -> the folder's id."""
+    want = [x.strip().lower() for x in re.split(r"\s*[/>]\s*", ref) if x.strip()]
+    try:
+        with urllib.request.urlopen(urllib.request.Request(URL + "/api/library/folders", headers=headers), timeout=60) as r:
+            folders = json.loads(r.read())["folders"]
+    except urllib.error.URLError as e:
+        sys.exit(f"clad: could not read the folders: {getattr(e, 'reason', e)}")
+    hits = [f for f in folders if [x.lower() for x in f["path"].split(" / ")] == want]
+    if not hits:
+        sys.exit(f"clad: no library folder {ref!r}")
+    return hits[0]["id"]
+
+
+def cmd_library(a):
+    """The library as one file (.cladlib), to move it between servers."""
+    if a.action == "import":
+        if not os.path.isfile(a.file):
+            sys.exit(f"clad: no such file {a.file}")
+        headers = _login(a.user)
+        try:
+            res = _upload("/api/library/import", a.file, headers, "import")
+        finally:
+            _logout(headers)
+        print(f"Imported {res['imported']}, updated {res['updated']}, skipped {res['skipped']}")
+        for x in res["items"]["skipped"]:
+            if x["reason"] != "already here":
+                print(f"  {x['slug']}: {x['reason']}")
+        return
+    headers = _login(a.user) if a.user else _headers()
+    try:
+        query = {}
+        if a.folder:
+            query["folder"] = _library_folder(a.folder, headers)
+        if a.items:
+            query["items"] = a.items
+        done = _download("/api/library/export" + ("?" + urllib.parse.urlencode(query) if query else ""), a.file, headers)
+    finally:
+        if a.user:
+            _logout(headers)
+    print(f"{a.file} ({done / 1e6:.1f} MB)")
+
+
+def cmd_import_project(a):
+    if not os.path.isfile(a.file):
+        sys.exit(f"clad: no such file {a.file}")
+    res = _upload("/api/projects/import", a.file, _headers(), "import")
     print(f"imported {res['parts']} part(s) as project {res['project']['slug']}")
     if res.get("library_added"):
         print("added to the library (folder Imported): " + ", ".join(res["library_added"]))
@@ -2056,6 +2141,8 @@ def main():
     s.add_argument("-o", "--out"); s.set_defaults(f=cmd_render)
     s = sub.add_parser("lib"); s.add_argument("args", nargs="+"); s.add_argument("--folder"); s.add_argument("--category", dest="folder")
     s.add_argument("--at"); s.add_argument("--rot"); s.add_argument("--name"); s.set_defaults(f=cmd_lib)
+    s = sub.add_parser("library"); s.add_argument("action", choices=["export", "import"]); s.add_argument("file")
+    s.add_argument("--folder"); s.add_argument("--items"); s.add_argument("--user"); s.set_defaults(f=cmd_library)
     s = sub.add_parser("url"); s.add_argument("project"); s.set_defaults(f=cmd_url)
     s = sub.add_parser("print"); s.add_argument("args", nargs="+"); s.add_argument("--part"); s.add_argument("--printer")
     s.add_argument("--nozzle"); s.add_argument("--material", action="append"); s.add_argument("--orient", type=int)
