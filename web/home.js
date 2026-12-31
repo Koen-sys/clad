@@ -225,7 +225,7 @@ function render() {
 
   const back = '<button type="button" class="hback linkbtn" data-key="back" data-back>' + icon('left') + 'Projects</button>';
   const content = () => !H.ps.length
-    ? emptyHtml('No projects yet', 'Start a project, or drop a <code>.step</code> file anywhere on this page. The Designer can also make one with <code>clad new "Name"</code>.',
+    ? emptyHtml('No projects yet', 'Start a project, or drop a <code>.step</code> file anywhere on this page.',
       '<button type="button" class="primary" data-new>New project</button><button type="button" data-import>Import</button>')
     : (q ? resultsHtml(found) : back + headHtml(p) + partsHtml(p)) + selbarHtml();
   let html = content();
@@ -537,6 +537,8 @@ addEventListener('keydown', e => {
 async function presence(pr) {
   const el = $('#presence'); if (!el) return;
   const A = window.CladAccount;
+  H.pr = pr;
+  if (!pr?.connected && A && !A.loaded) return;   // the account isn't known yet: don't say "not connected" before the check (login.js calls again)
   if (!pr?.connected && A?.user && Date.now() - H.mcpAt > 30000) {
     H.mcpAt = Date.now();
     try { H.mcp = (await api('/api/me/mcp')).apps.length; } catch { H.mcp = null; }
@@ -582,4 +584,4 @@ remember();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
 narrow.addEventListener('change', () => render());
 
-window.CladHome = { show, poll: () => load(), refresh: () => load(true), presence, removeProject };
+window.CladHome = { show, poll: () => load(), refresh: () => load(true), presence, again: () => presence(H.pr), removeProject };

@@ -25,6 +25,7 @@ A.load = async () => {
   try { A.user = await jfetch('/api/auth/me'); } catch { A.user = null; }
   try { A.cfg = await jfetch('/api/auth/config'); } catch { /* keep defaults */ }
   A.loaded = true; A.renderMenu();
+  window.CladHome?.again?.();   // the start page's Designer line waited for the account
   if (A.cfg.local) import('/localmode.js');
   // the MCP consent page sends logged-out users here with ?next=/oauth/authorize?...: go back there after log in / sign up
   const back = new URLSearchParams(location.search).get('next');
