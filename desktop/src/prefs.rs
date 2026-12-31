@@ -16,20 +16,20 @@ pub const POPUP: &str = "popup-profile";
 
 use serde_json::{Map, Value, json};
 
-use crate::SCHEME;
+use crate::servers::Servers;
+use crate::{SCHEME, paths};
 
 #[cfg(unix)]
-use crate::{paths, popup, ui};
+use crate::{popup, ui};
 
 /// Next to browser.txt: the profile that has been given the look, and a second line "system" if that is the look with the
 /// system's title bar. It is done once (and again when the look changes), so that a choice made later stays.
 #[cfg(unix)]
 const DONE: &str = "gtk-look";
 /// The same for the local mode profile.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 const DONE_LOCAL: &str = "gtk-look-local";
-/// The local mode window's profile, next to "profile".
-#[cfg(target_os = "linux")]
+/// The profile of the chooser and of local mode's window, next to "profile".
 pub const LOCAL: &str = "local-profile";
 /// Next to it: when the user was last asked to start Clad again.
 #[cfg(unix)]
@@ -40,10 +40,18 @@ const ALLOWED: &str = "/profile/content_settings/exceptions/mixed_script/http:~1
 
 /// Call before the browser starts. A failure is never a reason not to start: it is simply tried again the next time.
 pub fn apply(profile: &Path, system_frame: bool) {
+    // every saved server, and those the profile has been to
+    let mut clad = visited(profile);
+    let saved = paths::base().ok().and_then(|base| Servers::load(&base));
+    for server in saved.unwrap_or_default().list {
+        if !clad.contains(&server.url) {
+            clad.push(server.url);
+        }
+    }
     #[cfg(unix)]
-    apply_noting(profile, system_frame, DONE, &visited(profile));
+    apply_noting(profile, system_frame, DONE, &clad);
     #[cfg(windows)]
-    apply_noting(profile, system_frame, "", &visited(profile));
+    apply_noting(profile, system_frame, "", &clad);
 }
 
 /// The addresses of the Clad servers this profile has been to: connect.html goes to `<origin>/?app=1`, and the browser's
@@ -81,10 +89,12 @@ fn visited(profile: &Path) -> Vec<String> {
     found
 }
 
-/// The local mode window's profile: the same settings, and the browser ends with its last window (the server stops then).
-#[cfg(target_os = "linux")]
+/// The profile of our own pages and local mode: the same settings, and the browser ends with its last window (the server
+/// stops then).
 pub fn apply_local(profile: &Path, system_frame: bool) {
     // any port of this computer: it changes with every start, and is not known before the browser is started
+    #[cfg(windows)]
+    const DONE_LOCAL: &str = "";
     apply_noting(profile, system_frame, DONE_LOCAL, &["http://127.0.0.1".to_string()]);
     if in_use(profile) {
         return;
@@ -261,7 +271,7 @@ fn ask_for_restart(preferences: &Path) {
 
 /// The browser holds "lockfile" open, so that it cannot be removed; one left over from a crash can.
 #[cfg(windows)]
-fn in_use(profile: &Path) -> bool {
+pub fn in_use(profile: &Path) -> bool {
     fs::remove_file(profile.join("lockfile")).is_err_and(|e| e.kind() != ErrorKind::NotFound)
 }
 

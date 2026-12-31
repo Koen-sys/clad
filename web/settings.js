@@ -10,6 +10,11 @@ function canSwitch() {
   return (major - 1 || minor - 1 || patch - 1) >= 0;
 }
 
+// the name in the app's server list
+function serverName() {
+  try { return localStorage.getItem('clad.appname') || location.host; } catch { return location.host; }
+}
+
 A.pages.settings = async root => {
   const u = A.user;
   root.innerHTML = `<h1>Settings</h1>
@@ -17,7 +22,7 @@ A.pages.settings = async root => {
     <form id="s-name" class="acct-row"><input name="name" value="${esc(u.name)}" maxlength="80" aria-label="Name"><button>Save name</button></form>
     <div class="mute">${esc(u.email)}${u.is_admin ? ' · admin' : ''}</div></section>
   ${canSwitch() ? `<section class="acct-card" id="s-server"><h3>Server</h3>
-    <div class="acct-row acct-server"><span>${A.cfg.local ? 'This PC' : esc(location.host)}</span><button type="button" id="s-switch">Switch</button></div></section>` : ''}
+    <div class="acct-row acct-server"><span>${A.cfg.local ? 'This PC' : esc(serverName())}</span><button type="button" id="s-switch">Switch</button></div></section>` : ''}
   <section class="acct-card" id="s-own"><h3>Connect the Designer</h3>
     <p class="mute">The Designer is your own Claude, on your own Claude plan (Claude Code or claude.ai). It works on all your projects. You sign in to Clad in the browser; Clad never sees your Claude login.</p>
     ${u.is_admin ? '<p class="mute">As an admin you can also use Claude Code on this server: ask it to watch Clad (it runs <code>clad wait</code>). It handles the projects of admins and those without an owner.</p>' : ''}

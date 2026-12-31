@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::paths;
+use crate::servers::Server;
 
 const PAGE: &str = include_str!("../connect.html");
 #[cfg(unix)]
@@ -67,15 +68,16 @@ impl Browser {
         }
     }
 
-    /// Writes the connect page (so that an update brings its new page) and starts the browser.
-    pub fn open(&self, change_address: bool) -> Result<(), String> {
+    /// Writes the connect page (so that an update brings its new page) and starts the browser on it, for `server`.
+    pub fn open_server(&self, server: &Server) -> Result<(), String> {
         let dir = self.dir()?;
         std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
-        let page = write_page(&dir)?;
-        let mut url = file_url(&page);
-        if change_address {
-            url.push_str("#change");
-        }
+        let url = format!(
+            "{}#open={}&name={}",
+            file_url(&write_page(&dir)?),
+            encode(&server.url),
+            encode(server.title())
+        );
         let system = self.system_frame();
         crate::prefs::apply(&dir.join(crate::prefs::WEB), system);
         self.show(&url, crate::prefs::WEB, system, &["--start-maximized"])
@@ -84,7 +86,6 @@ impl Browser {
 
     /// A window of local mode, with a profile of its own, so that the caller can tell when it is closed. It starts on the
     /// connect page, which goes on to `go` (on 127.0.0.1): so the window has the same name as every other window of the app.
-    #[cfg(target_os = "linux")]
     pub fn open_local(&self, go: &str) -> Result<std::process::Child, String> {
         let dir = self.dir()?;
         std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
@@ -92,6 +93,15 @@ impl Browser {
         let system = self.system_frame();
         crate::prefs::apply_local(&dir.join(crate::prefs::LOCAL), system);
         self.show(&url, crate::prefs::LOCAL, system, &["--start-maximized"])
+    }
+
+    /// The chooser in the web profile, so that the connect page can hand it the address an earlier app saved there.
+    pub fn open_migrating(&self, chooser: &str) -> Result<std::process::Child, String> {
+        let dir = self.dir()?;
+        let url = format!("{}#go={chooser}?migrate", file_url(&write_page(&dir)?));
+        let system = self.system_frame();
+        crate::prefs::apply(&dir.join(crate::prefs::WEB), system);
+        self.show(&url, crate::prefs::WEB, system, &["--start-maximized"])
     }
 
     /// Opens the small update window. It has a profile of its own, made new each time: a running browser applies its own
@@ -380,6 +390,20 @@ fn app_path(exe: &str) -> Option<PathBuf> {
         let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
         Some(PathBuf::from(String::from_utf16_lossy(&buf[..len]).trim_matches('"')))
     })
+}
+
+/// Every byte that is not plainly safe, percent-encoded.
+fn encode(text: &str) -> String {
+    let safe = |b: &u8| b.is_ascii_alphanumeric() || b"._~-".contains(b);
+    text.bytes()
+        .map(|b| {
+            if safe(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
 }
 
 /// file:// URL with every byte that is not plainly safe percent-encoded.

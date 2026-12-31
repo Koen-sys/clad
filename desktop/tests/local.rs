@@ -34,6 +34,7 @@ fn setup(name: &str, version: &str) -> Setup {
     let (user, server, key) = (User::new(name), Server::start(), key());
     user.install(version);
     std::fs::remove_file(user.base().join("mode")).unwrap();
+    std::fs::remove_file(user.base().join("servers.json")).unwrap();
     let browser = user.root.join("bin/chromium");
     let root = user.root.display();
     std::fs::write(
@@ -171,6 +172,10 @@ impl App {
     fn page(&mut self, user: &User) -> Page {
         let line = self.browser(user);
         assert!(line.contains("/local-profile "), "{line}");
+        self.page_of(&line, user)
+    }
+
+    fn page_of(&mut self, line: &str, user: &User) -> Page {
         assert!(line.contains(&format!("--class={}", user.window_id())), "{line}");
         let url = line.split(' ').next().unwrap();
         assert!(
@@ -178,6 +183,7 @@ impl App {
             "{line}"
         );
         let url = url.split("#go=http://").nth(1).unwrap();
+        let url = url.strip_suffix("?migrate").unwrap_or(url);
         let (host, path) = url.split_at(url.find('/').unwrap());
         Page {
             host: host.to_string(),
@@ -262,11 +268,15 @@ fn local_is_chosen_downloaded_started_and_stopped_with_the_window() {
     let page = app.page(&s.user);
     let (status, html) = page.get("");
     assert!(
-        status == 200 && html.contains(">Local<") && html.contains(">Web<"),
+        status == 200 && html.contains("'This PC'") && html.contains(">Add server<"),
         "{status}"
     );
     assert_eq!(page.get("icon.png").0, 200);
-    page.until("choose");
+    let choose = page.until("choose");
+    assert!(
+        choose.contains("\"local\":true") && choose.contains("\"servers\":[]"),
+        "{choose}"
+    );
     assert_eq!(s.server.requests(), 0, "nothing is fetched before the choice");
     assert_eq!(page.post("local"), 204);
     let go = page.until("go");
@@ -322,29 +332,48 @@ fn local_is_chosen_downloaded_started_and_stopped_with_the_window() {
     app.ends();
 }
 
+/// The fake release server is also a Clad that is there.
+fn healthy(s: &Setup) {
+    let mut served = s.server.served.lock().unwrap();
+    served.files.insert("/healthz".into(), br#"{"ok":true}"#.to_vec());
+}
+
+/// encodeURIComponent, as far as the addresses here need it.
+fn enc(text: &str) -> String {
+    text.replace(':', "%3A").replace('/', "%2F").replace(' ', "%20")
+}
+
+/// Adds the fake Clad in the chooser and clicks it.
+fn open_web(s: &Setup, page: &Page) {
+    healthy(s);
+    assert_eq!(page.post(&format!("add?address={}", enc(&s.server.url))), 204);
+    assert_eq!(page.post(&format!("open?url={}", enc(&s.server.url))), 204);
+}
+
+fn opened(s: &Setup, line: &str) {
+    let url = line.split(' ').next().unwrap();
+    let want = format!("connect.html#open={}&name=127.0.0.1", enc(&s.server.url));
+    assert!(line.contains("/profile ") && url.ends_with(&want), "{line}");
+}
+
+fn saved(s: &Setup) -> serde_json::Value {
+    read(s.user.base().join("servers.json"))
+}
+
 #[test]
-fn web_is_the_connect_page_and_is_remembered() {
+fn a_server_of_the_list_is_opened_and_opens_directly_the_next_time() {
     let s = setup("web", "1.2.0");
     let mut app = s.start(&[]);
     let page = app.page(&s.user);
     page.until("choose");
-    assert_eq!(page.post("web"), 204);
-    let line = app.browser(&s.user);
-    assert!(
-        line.contains("/profile ") && line.split(' ').next().unwrap().ends_with("connect.html"),
-        "{line}"
-    );
+    open_web(&s, &page);
+    opened(&s, &app.browser(&s.user));
     page.until("close");
     app.ends();
     assert_eq!(std::fs::read_to_string(s.user.base().join("mode")).unwrap(), "web");
+    assert_eq!(saved(&s)["last"], s.server.url.as_str());
     let mut app = s.start(&[]);
-    assert!(
-        app.browser(&s.user)
-            .split(' ')
-            .next()
-            .unwrap()
-            .ends_with("connect.html")
-    );
+    opened(&s, &app.browser(&s.user));
     app.ends();
     // "Switch server" asks again; closing the window changes nothing
     let mut app = s.start(&["--switch-server"]);
@@ -352,13 +381,148 @@ fn web_is_the_connect_page_and_is_remembered() {
     s.close_window();
     app.ends();
     assert_eq!(std::fs::read_to_string(s.user.base().join("mode")).unwrap(), "web");
+    assert_eq!(saved(&s)["last"], s.server.url.as_str());
     let entry = std::fs::read_to_string(s.user.home().join(".local/share/applications/clad-desktop.desktop")).unwrap();
     let exe = s.user.installed().display().to_string().replace('%', "%%");
     assert!(
-        entry.contains("Actions=change-address;switch-server;\n")
+        entry.contains("Actions=switch-server;\n")
             && entry.contains(&format!("Name=Switch server\nExec=\"{}\" --switch-server\n", exe)),
         "{entry}"
     );
+}
+
+#[test]
+fn servers_are_added_renamed_and_removed_in_the_chooser() {
+    let s = setup("list", "1.2.0");
+    let mut app = s.start(&[]);
+    let page = app.page(&s.user);
+    page.until("choose");
+    let url = s.server.url.clone();
+    let add = |address: &str, name: &str| {
+        let origin = format!("http://{}", page.host);
+        let headers = [("Host", page.host.as_str()), ("Origin", &origin)];
+        let what = format!("{}add?address={}&name={}", page.path, enc(address), enc(name));
+        page.request("POST", &what, &headers)
+    };
+    // a server that does not answer is not saved
+    let (status, body) = add(&url, "");
+    assert!(status == 200 && body.contains("Can't reach Clad there."), "{body}");
+    assert!(add("not an address", "").1.contains("That is not an address."));
+    assert!(!s.user.base().join("servers.json").exists());
+    healthy(&s);
+    let port = url.rsplit(':').next().unwrap();
+    assert_eq!(add(&url, "Work shop").0, 204);
+    assert_eq!(add(&format!("HTTP://127.0.0.1:{port}/"), "").0, 204);
+    assert_eq!(add(&format!("127.0.0.1:{port}"), "").0, 204);
+    assert_eq!(add(&format!("localhost:{port}"), "").0, 204);
+    let other = format!("http://localhost:{port}");
+    assert_eq!(
+        saved(&s)["servers"],
+        serde_json::json!([{"name": "Work shop", "url": url}, {"name": "", "url": other}])
+    );
+    let state = page.until("choose");
+    assert!(
+        state.contains("\"name\":\"Work shop\"") && state.contains("\"name\":\"localhost\""),
+        "{state}"
+    );
+    assert_eq!(page.post(&format!("rename?url={}&name=Attic", enc(&url))), 204);
+    assert!(page.until("choose").contains("\"name\":\"Attic\""));
+    // an address that is not in the list opens nothing
+    assert_eq!(page.post("open?url=http%3A%2F%2Fevil.example"), 204);
+    page.until("choose");
+    // every saved server may open the app's links without a question, also one that was never visited
+    assert_eq!(page.post(&format!("open?url={}", enc(&other))), 204);
+    let line = app.browser(&s.user);
+    assert!(line.contains("connect.html#open=http%3A%2F%2Flocalhost%3A"), "{line}");
+    page.until("close");
+    app.ends();
+    let preferences = read(s.user.base().join("profile/Default/Preferences"));
+    let handler = &preferences["protocol_handler"];
+    for entry in handler["policy"]["auto_launch_protocols_from_origins"]
+        .as_array()
+        .unwrap()
+    {
+        assert_eq!(entry["allowed_origins"], serde_json::json!([url, other]), "{entry}");
+    }
+    for origin in [&url, &other] {
+        assert_eq!(handler["allowed_origin_protocol_pairs"][origin]["clad-desktop"], true);
+        assert_eq!(handler["allowed_origin_protocol_pairs"][origin]["bambustudio"], true);
+    }
+    let mut app = s.start(&["--switch-server"]);
+    let page = app.page(&s.user);
+    page.until("choose");
+    assert_eq!(page.post(&format!("remove?url={}", enc(&other))), 204);
+    assert_eq!(saved(&s)["servers"], serde_json::json!([{"name": "Attic", "url": url}]));
+    s.close_window();
+    app.ends();
+    // the one used last is gone: the next start asks
+    assert_eq!(saved(&s)["last"], "");
+    std::fs::write(s.user.root.join("window"), "").unwrap();
+    let mut app = s.start(&[]);
+    app.page(&s.user).until("choose");
+    s.close_window();
+    app.ends();
+}
+
+#[test]
+fn the_address_of_an_earlier_app_becomes_the_first_server() {
+    for (name, up) in [("migrate", true), ("migrate-down", false)] {
+        let s = setup(name, "1.2.0");
+        std::fs::write(s.user.base().join("mode"), "web").unwrap();
+        std::fs::create_dir_all(s.user.base().join("profile/Default")).unwrap();
+        if up {
+            healthy(&s);
+        }
+        let mut app = s.start(&[]);
+        // only a window of the web profile can read what the earlier app saved
+        let line = app.browser(&s.user);
+        let go = line.split(' ').next().unwrap();
+        assert!(line.contains("/profile ") && go.ends_with("?migrate"), "{line}");
+        let page = app.page_of(&line, &s.user);
+        page.until("wait");
+        assert_eq!(page.post(&format!("migrate?url={}", enc(&s.server.url))), 204);
+        if up {
+            opened(&s, &app.browser(&s.user));
+        } else {
+            let state = page.until("choose");
+            assert!(state.contains("\"note\":\"Can't reach 127.0.0.1.\""), "{state}");
+            s.close_window();
+        }
+        app.ends();
+        assert_eq!(
+            saved(&s),
+            serde_json::json!({"servers": [{"name": "", "url": s.server.url}], "last": s.server.url})
+        );
+        // it is taken over once
+        std::fs::write(s.user.root.join("window"), "").unwrap();
+        let mut app = s.start(&["--switch-server"]);
+        let page = app.page(&s.user);
+        assert_eq!(page.post("migrate?url=http%3A%2F%2Fevil.example"), 204);
+        assert!(!page.until("choose").contains("evil"));
+        s.close_window();
+        app.ends();
+    }
+}
+
+#[test]
+fn this_pc_picked_while_taking_over_the_old_address_gets_its_own_window() {
+    let s = setup("migrate-local", "1.2.0");
+    std::fs::write(s.user.base().join("mode"), "web").unwrap();
+    std::fs::create_dir_all(s.user.base().join("profile/Default")).unwrap();
+    let mut app = s.start(&["--switch-server"]);
+    let line = app.browser(&s.user);
+    assert!(line.contains("/profile "), "{line}");
+    let page = app.page_of(&line, &s.user);
+    assert_eq!(page.post(&format!("migrate?url={}", enc(&s.server.url))), 204);
+    page.until("choose");
+    assert_eq!(page.post("local"), 204);
+    // the next window is of the local profile
+    app.page(&s.user).until("go");
+    std::thread::sleep(Duration::from_millis(2500));
+    assert!(app.running() && alive(&s.pid()), "the server went with the web window");
+    assert_eq!(saved(&s)["servers"][0]["url"], s.server.url.as_str());
+    s.close_window();
+    app.ends();
 }
 
 #[test]
@@ -590,12 +754,8 @@ fn a_switch_stops_the_running_server_once_and_asks() {
     assert!(out.status.success(), "{}", text(&out));
     let page = app.page(&s.user);
     page.until("choose");
-    assert_eq!(page.post("web"), 204);
-    let line = app.browser(&s.user);
-    assert!(
-        line.contains("/profile ") && line.split(' ').next().unwrap().ends_with("connect.html"),
-        "{line}"
-    );
+    open_web(&s, &page);
+    opened(&s, &app.browser(&s.user));
     page.until("close");
     app.ends();
     assert!(!alive(&pid));
@@ -632,12 +792,8 @@ fn a_switch_from_a_web_window_replaces_it_after_the_choice() {
     let mut app = s.start(&["--open-url", SWITCH]);
     let page = app.page(&s.user);
     page.until("choose");
-    assert_eq!(page.post("web"), 204);
-    let line = app.browser(&s.user);
-    assert!(
-        line.split(' ').next().unwrap().ends_with("connect.html#change"),
-        "{line}"
-    );
+    open_web(&s, &page);
+    opened(&s, &app.browser(&s.user));
     assert!(
         wait_for_exit(&mut window),
         "the old window stayed open next to the new one"
@@ -696,6 +852,7 @@ fn uninstall_removes_the_server_and_keeps_projects_unless_asked() {
 #[test]
 fn bambu_studio_is_allowed_for_the_servers_visited() {
     let s = setup("bambu", "1.2.0");
+    s.user.saved_server();
     std::fs::write(s.user.base().join("mode"), "web").unwrap();
     let profile = s.user.base().join("profile/Default");
     std::fs::create_dir_all(&profile).unwrap();

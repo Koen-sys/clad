@@ -579,7 +579,7 @@ fn a_download_installs_itself_opens_and_is_removed_again() {
     assert!(wait_for(|| user.starts().lines().count() == 1));
     let (base, starts) = (user.base(), user.starts());
     let url = url_path(&base.join("connect.html"));
-    assert!(starts.starts_with(&format!("--app=file://{url} ")), "{starts}");
+    assert!(starts.starts_with(&format!("--app=file://{url}{OPENED} ")), "{starts}");
     assert!(starts.contains(" --start-maximized"), "{starts}");
     assert!(
         starts.contains(&format!("--user-data-dir={}/profile", base.display())),
@@ -595,7 +595,7 @@ fn a_download_installs_itself_opens_and_is_removed_again() {
     let entry = std::fs::read_to_string(&entry_path).unwrap();
     let exe = user.installed().to_str().unwrap().replace('%', "%%");
     assert!(entry.contains(&format!("Exec=\"{exe}\"\n")), "{entry}");
-    assert!(entry.contains(&format!("Exec=\"{exe}\" --change-address\n")), "{entry}");
+    assert!(entry.contains(&format!("Exec=\"{exe}\" --switch-server\n")), "{entry}");
     assert!(
         entry.contains(&format!("StartupWMClass={}\n", user.window_id())),
         "{entry}"
@@ -608,16 +608,19 @@ fn a_download_installs_itself_opens_and_is_removed_again() {
         assert!(out.status.success(), "{}", text(&out));
     }
 
+    // the address is changed in the chooser (tests/local.rs); closing it changes nothing
     assert!(
-        run(user.command(&user.installed()).arg("--change-address"))
-            .status
-            .success()
+        run(user
+            .command(&user.installed())
+            .env("CLAD_DESKTOP_TEST_GONE_MS", "1000")
+            .arg("--change-address"))
+        .status
+        .success()
     );
-    assert!(wait_for(|| user.starts().lines().count() == 2));
+    let chooser = user.starts().lines().nth(1).unwrap().to_string();
     assert!(
-        user.starts().lines().nth(1).unwrap().contains("connect.html#change "),
-        "{}",
-        user.starts()
+        chooser.contains("connect.html#go=http://127.0.0.1:") && chooser.contains("/local-profile "),
+        "{chooser}"
     );
 
     // a second install keeps the profile and a newer program
@@ -898,7 +901,11 @@ fn the_profile_allows_downloads_and_gets_the_gtk_look_once_and_only_when_unused(
         assert!(out.status.success() && text(&out).is_empty(), "{}", text(&out));
     };
     let allowed = r#""content_settings":{"exceptions":{"automatic_downloads":{"http://*,*":{"setting":1}},"mixed_script":{"http://*,*":{"setting":1}}}}"#;
-    let downloads = format!(r#""profile":{{{allowed}}}"#);
+    // the saved server's links (tests/local.rs has more of them)
+    let handler = format!(
+        r#""protocol_handler":{{"allowed_origin_protocol_pairs":{{"{SAVED}":{{"bambustudio":true,"clad-desktop":true}}}},"policy":{{"auto_launch_protocols_from_origins":[{{"allowed_origins":["{SAVED}"],"protocol":"bambustudio"}},{{"allowed_origins":["{SAVED}"],"protocol":"clad-desktop"}}]}}}}"#
+    );
+    let downloads = format!(r#""profile":{{{allowed}}},{handler}"#);
     let no_question = r#""download":{"prompt_for_download":false}"#;
 
     // a new profile has all of them before the first start
@@ -919,7 +926,7 @@ fn the_profile_allows_downloads_and_gets_the_gtk_look_once_and_only_when_unused(
     assert_eq!(
         read(),
         format!(
-            r#"{{{no_question},"extensions":{{"theme":{{"system_theme":0}}}},"profile":{{{allowed},"name":"x"}}}}"#
+            r#"{{{no_question},"extensions":{{"theme":{{"system_theme":0}}}},"profile":{{{allowed},"name":"x"}},{handler}}}"#
         )
     );
     // once they are there, the file is not written again, and values the user set stay
@@ -1220,7 +1227,10 @@ fn the_update_window_has_a_new_profile_of_its_own() {
     );
     assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
     let prefs = |dir: &std::path::Path| std::fs::read_to_string(dir.join("Default/Preferences")).unwrap();
-    assert_eq!(prefs(&popup), prefs(&profile));
+    // the app's profile also allows the saved server's links; the update window needs none
+    let mut app: serde_json::Value = serde_json::from_str(&prefs(&profile)).unwrap();
+    assert!(app.as_object_mut().unwrap().remove("protocol_handler").is_some());
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&prefs(&popup)).unwrap(), app);
     assert_eq!(std::fs::read_to_string(profile.join("Local State")).unwrap(), state);
     assert_eq!(
         std::fs::read_to_string(user.base().join("gtk-look")).unwrap(),

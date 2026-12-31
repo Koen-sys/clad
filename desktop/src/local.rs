@@ -3,59 +3,29 @@
 //! this program (local.html): the choice Local / Web, the download, errors.
 mod runtime;
 mod server;
-mod shell;
 
 use std::fs::{self, File};
 use std::io::{BufRead, IsTerminal, Read, Write};
 use std::net::{Ipv4Addr, TcpStream};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Child;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::browser::Browser;
+use crate::chooser::{self, Ask, Mode, Picked, STEP, Window};
+use crate::shell::{Shell, View};
 use crate::{paths, popup, prefs, version};
-use shell::{Choice, Shell, View};
 
-pub const SUPPORTED: bool = cfg!(target_arch = "x86_64");
+pub const SUPPORTED: bool = crate::shell::LOCAL;
 
-const MODE: &str = "mode";
 const LOCK: &str = "local.lock";
 /// The running launcher's address (only this user can read it), for a switch asked for by another start.
 const CONTROL: &str = "local-control";
-/// Held while a switch's chooser is open: two clicks show one.
-const SWITCHING: &str = "switch.lock";
-const STEP: Duration = Duration::from_millis(100);
-
-#[derive(Clone, Copy, PartialEq)]
-pub enum Mode {
-    Local,
-    Web,
-}
-
-/// What the user chose last.
-pub fn mode() -> Option<Mode> {
-    match fs::read_to_string(paths::base().ok()?.join(MODE)).ok()?.trim() {
-        "local" => Some(Mode::Local),
-        "web" => Some(Mode::Web),
-        _ => None,
-    }
-}
-
-pub fn remember(mode: Mode) {
-    if let Ok(base) = paths::base() {
-        let name = if mode == Mode::Local { "local" } else { "web" };
-        let _ = fs::write(base.join(MODE), name);
-    }
-}
-
-/// SIGTERM or SIGINT arrived: stop the server and end.
-static STOP: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn on_signal(_: libc::c_int) {
-    STOP.store(true, Ordering::Relaxed);
+    chooser::STOP.store(true, Ordering::Relaxed);
 }
 
 fn catch_signals() {
@@ -69,95 +39,9 @@ fn catch_signals() {
     }
 }
 
-/// The app's window of local mode.
-struct Window {
-    child: Child,
-    profile: PathBuf,
-    checked: Instant,
-    gone_since: Option<Instant>,
-}
-
-impl Window {
-    fn open(browser: &Browser, go: &str) -> Result<Window, String> {
-        Ok(Window {
-            child: browser.open_local(go)?,
-            profile: browser.dir()?.join(prefs::LOCAL),
-            checked: Instant::now(),
-            gone_since: None,
-        })
-    }
-
-    /// Has the user closed it? While it shows our own page, that page stops asking. Afterwards, the browser ends: the
-    /// process that was started, and no other one has this profile (it may have handed the window to a running one).
-    fn closed(&mut self, shell: &Shell) -> bool {
-        if STOP.load(Ordering::Relaxed) || shell.silent() {
-            return true;
-        }
-        if matches!(self.child.try_wait(), Ok(None)) {
-            return false;
-        }
-        if self.checked.elapsed() >= Duration::from_millis(500) {
-            self.checked = Instant::now();
-            if prefs::in_use(&self.profile) {
-                self.gone_since = None;
-            } else {
-                self.gone_since.get_or_insert_with(Instant::now);
-            }
-        }
-        // a browser that only hands over may take a moment to be there
-        let grace = if shell.seen() { 1 } else { 10 };
-        self.gone_since
-            .is_some_and(|since| since.elapsed() >= Duration::from_secs(grace))
-    }
-
-    /// Ends the browser that was started for this window (its profile holds nothing else).
-    fn end(&mut self) {
-        if !matches!(self.child.try_wait(), Ok(None)) {
-            return;
-        }
-        // SAFETY: the child is not reaped yet, so its process group is still its own
-        unsafe { libc::kill(-(self.child.id() as libc::pid_t), libc::SIGTERM) };
-        let start = Instant::now();
-        while matches!(self.child.try_wait(), Ok(None)) && start.elapsed() < Duration::from_secs(3) {
-            thread::sleep(STEP);
-        }
-    }
-}
-
-/// Waits for a button of the page; None: the window was closed.
-fn choice(shell: &Shell, window: &mut Window) -> Option<Choice> {
-    loop {
-        if let Some(choice) = shell.take_choice(STEP) {
-            return Some(choice);
-        }
-        if window.closed(shell) {
-            return None;
-        }
-    }
-}
-
-/// Lets the page take the last thing it was told.
-fn settle(shell: &Shell) {
-    let start = Instant::now();
-    while !shell.delivered() && !STOP.load(Ordering::Relaxed) && start.elapsed() < Duration::from_secs(20) {
-        thread::sleep(STEP);
-    }
-    thread::sleep(Duration::from_millis(200));
-}
-
-fn held(file: &Path) -> Result<Option<File>, String> {
-    let file = File::options()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(file)
-        .map_err(|e| format!("could not lock: {e}"))?;
-    Ok(file.try_lock().is_ok().then_some(file))
-}
-
 /// Held while this user's local server runs.
 fn lock(base: &Path) -> Result<Option<File>, String> {
-    held(&base.join(LOCK))
+    chooser::held(&base.join(LOCK))
 }
 
 /// The address of this program's page, noted for other starts while it is there.
@@ -204,16 +88,16 @@ fn marked(url: &str) -> String {
     format!("{url}#appv={}", version::own())
 }
 
-/// `switch`: ask again. `installed`: this is the installed program, so it also looks for updates.
-pub fn run(browser: &Browser, switch: bool, installed: bool) -> Result<(), String> {
+/// `ask`: show the chooser. `installed`: this is the installed program, so it also looks for updates.
+pub fn run(browser: &Browser, ask: Ask, installed: bool) -> Result<(), String> {
     let mut switching = None;
-    if switch {
+    if ask == Ask::Switch {
         let base = paths::base()?;
         // a server runs: its own launcher stops it and asks
         if lock(&base)?.is_none() && ask_running(&base) {
             return Ok(());
         }
-        switching = held(&base.join(SWITCHING))?;
+        switching = chooser::hold_switch(&base)?;
         if switching.is_none() {
             return Ok(());
         }
@@ -224,48 +108,62 @@ pub fn run(browser: &Browser, switch: bool, installed: bool) -> Result<(), Strin
                 scope.spawn(|| popup::at_start(browser));
             }
         };
-        let result = session(browser, switching, at_start);
-        if STOP.load(Ordering::Relaxed) {
+        let result = session(browser, ask, switching, at_start);
+        if chooser::STOP.load(Ordering::Relaxed) {
             std::process::exit(0); // the server is stopped; an update window must not hold this up
         }
         result
     })
 }
 
-/// Web was chosen: the connect page takes this window's place. `change`: ask for the address.
-fn to_web(browser: &Browser, shell: &Shell, change: bool) -> Result<(), String> {
-    remember(Mode::Web);
-    browser.open(change)?;
-    shell.show(View::Close);
-    settle(shell);
+/// The chooser that takes over an earlier app's address is a window of the web profile: the local server gets one of its
+/// own profile instead.
+fn own_window(browser: &Browser, shell: &Shell, window: &mut Window) -> Result<(), String> {
+    let web = browser.dir()?.join(prefs::WEB);
+    if window.profile == web {
+        prefs::end(&web);
+        shell.show(View::wait("Starting Clad"));
+        *window = Window::open(browser, shell.url())?;
+    }
     Ok(())
 }
 
-/// `switching`: ask again; let go once that is answered.
-fn session(browser: &Browser, switching: Option<File>, mut at_start: impl FnMut()) -> Result<(), String> {
+/// `switching`: held while a switch's chooser is open; let go once that is answered.
+fn session(browser: &Browser, ask: Ask, switching: Option<File>, mut at_start: impl FnMut()) -> Result<(), String> {
     let base = paths::base()?;
-    let ask = switching.is_some() || mode().is_none();
     // already running: one more window of the same server
-    if !ask
+    if ask == Ask::No
         && lock(&base)?.is_none()
         && let Some(url) = server::running(&base)
     {
         return Window::open(browser, &marked(&url)).map(drop);
     }
-    let shell = Shell::start(if ask { View::Choose } else { View::wait("Starting Clad") })?;
-    let mut window = Window::open(browser, shell.url())?;
-    if ask {
-        let Some(chosen @ (Choice::Web | Choice::Local)) = choice(&shell, &mut window) else {
-            return Ok(());
-        };
-        // a window on the other computer's Clad that is still open makes way
-        let replaced = switching.is_some() && prefs::end(&browser.dir()?.join(prefs::WEB));
-        if matches!(chosen, Choice::Web) {
-            to_web(browser, &shell, replaced)?;
-            at_start();
-            return Ok(());
+    let view = match ask {
+        Ask::No => View::wait("Starting Clad"),
+        _ => chooser::first_view(browser, &base, ask)?,
+    };
+    let shell = Shell::start(view, &base)?;
+    let mut window = match ask {
+        Ask::No => Window::open(browser, shell.url())?,
+        _ => Window::chooser(browser, &base, &shell)?,
+    };
+    if ask != Ask::No {
+        match chooser::choose(&shell, &mut window, &base, ask) {
+            Picked::Closed => return Ok(()),
+            Picked::Server(server) => {
+                chooser::open_server(browser, &shell, &mut window, &server, ask == Ask::Switch)?;
+                at_start();
+                return Ok(());
+            }
+            Picked::Local => {
+                // a window on the other computer's Clad that is still open makes way
+                if ask == Ask::Switch {
+                    prefs::end(&browser.dir()?.join(prefs::WEB));
+                }
+                own_window(browser, &shell, &mut window)?;
+                chooser::remember(Mode::Local);
+            }
         }
-        remember(Mode::Local);
     }
     drop(switching);
     let Some(_lock) = lock(&base)? else {
@@ -273,7 +171,7 @@ fn session(browser: &Browser, switching: Option<File>, mut at_start: impl FnMut(
             Some(url) => shell.show(View::Go(marked(&url))),
             None => shell.show(View::error("Clad is already starting.", "")),
         }
-        settle(&shell);
+        chooser::settle(&shell);
         return Ok(());
     };
     let _control = Control::note(&base, shell.url());
@@ -303,7 +201,7 @@ fn session(browser: &Browser, switching: Option<File>, mut at_start: impl FnMut(
                     return Ok(());
                 }
                 shell.show(View::error(&e, "Retry"));
-                if choice(&shell, &mut window).is_none() {
+                if chooser::choice(&shell, &mut window).is_none() {
                     return Ok(());
                 }
                 continue;
@@ -328,15 +226,16 @@ fn session(browser: &Browser, switching: Option<File>, mut at_start: impl FnMut(
         if switch {
             window.end();
             prefs::end(&window.profile);
-            shell.show(View::Choose);
-            window = Window::open(browser, shell.url())?;
-            match choice(&shell, &mut window) {
-                Some(Choice::Web) => return to_web(browser, &shell, false),
-                Some(Choice::Local) => {
+            shell.show(chooser::first_view(browser, &base, Ask::Switch)?);
+            window = Window::chooser(browser, &base, &shell)?;
+            match chooser::choose(&shell, &mut window, &base, Ask::Switch) {
+                Picked::Server(server) => return chooser::open_server(browser, &shell, &mut window, &server, false),
+                Picked::Local => {
+                    own_window(browser, &shell, &mut window)?;
                     shell.take_switch(); // asked for again while the question was open
                     continue;
                 }
-                _ => return Ok(()),
+                Picked::Closed => return Ok(()),
             }
         }
         if window.closed(&shell) {
@@ -346,7 +245,7 @@ fn session(browser: &Browser, switching: Option<File>, mut at_start: impl FnMut(
         window.end();
         shell.show(View::error("Clad stopped.", "Restart"));
         window = Window::open(browser, shell.url())?;
-        if choice(&shell, &mut window).is_none() {
+        if chooser::choice(&shell, &mut window).is_none() {
             return Ok(());
         }
     }
@@ -387,15 +286,7 @@ pub fn uninstall(base: &Path, browser_dir: Option<PathBuf>) -> Result<String, St
     if drop_data {
         fs::remove_dir_all(&data).map_err(|e| failed(&data, e))?;
     }
-    for name in [
-        MODE,
-        LOCK,
-        CONTROL,
-        SWITCHING,
-        server::LOG,
-        server::READY,
-        "gtk-look-local",
-    ] {
+    for name in [LOCK, CONTROL, server::LOG, server::READY, "gtk-look-local"] {
         let _ = fs::remove_file(base.join(name));
     }
     Ok(if data.is_dir() {

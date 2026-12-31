@@ -11,6 +11,10 @@ use std::time::{Duration, Instant};
 use ring::rand::SystemRandom;
 use ring::signature::{Ed25519KeyPair, KeyPair};
 
+pub const SAVED: &str = "http://192.168.1.20:8801";
+/// What follows connect.html in the address of a start on SAVED.
+pub const OPENED: &str = "#open=http%3A%2F%2F192.168.1.20%3A8801&name=192.168.1.20";
+
 pub const BIN: &str = env!("CARGO_BIN_EXE_clad-desktop");
 pub const ASSET: &str = if cfg!(windows) {
     "clad-desktop-windows-x86_64.exe"
@@ -53,7 +57,21 @@ impl User {
         std::fs::create_dir_all(root.join("home dir")).unwrap();
         std::fs::create_dir_all(root.join("bin")).unwrap();
         std::fs::create_dir_all(root.join("snap")).unwrap();
-        User { root }
+        let user = User { root };
+        // (Windows has no add_browser that could do it)
+        #[cfg(windows)]
+        user.saved_server();
+        user
+    }
+
+    /// A server in the list, used last: a start opens it without the chooser.
+    pub fn saved_server(&self) {
+        let list = self.base().join("servers.json");
+        if !list.exists() {
+            std::fs::create_dir_all(self.base()).unwrap();
+            let text = format!(r#"{{"servers":[{{"name":"","url":"{SAVED}"}}],"last":"{SAVED}"}}"#);
+            std::fs::write(list, text).unwrap();
+        }
     }
 
     pub fn home(&self) -> PathBuf {
@@ -108,6 +126,7 @@ impl User {
             std::fs::create_dir_all(self.base()).unwrap();
             std::fs::write(self.base().join("mode"), "web").unwrap();
         }
+        self.saved_server();
         path
     }
 
