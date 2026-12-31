@@ -4,6 +4,8 @@
 import { icon } from './icons.js';
 
 const DUR = 800, FAINT = 0.1;
+// autoplay: each step stays this long after its parts have arrived (longer texts a little longer)
+const hold = s => Math.min(6000, 1800 + 35 * s.text.length);
 const DIRS = { iso: [1, -1.2, 0.9], front: [0, -1, 0], back: [0, 1, 0], left: [-1, 0, 0], right: [1, 0, 0], top: [0, 0, 1], bottom: [0, 0, -1] };
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -11,6 +13,7 @@ export function createGuide(env) {
   const { THREE, S, recs, controls, camera } = env;
   const reduce = matchMedia('(prefers-reduced-motion: reduce)');
   let g = null, k = 0, saved = null, anim = null;      // g = the open guide, k = step index, anim = {t0} while parts move
+  let auto = false, timer = 0;                         // autoplay: on when a guide opens, off at the end or on any step by hand
   let parts = null;                                    // of step k: {now: Map id -> move, solid: Set, faint: Set, screws: Set}
   const V = a => new THREE.Vector3(...a);
 
@@ -18,18 +21,19 @@ export function createGuide(env) {
   bar.id = 'gbar'; bar.hidden = true;
   bar.innerHTML = `<div class="gtext"></div><div class="ginfo"></div>
     <div class="gnav"><button type="button" data-a="prev" aria-label="Previous step">${icon('left')}</button><span class="gstep" aria-live="polite"></span>
-    <button type="button" data-a="next" aria-label="Next step">${icon('right')}</button><span class="spacer"></span><button type="button" data-a="close">Close</button></div>`;
+    <button type="button" data-a="next" aria-label="Next step">${icon('right')}</button><button type="button" data-a="auto"></button><span class="spacer"></span><button type="button" data-a="close">Close</button></div>`;
   document.querySelector('#viewport').appendChild(bar);
   bar.addEventListener('click', e => {
     const a = e.target.closest('[data-a]')?.dataset.a;
-    if (a === 'prev') go(k - 1); else if (a === 'next') go(k + 1); else if (a === 'close') close(true);
+    if (a === 'prev') go(k - 1, true); else if (a === 'next') go(k + 1, true); else if (a === 'close') close(true);
+    else if (a === 'auto') auto ? stop() : resume();
     else if (e.target.closest('.gtext')) play();
   });
   addEventListener('keydown', e => {      // capture: the view's own arrow keys (rotate) stay out of the way
     if (!g || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) return;
     const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
     if (!d || document.querySelector('.dlg-back, .ctxmenu:not([hidden])')) return;
-    e.preventDefault(); e.stopPropagation(); go(k + d);
+    e.preventDefault(); e.stopPropagation(); go(k + d, true);
   }, true);
 
   function stepParts(n) {
@@ -142,26 +146,45 @@ export function createGuide(env) {
     bar.querySelector('.gstep').textContent = `Step ${k + 1}/${g.steps.length}`;
     bar.querySelector('[data-a=prev]').disabled = k === 0;
     bar.querySelector('[data-a=next]').disabled = k === g.steps.length - 1;
+    const b = bar.querySelector('[data-a=auto]');
+    b.innerHTML = icon(auto ? 'pause' : 'play'); b.setAttribute('aria-label', auto ? 'Pause' : 'Play');
+  }
+
+  // autoplay: the next step once this one's parts have arrived and it has been on screen for a while
+  function schedule() {
+    clearTimeout(timer); timer = 0;
+    if (!auto || !g) return;
+    if (k >= g.steps.length - 1) { auto = false; render(); return; }
+    timer = setTimeout(() => { timer = 0; if (auto && g) show(k + 1); }, (reduce.matches ? 0 : DUR) + hold(g.steps[k]));
+  }
+  function stop() { auto = false; clearTimeout(timer); timer = 0; if (g) render(); }
+  function resume() {          // from the start when it had finished, else this step again and on from there
+    if (!g) return;
+    auto = true;
+    show(k >= g.steps.length - 1 ? 0 : k);
   }
 
   function show(n) {
     k = Math.max(0, Math.min(g.steps.length - 1, n)); parts = stepParts(k);
     render(); anim = reduce.matches ? null : { t0: performance.now() };
-    apply(); env.paint(); frame();
+    apply(); env.paint(); frame(); schedule();
   }
-  const go = n => { if (g && n >= 0 && n < g.steps.length && n !== k) show(n); };
+  // byHand: the user stepped (buttons, arrow keys): that ends autoplay
+  const go = (n, byHand) => { if (byHand) stop(); if (g && n >= 0 && n < g.steps.length && n !== k) show(n); };
 
   function open(data, slug) {
     if (!g) saved = { slug, cam: controls.anim?.to || controls.state(), pivot: controls.pivot, selInst: S.selInst, selection: S.selection };
     const same = g?.id === data.id;
     g = data; bar.hidden = false; document.body.classList.add('guiding');
     env.enter();
+    if (!same) auto = true;
     show(same ? k : 0);
   }
 
   // back to the normal viewer; restore = also the camera and selection of before (not when the view was left)
   function close(restore) {
     if (!g) return;
+    clearTimeout(timer); timer = 0; auto = false;
     g = null; parts = null; anim = null; bar.hidden = true; document.body.classList.remove('guiding');
     for (const r of recs) { look(r, false); r.edges.visible = S.showEdges; r.mesh3.material.emissive.setHex(0); }
     if (restore && saved && S.project?.slug === saved.slug && S.view === 'asm') {
@@ -175,6 +198,6 @@ export function createGuide(env) {
   return {
     open, close, apply, paint, tick, go,
     clicked(id) { if (g && parts.now.has(id)) play(); },
-    get on() { return !!g; }, get id() { return g?.id ?? null; }, get step() { return k; }, get moving() { return !!anim; },
+    get on() { return !!g; }, get id() { return g?.id ?? null; }, get step() { return k; }, get moving() { return !!anim; }, get playing() { return auto; },
   };
 }

@@ -111,6 +111,7 @@ try:
         s = state(pg)
         check("step 1: only the base of the guide shows", s[base]["visible"] and not s[plate]["visible"] and not s[screw]["visible"] and not s[other]["visible"], s)
         check("step 1/3 in the bar", step(pg) == "Step 1/3", step(pg))
+        check("Show starts playing", pg.evaluate("CLAD.guide.playing") and pg.get_attribute("#gbar [data-a=auto]", "aria-label") == "Pause")
         pg.wait_for_timeout(1100)
         pg.click("#gbar [data-a=next]")
         pg.wait_for_timeout(100)
@@ -144,6 +145,21 @@ try:
         check("Close: every part back, opaque, in place", all(v["visible"] and not v["faint"] for v in s.values()) and at_rest(s), s)
         check("Close: the view is restored", near(pg.evaluate(CAM), cam0), [pg.evaluate(CAM), cam0])
         check("Close: the bar is gone", pg.is_hidden("#gbar"))
+
+        # autoplay: on by itself to the next step; a step by hand stops it; Play goes on
+        pg.click("#msgs .gcard .gshow"); pg.wait_for_selector("#gbar:not([hidden])")
+        pg.wait_for_function("document.querySelector('#gbar .gstep').textContent === 'Step 2/3'", timeout=9000)
+        check("autoplay goes to step 2 by itself", pg.evaluate("CLAD.guide.playing"))
+        pg.keyboard.press("ArrowLeft"); pg.wait_for_timeout(100)
+        check("a step by hand stops autoplay", step(pg) == "Step 1/3" and not pg.evaluate("CLAD.guide.playing")
+              and pg.get_attribute("#gbar [data-a=auto]", "aria-label") == "Play")
+        pg.wait_for_timeout(5500)
+        check("stopped: it stays on step 1", step(pg) == "Step 1/3")
+        pg.click("#gbar [data-a=auto]")
+        pg.wait_for_function("document.querySelector('#gbar .gstep').textContent === 'Step 3/3'", timeout=16000)
+        pg.wait_for_timeout(300)
+        check("Play: goes on to the end and stops there", not pg.evaluate("CLAD.guide.playing"))
+        pg.click("#gbar [data-a=close]"); pg.wait_for_timeout(600)
 
         # a rebuild while the guide is open: the guide stays
         pg.click("#msgs .gcard .gshow"); pg.wait_for_selector("#gbar:not([hidden])")
