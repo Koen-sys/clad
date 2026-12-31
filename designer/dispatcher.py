@@ -55,6 +55,8 @@ IDLE_CHECK = num("DISPATCH_IDLE_CHECK", 30)
 CHECK_EVERY = num("DISPATCH_CHECK", 5)          # s between readiness checks
 REPORT_EVERY = num("DISPATCH_REPORT", 15)       # s between reports while nothing changes (Clad forgets after 45)
 DIALOG_GRACE = num("DISPATCH_DIALOG_GRACE", 30)
+DIALOG_POLL = num("DISPATCH_DIALOG_POLL", 2)        # s between screen checks while a dialog blocks a delivery
+DIALOG_WHY = "a dialog is on screen"
 START_TIMEOUT = num("DISPATCH_START_TIMEOUT", 120)
 RETRY_MIN = num("DISPATCH_RETRY_MIN", 5)
 RETRY_MAX = num("DISPATCH_RETRY_MAX", 300)
@@ -291,6 +293,7 @@ class Dispatcher:
         self.prints = {}                       # slug -> {key: (event, until)}: Clad hands a print event out only once
         self.workers = {}                      # slug -> thread
         self.fails = {}                        # slug -> deliveries failed in a row
+        self.dialog_logged = set()             # slugs whose blocking dialog was logged
         self.locks = {}                        # slug -> lock held while typing into, starting or closing it
         self.transcripts = {}                  # session id -> Transcript (open sessions only)
         self.told = {}                         # slug -> (time of the last wake, how often it was repeated)
@@ -447,10 +450,19 @@ class Dispatcher:
                         for k in new:
                             self.prints.get(slug, {}).pop(k, None)
                         self.fails.pop(slug, None)
+                        self.dialog_logged.discard(slug)
                         continue
-                    n = self.fails[slug] = self.fails.get(slug, 0) + 1
-                pause = min(RETRY_MAX, RETRY_MIN * 2 ** min(n - 1, 16))
-                log(f"{slug}: not delivered ({why[:200]}), try {n}, again in {pause:g}s")
+                    dialog = why == DIALOG_WHY
+                    n = self.fails[slug] = self.fails.get(slug, 0) + (0 if dialog else 1)
+                if dialog:          # the user answers it on the screen: deliver as soon as it is gone, no growing wait
+                    pause = DIALOG_POLL
+                    if slug not in self.dialog_logged:
+                        self.dialog_logged.add(slug)
+                        log(f"{slug}: not delivered ({why}), delivering as soon as it is answered")
+                else:
+                    self.dialog_logged.discard(slug)
+                    pause = min(RETRY_MAX, RETRY_MIN * 2 ** min(max(n, 1) - 1, 16))
+                    log(f"{slug}: not delivered ({why[:200]}), try {n}, again in {pause:g}s")
                 self.stop.wait(pause)
                 if self.unread(slug) == 0:     # read by someone else, or the project is gone
                     with self.lock:
@@ -499,7 +511,7 @@ class Dispatcher:
         if screen is None:
             return "the session just ended"
         if DIALOG.search(screen_tail(screen)):
-            return "a dialog is on screen"
+            return DIALOG_WHY
         if not claude_alive(pane_pid, read_procs()):
             return "claude is not running"
         text = (f"[wake] Clad: {len(events)} new event(s) in {slug}. "

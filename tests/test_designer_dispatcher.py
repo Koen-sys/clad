@@ -204,3 +204,34 @@ def test_compose_isolation():
         text = f.read_text()
         assert "USER " in text and "HEALTHCHECK" in text
         assert not [ln for ln in text.splitlines() if ln.startswith("FROM ") and ":" not in ln.split()[1]]
+
+
+def test_answered_dialog_is_delivered_without_a_growing_wait(env, monkeypatch):
+    """A dialog the user answers on the screen: the dispatcher checks again every DIALOG_POLL s, not 5, 10, 20, 40 s."""
+    m, clad, home, work = env
+    monkeypatch.setattr(m, "DIALOG_POLL", 0.05)
+    monkeypatch.setattr(m, "RETRY_MIN", 5)
+    d = m.Dispatcher()
+    answers = [m.DIALOG_WHY] * 4 + [None]
+    calls = []
+    def deliver(slug, events):
+        calls.append(time.time())
+        return answers.pop(0)
+    monkeypatch.setattr(d, "deliver", deliver)
+    sent = {"done": False}
+    def waiting(slug):
+        return {} if sent["done"] else {1: {"type": "message", "id": 1, "project": slug}}
+    monkeypatch.setattr(d, "waiting", waiting)
+    monkeypatch.setattr(d, "unread", lambda slug: 1)
+    real = d.deliver
+    def deliver_and_mark(slug, events):
+        why = real(slug, events)
+        if why is None:
+            sent["done"] = True
+        return why
+    monkeypatch.setattr(d, "deliver", deliver_and_mark)
+    d.workers["stand"] = threading.current_thread()
+    t0 = time.time()
+    d.work("stand")
+    assert len(calls) == 5 and time.time() - t0 < 2
+    assert d.fails.get("stand", 0) == 0
