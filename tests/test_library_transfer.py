@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -77,8 +78,19 @@ def source(appmod, admin):
     revise(admin, three, steps[2], "third")
     one = add(admin, "TL block", steps[3], top)["slug"]
     loose = add(admin, "TL loose", steps[4])["slug"]
-    assert library.seed_missing([SEEDED]) in ([SEEDED], [])
-    return {"project": project, "steps": steps, "top": top, "sub": sub, "three": three, "one": one, "loose": loose}
+    seeded = library.seed_missing([SEEDED]) == [SEEDED]
+    yield {"project": project, "steps": steps, "top": top, "sub": sub, "three": three, "one": one, "loose": loose}
+    # leave the shared test server's library as it was: other test files count its items and folders
+    ok(admin.delete(f"/api/projects/{project}"), code=(204,))
+    with appmod.db() as con:
+        slugs = [three, one, loose] + ([SEEDED] if seeded else [])
+        rows = con.execute(f"SELECT id FROM library_items WHERE slug IN ({','.join('?' * len(slugs))}) OR slug LIKE 'tl-%'",
+                           slugs).fetchall()
+        for (iid,) in rows:
+            con.execute("DELETE FROM library_revisions WHERE item_id=?", (iid,))
+            con.execute("DELETE FROM library_items WHERE id=?", (iid,))
+            shutil.rmtree(library.LIBDIR / str(iid), ignore_errors=True)
+        con.execute("DELETE FROM library_folders WHERE id IN (?, ?)", (sub, top))
 
 
 @pytest.fixture(scope="module")
