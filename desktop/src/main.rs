@@ -9,6 +9,7 @@
 compile_error!("the test-server feature must never be part of a release build");
 
 mod browser;
+mod chooser;
 mod http;
 mod install;
 #[cfg(target_os = "linux")]
@@ -16,9 +17,14 @@ mod local;
 mod paths;
 mod popup;
 mod prefs;
+mod servers;
+mod shell;
 mod ui;
 mod update;
 mod version;
+
+use chooser::{Ask, Mode};
+use servers::Servers;
 
 const USAGE: &str =
     "usage: clad-desktop [--change-address | --switch-server | --install | --uninstall | --check-update | --version]";
@@ -36,9 +42,8 @@ fn main() {
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
     let result = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        [] => open(Start::Normal),
-        ["--change-address"] => open(Start::ChangeAddress),
-        ["--switch-server"] => open(Start::SwitchServer),
+        [] => open(Ask::No),
+        ["--change-address" | "--switch-server"] => open(Ask::Switch),
         ["--open-url", url] if url == SWITCH_URL => {
             // it may be a child of the window's browser, which is closed for the switch
             #[cfg(unix)]
@@ -46,7 +51,7 @@ fn main() {
             unsafe {
                 libc::setsid();
             }
-            open(Start::SwitchServer)
+            open(Ask::Switch)
         }
         ["--open-url", ..] => Ok(()),
         ["--install"] => install::install().map(|b| ui::info(&format!("Clad is installed (browser: {}).", b.program))),
@@ -64,15 +69,8 @@ fn main() {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Start {
-    Normal,
-    ChangeAddress,
-    SwitchServer,
-}
-
 /// Run from anywhere but its installed place (a download), it installs itself first.
-fn open(how: Start) -> Result<(), String> {
+fn open(ask: Ask) -> Result<(), String> {
     let installed = paths::running_installed();
     let browser = if installed {
         install::browser()?
@@ -88,17 +86,30 @@ fn open(how: Start) -> Result<(), String> {
     if installed && let Ok(exe) = paths::installed_exe() {
         install::register_scheme(&exe);
     }
-    // local mode (a Clad of this computer's own) is for Linux on x86_64 only; elsewhere there is nothing to choose
-    #[cfg(target_os = "linux")]
-    if local::SUPPORTED {
-        if how == Start::ChangeAddress {
-            local::remember(local::Mode::Web);
-        } else if how == Start::SwitchServer || local::mode() != Some(local::Mode::Web) {
-            return local::run(&browser, how == Start::SwitchServer, installed);
+    let base = paths::base()?;
+    // local mode (a Clad of this computer's own) is for Linux on x86_64 only
+    let local = shell::LOCAL && chooser::mode() == Some(Mode::Local);
+    let mut ask = ask;
+    if ask == Ask::No && !local {
+        // the server used last is opened directly; without one, the chooser
+        let last = Servers::load(&base).and_then(|s| s.last().cloned());
+        match last.filter(|_| !shell::LOCAL || chooser::mode() == Some(Mode::Web)) {
+            Some(server) => {
+                chooser::remember_server(&server.url)?;
+                browser.open_server(&server)?;
+                if installed {
+                    popup::at_start(&browser);
+                }
+                return Ok(());
+            }
+            None => ask = Ask::Start,
         }
     }
-    browser.open(how != Start::Normal)?;
-    if installed {
+    #[cfg(target_os = "linux")]
+    if local::SUPPORTED {
+        return local::run(&browser, ask, installed);
+    }
+    if chooser::run(&browser, ask)? && installed {
         popup::at_start(&browser);
     }
     Ok(())

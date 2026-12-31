@@ -21,11 +21,14 @@ program is not code signed, so SmartScreen may warn: "More info" > "Run anyway".
 No admin rights are needed. Running a download again updates the installed app (never to an older version) and keeps your
 address and login.
 
-## Local or Web (Linux x86_64)
+## The list of servers
 
-The first start asks: **Local** or **Web**. The choice is remembered; to change it, open **Settings** in the Clad window and
-press **Switch** in the "Server" row (or right-click the Clad icon > Switch server, or `clad-desktop --switch-server`).
-Clad asks again, and the window reopens on what you choose.
+The first start shows one list: **This PC** (Linux x86_64 only) and your saved servers. Click one to open it; the next start
+opens it directly. **Add server** takes an address (and a name, if you like; else it is called after its host) and saves it
+when Clad answers there. The small buttons next to a server rename and remove it. Up to 20 servers; each keeps its own login.
+
+To get the list back, open **Settings** in the Clad window and press **Switch** in the "Server" row (or right-click the Clad
+icon > Switch server, or `clad-desktop --switch-server`).
 
 - **Web** connects to a computer that runs Clad, as described below.
 - **Local** runs Clad on this computer. The first time, the app downloads it from its own release (a few hundred MB, checked
@@ -35,23 +38,21 @@ Clad asks again, and the window reopens on what you choose.
   in `~/.local/share/clad-desktop/local.log`.
 
 "Open in Bambu Studio" does not ask: the app's own profile allows that one kind of link (`bambustudio:`) for this computer
-and for the Clad servers you have connected to. For a server added today, it applies from the next start of the app.
-Your normal browser is unchanged.
+and for every saved server. Your normal browser is unchanged.
 
 Windows has no Local mode yet: it connects to a server.
 
 The "Server" row is there when the app is 1.1.1 or newer and the Clad server is new enough to show it. On Windows,
-**Switch** opens the address page in a new window (close the old one yourself).
+**Switch** opens the list in a new window and the picked server in another (close the old one yourself).
 
 The button opens the link `clad-desktop://switch-server`, which the app registers for your user (Linux: the hidden
-`clad-desktop-url.desktop`; Windows: `HKCU\Software\Classes\clad-desktop`). It is the only link the app answers to. For a
-server you connected to today, the browser may ask once whether to open Clad.
+`clad-desktop-url.desktop`; Windows: `HKCU\Software\Classes\clad-desktop`). It is the only link the app answers to.
 
 ## Use (Web)
 
-Start **Clad** and type the address of the computer that runs it, for example `192.168.1.20`. A port
-(`192.168.1.20:8801`), a host name or a full `http://` / `https://` address work too. Without a port it tries
-http 8801, https 443, https 8801 and http 80. Then log in as in the browser. Next time it goes straight there.
+An address is a host or IP address, for example `192.168.1.20`. A port (`192.168.1.20:8801`), a host name or a full
+`http://` / `https://` address work too. Without a port it tries http 8801, https 443, https 8801 and http 80. Then log in
+as in the browser.
 
 The window starts maximized; F11 gives real full screen and back.
 
@@ -70,7 +71,8 @@ a theme or title bar setting you pick in the app's browser settings stays.
 
 With a Flatpak browser, a Clad icon you pinned may have to be pinned again after version 1.0.3.
 
-**Change the address**: Linux: right-click the Clad icon > Change address. Windows: Start menu > "Clad - change address".
+**Change the address**: add the new one in the list and remove the old one (Windows: also Start menu > "Clad - change
+address").
 
 Only connect to addresses you trust. Over plain `http` your password and your models are not encrypted: use it on your
 own network or through a VPN, or put Clad behind https.
@@ -89,7 +91,8 @@ The small window is a page that the program serves only to this computer (127.0.
 
 ## "Can't reach Clad"
 
-- Is Clad running on the other computer? Open the same address in a normal browser there and here.
+- Is Clad running on the other computer? Open the same address in a normal browser there and here. **Servers** on that
+  screen goes back to the list.
 - A firewall may block port 8801.
 - An https address needs a certificate that your browser accepts.
 

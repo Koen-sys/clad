@@ -467,8 +467,9 @@ def through_the_program(p, program):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0)); debug = s.getsockname()[1]
     wrapper = tmp / "bin" / "google-chrome"
-    wrapper.write_text(f"#!/bin/sh\nexec '{p.chromium.executable_path}' --headless=new --no-sandbox --use-angle=swiftshader "
-                       f"--enable-unsafe-swiftshader --remote-debugging-port={debug} \"$@\"\n")
+    wrapper.write_text(f"#!/bin/sh\ncase \"$*\" in *local-profile*) port={debug + 1};; *) port={debug};; esac\n"
+                       f"exec '{p.chromium.executable_path}' --headless=new --no-sandbox --use-angle=swiftshader "
+                       f"--enable-unsafe-swiftshader --remote-debugging-port=$port \"$@\"\n")
     wrapper.chmod(0o755)
     env = {**os.environ, "HOME": str(tmp / "home dir"), "PATH": f"{tmp / 'bin'}:/usr/bin:/bin"}
     env.pop("XDG_DATA_HOME", None)
@@ -478,10 +479,10 @@ def through_the_program(p, program):
     def run(*args, exe=installed):
         return subprocess.run([exe, *args], env=env, timeout=30, capture_output=True, text=True)
 
-    def connect():
+    def connect(port=debug):
         for _ in range(100):
             try:
-                return p.chromium.connect_over_cdp(f"http://127.0.0.1:{debug}")
+                return p.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
             except Exception:
                 time.sleep(0.2)
         raise RuntimeError("the browser did not start")
@@ -499,27 +500,39 @@ def through_the_program(p, program):
         b.new_browser_cdp_session().send("Browser.close")
         time.sleep(2.0)
 
+    def chooser():
+        """The list's window: the program serves it while it runs."""
+        c = connect(debug + 1)
+        for _ in range(100):
+            for pg in c.contexts[0].pages:
+                if pg.url.startswith("http://127.0.0.1:") and pg.locator("#add").count():
+                    return c, pg
+            time.sleep(0.2); c.contexts[0].cookies()
+        raise RuntimeError("no chooser")
+
     try:
-        out = run(exe=str(program))
-        check("the downloaded program installs and opens", out.returncode == 0 and Path(installed).exists(), out.stderr)
+        first = subprocess.Popen([str(program)], env=env)
+        c, pick = chooser()
+        check("the downloaded program installs and shows the chooser", Path(installed).exists(), pick.url)
+        if pick.is_hidden("#form"):
+            pick.click("#add")
+        pick.fill("#address", f"{LAN}:{PORT}"); pick.click("#save")
+        pick.click(f"#list .open >> text=http://{LAN}:{PORT}")
         b = connect()
-        pg = page(b, "/clad-desktop/connect.html")
-        check("it shows connect.html from its own folder", pg is not None, [x.url for x in b.contexts[0].pages])
-        pg.fill("#addr", f"{LAN}:{PORT}"); pg.press("#addr", "Enter")
-        pg.wait_for_url(f"http://{LAN}:{PORT}/**", timeout=12000)
-        check("it connects", True)
+        pg = page(b, f"{PORT}/")
+        check("the picked server opens", pg is not None, [x.url for x in b.contexts[0].pages])
+        first.wait(timeout=40)
+        quit_(c)                # (headless Chromium stays when its window closes itself)
         app_window(b, pg, f"http://{LAN}:{PORT}")
         pg.goto(f"http://{LAN}:{PORT}/")
         quit_(b)
         # (headless Chromium does not hand a second start over to the running one, so it is closed first)
-        out = run("--change-address")
-        b = connect()
-        change = page(b, "connect.html#change")
-        check("--change-address opens the page for it", out.returncode == 0 and change is not None, [x.url for x in b.contexts[0].pages])
-        time.sleep(1.5)
-        check("there the saved address is filled in and it does not connect by itself",
-              change.url.endswith("#change") and change.input_value("#addr") == f"http://{LAN}:{PORT}", change.url)
-        quit_(b)
+        asking = subprocess.Popen([installed, "--switch-server"], env=env)
+        c, pick = chooser()
+        pick.wait_for_selector("#list .open")
+        check("--switch-server shows the saved server", f"{LAN}:{PORT}" in pick.inner_text("#list"), pick.inner_text("#list"))
+        quit_(c)
+        asking.wait(timeout=40)
         run()
         b = connect()
         pg = page(b, f"{PORT}/")

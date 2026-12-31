@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0B0D10">
+<title>Clad</title>
+<link rel="icon" type="image/png" href="icon.png">
+<style>
+:root{--bg:#0B0D10;--panel:#1A1D22;--raise:#2E3238;--fg:#E8E1D9;--mute:#9c968f;--line:#3a3f47;--acc:#F4A27C;--acc2:#FF6B3D;--on-acc:#0B0D10;--err:#ff6b6b;
+  --font:'Exo 2',system-ui,-apple-system,"Segoe UI",sans-serif;color-scheme:dark}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;min-height:100%;font:14px/1.45 var(--font);background:var(--bg);color:var(--fg)}
+main{max-width:340px;margin:0 auto;padding:18vh 16px 16px;text-align:center}
+img{width:64px;height:64px}
+h1{font-size:18px;font-weight:700;margin:0 0 4px;overflow-wrap:anywhere}
+p{margin:8px 0}
+.mute{color:var(--mute)}
+.buttons{display:flex;gap:8px;margin-top:16px}
+button{flex:1;padding:8px 12px;font:inherit;font-weight:600;border-radius:6px;cursor:pointer;color:var(--fg);background:transparent;border:1px solid color-mix(in srgb,var(--fg) 45%,transparent)}
+button:hover{border-color:var(--acc)}
+button.primary{background:var(--acc);border-color:var(--acc);color:var(--on-acc)}
+button.primary:hover{background:var(--acc2);border-color:var(--acc2)}
+button:focus-visible{outline:2px solid color-mix(in srgb,var(--acc) 70%,transparent);outline-offset:1px}
+#list{list-style:none;margin:16px 0 0;padding:0;text-align:left}
+li{display:flex;align-items:center;gap:4px;margin-top:8px}
+li .open{display:block;text-align:left;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+li small{display:block;font-weight:400;font-size:12px;color:var(--mute);overflow:hidden;text-overflow:ellipsis}
+button.small{flex:none;padding:4px 7px;font-size:13px;font-weight:400;color:var(--mute);border-color:transparent}
+button.small:hover{color:var(--fg)}
+input{width:100%;min-width:0;padding:7px 9px;font:inherit;color:inherit;background:var(--raise);border:1px solid var(--line);border-radius:6px}
+input:focus{border-color:var(--acc);outline:none}
+#form{display:grid;gap:8px;margin-top:16px}
+#form .buttons{margin-top:0}
+#msg{margin-top:14px;font-size:13px;overflow-wrap:anywhere;padding:6px 8px;border-radius:6px;background:var(--panel)}
+#msg:empty{display:none}
+#msg.err{color:var(--err);background:color-mix(in srgb,var(--err) 10%,transparent)}
+#bar{height:4px;margin-top:14px;border-radius:2px;background:var(--raise);overflow:hidden}
+#bar i{display:block;width:35%;height:100%;background:var(--acc);animation:run 1.2s ease-in-out infinite}
+#bar.known i{animation:none}
+@keyframes run{from{transform:translateX(-100%)}to{transform:translateX(290%)}}
+@media (prefers-reduced-motion:reduce){#bar i{width:100%;animation:none}}
+</style>
+</head>
+<body>
+<main>
+  <img src="icon.png" alt="">
+  <h1>Clad</h1>
+  <p id="text" class="mute" role="status" aria-live="polite"></p>
+  <div id="bar" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" hidden><i></i></div>
+  <ul id="list" hidden></ul>
+  <form id="form" novalidate hidden>
+    <input id="address" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Address" aria-label="Address">
+    <input id="name" type="text" autocomplete="off" maxlength="40" placeholder="Name (optional)" aria-label="Name">
+    <div class="buttons"><button id="save" class="primary" type="submit">Add</button><button id="cancel" type="button">Cancel</button></div>
+  </form>
+  <div id="msg" class="err" role="alert"></div>
+  <div class="buttons">
+    <button id="add" type="button" hidden>Add server</button>
+    <button id="retry" class="primary" type="button" hidden></button>
+  </div>
+</main>
+<script>
+'use strict';
+// The launcher serves this page as the chooser and while it starts its own server (see shell.rs); closing it stops that.
+const $ = id => document.getElementById(id);
+let rev = 0, over = false, servers = [], renaming = '';
+
+// an earlier app's one address, handed over by connect.html (once)
+const query = new URLSearchParams(location.search);
+if (query.has('migrate')) {
+  post('migrate', { url: query.get('old') || '' });
+  history.replaceState(null, '', location.pathname);
+}
+
+async function post(what, values) {
+  const q = Object.entries(values || {}).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&');
+  try {
+    const r = await fetch(q ? `${what}?${q}` : what, { method: 'POST' });
+    return r.status === 204 ? '' : (await r.json()).error;
+  } catch { return 'Something went wrong.'; }
+}
+
+function el(tag, props, ...children) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...children);
+  return e;
+}
+const button = (label, className, click, title) => el('button', { type: 'button', className, textContent: label, title: title || '', ariaLabel: title || label, onclick: click });
+
+function row(server, local) {
+  if (local) return el('li', {}, el('button', { type: 'button', className: 'open', id: 'local', onclick: () => post('local') }, 'This PC'));
+  if (renaming === server.url) {
+    const input = el('input', { value: server.name, maxLength: 40, ariaLabel: 'Name' });
+    const done = save => { if (!renaming) return; renaming = ''; if (save) post('rename', { url: server.url, name: input.value }); list(); };
+    input.onkeydown = e => { if (e.key === 'Enter') done(true); else if (e.key === 'Escape') done(false); };
+    input.onblur = () => done(true);
+    setTimeout(() => { input.focus(); input.select(); });
+    return el('li', {}, input);
+  }
+  const open = el('button', { type: 'button', className: 'open', title: server.url, onclick: () => post('open', { url: server.url }) },
+    server.name, el('small', { textContent: server.url }));
+  const remove = button('×', 'small remove', () => {
+    if (remove.textContent !== 'Remove') { remove.textContent = 'Remove'; return; }
+    post('remove', { url: server.url });
+  }, 'Remove');
+  remove.onblur = () => remove.textContent = '×';
+  return el('li', {}, open, button('✎', 'small rename', () => { renaming = server.url; list(); }, 'Rename'), remove);
+}
+
+let withLocal = false;
+function list() {
+  const rows = servers.map(s => row(s));
+  if (withLocal) rows.unshift(row(null, true));
+  $('list').replaceChildren(...rows);
+  $('list').hidden = !rows.length;
+}
+
+function form(open) {
+  $('form').hidden = !open;
+  $('add').hidden = open;
+  if (open) { $('form').reset(); $('msg').textContent = ''; $('address').focus(); }
+}
+
+function show(s) {
+  rev = s.rev;
+  if (s.state === 'go') { over = true; location.replace(s.url); return; }
+  if (s.state === 'close') { over = true; window.close(); return; }
+  if (s.state === 'gone') { over = true; return; }
+  const choose = s.state === 'choose', wait = s.state === 'wait', error = s.state === 'error';
+  $('retry').hidden = !(error && s.button);
+  $('retry').textContent = s.button || '';
+  $('text').textContent = wait ? (s.percent == null ? s.text : `${s.text} ${s.percent}%`) : '';
+  $('msg').textContent = error ? s.text : choose ? s.note : '';
+  const bar = $('bar'), known = wait && s.percent != null;
+  bar.hidden = !wait;
+  bar.classList.toggle('known', known);
+  bar.firstElementChild.style.width = known ? `${s.percent}%` : '';
+  if (known) bar.setAttribute('aria-valuenow', s.percent); else bar.removeAttribute('aria-valuenow');
+  if (choose) {
+    const first = $('list').hidden;
+    ({ servers, local: withLocal } = s);
+    list();
+    if ($('form').hidden) $('add').hidden = false;
+    // nothing to click yet: the address is the next thing
+    if (first && !servers.length && !withLocal) form(true);
+    else if (first) $('list').querySelector('button')?.focus();
+  } else {
+    $('list').hidden = $('form').hidden = $('add').hidden = true;
+    if (error && s.button) $('retry').focus();
+  }
+}
+
+// Asking again as soon as an answer is in (no timer): browsers slow timers down in covered windows.
+async function poll() {
+  while (!over) {
+    try {
+      const s = await (await fetch(`state?seen=${rev}`)).json();
+      if (s.rev !== rev) show(s);
+    } catch {
+      if (over) return;
+      over = true;
+      $('text').textContent = ''; $('msg').textContent = 'Close this window and open Clad again.';
+      $('bar').hidden = $('list').hidden = $('form').hidden = $('add').hidden = $('retry').hidden = true;
+    }
+  }
+}
+
+$('retry').addEventListener('click', () => post('retry'));
+$('add').addEventListener('click', () => form(true));
+$('cancel').addEventListener('click', () => { form(false); $('msg').textContent = ''; });
+$('form').addEventListener('submit', async e => {
+  e.preventDefault();
+  $('msg').textContent = '';
+  $('save').disabled = true;
+  const error = await post('add', { address: $('address').value, name: $('name').value });
+  $('save').disabled = false;
+  if (error) $('msg').textContent = error;
+  else form(false);
+});
+poll();
+</script>
+</body>
+</html>

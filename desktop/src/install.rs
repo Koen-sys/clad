@@ -220,16 +220,10 @@ fn desktop_entry(browser: &Browser, exe: &Path, icon: &Path, always: bool) -> Re
     let file = apps.join(name);
     fs::create_dir_all(&apps).map_err(fail("create", &apps))?;
     let run = exec_arg(exe);
-    let (switch, action) = if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        let action = format!("\n[Desktop Action switch-server]\nName=Switch server\nExec={run} --switch-server\n");
-        ("switch-server;", action)
-    } else {
-        ("", String::new())
-    };
     let entry = format!(
         "[Desktop Entry]\nType=Application\nVersion=1.0\nName=Clad\nComment=Connect to a Clad server\nExec={run}\n\
-         Icon={icon}\nTerminal=false\nCategories=Graphics;\nStartupWMClass={class}\nActions=change-address;{switch}\n\n\
-         [Desktop Action change-address]\nName=Change address\nExec={run} --change-address\n{action}"
+         Icon={icon}\nTerminal=false\nCategories=Graphics;\nStartupWMClass={class}\nActions=switch-server;\n\n\
+         [Desktop Action switch-server]\nName=Switch server\nExec={run} --switch-server\n"
     );
     let mut changed = false;
     if always || fs::read(&file).ok().as_deref() != Some(entry.as_bytes()) {
@@ -274,7 +268,7 @@ pub fn uninstall() -> Result<String, String> {
     if let Some((_, data)) = remembered(&base)
         && (data == base || data.file_name() == Some("clad-desktop".as_ref()))
     {
-        for profile in [data.join(prefs::POPUP), data.join("profile")] {
+        for profile in [data.join(prefs::POPUP), data.join(prefs::LOCAL), data.join("profile")] {
             if profile.exists() {
                 fs::remove_dir_all(&profile)
                     .map_err(|_| "Could not delete the profile. Close all Clad windows and try again.")?;
@@ -291,6 +285,10 @@ pub fn uninstall() -> Result<String, String> {
         ICON.0,
         STATE,
         "gtk-look",
+        "gtk-look-local",
+        "mode",
+        "switch.lock",
+        crate::servers::FILE,
         "told-restart",
         "connect.html",
         "update.lock",

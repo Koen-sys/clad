@@ -1,23 +1,31 @@
-//! The page the window shows until the server is ready, served on 127.0.0.1 under a random path while the launcher runs.
-//! Another start of the app asks here for a switch of server (it knows the path from a file only this user can read).
+//! The chooser, and the page a local server's window shows until it is ready: served on 127.0.0.1 under a random path while
+//! the launcher runs. Another start of the app asks here for a switch of server (it knows the path from a file only this
+//! user can read).
 use std::net::{Ipv4Addr, TcpListener};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use serde_json::json;
+use serde_json::{Value, json};
 
+use crate::servers::{self, Servers};
 use crate::{http, paths};
 
-const PAGE: &str = include_str!("../../local.html");
-const ICON: &[u8] = include_bytes!("../../clad.png");
+const PAGE: &str = include_str!("../chooser.html");
+const ICON: &[u8] = include_bytes!("../clad.png");
+/// This computer can run a Clad of its own.
+pub const LOCAL: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"));
 /// the longest a request for the state is held before it is answered with no news
 const HOLD: Duration = Duration::from_secs(3);
 /// the browser may need a while to show the window
 const FIRST_POLL: Duration = Duration::from_secs(60);
 
+// (parts of it are for local mode only)
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[derive(Clone, PartialEq)]
 pub enum View {
-    Choose,
+    /// the list; the text says why it is shown, if something failed
+    Choose(String),
     Wait {
         text: &'static str,
         percent: Option<u32>,
@@ -31,6 +39,8 @@ pub enum View {
     Close,
 }
 
+// (parts of it are for local mode only)
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 impl View {
     pub fn wait(text: &'static str) -> View {
         View::Wait { text, percent: None }
@@ -44,11 +54,13 @@ impl View {
     }
 }
 
-#[derive(Clone, Copy)]
 pub enum Choice {
     Local,
-    Web,
+    /// a saved server's origin
+    Server(String),
     Retry,
+    /// the page has handed over the address an earlier app had saved
+    Migrated,
 }
 
 struct State {
@@ -58,6 +70,8 @@ struct State {
     choice: Option<Choice>,
     /// another start of the app asked for the chooser
     switch: bool,
+    /// the page may hand over an earlier app's address, once
+    migrate: bool,
     /// the page has been told where to go, or to close
     delivered: bool,
     /// since the current page was expected
@@ -70,6 +84,10 @@ struct Inner {
     changed: Condvar,
     host: String,
     path: String,
+    /// where the server list is
+    base: PathBuf,
+    /// one change of the list at a time
+    list: Mutex<()>,
 }
 
 pub struct Shell {
@@ -78,8 +96,10 @@ pub struct Shell {
     gone: Option<Duration>,
 }
 
+// (parts of it are for local mode only)
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 impl Shell {
-    pub fn start(view: View) -> Result<Shell, String> {
+    pub fn start(view: View, base: &Path) -> Result<Shell, String> {
         let failed = |e: std::io::Error| format!("could not open a local port: {e}");
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(failed)?;
         let host = format!("127.0.0.1:{}", listener.local_addr().map_err(failed)?.port());
@@ -91,6 +111,7 @@ impl Shell {
                 view,
                 choice: None,
                 switch: false,
+                migrate: false,
                 delivered: false,
                 since: Instant::now(),
                 polled: None,
@@ -98,6 +119,8 @@ impl Shell {
             changed: Condvar::new(),
             host,
             path,
+            base: base.to_path_buf(),
+            list: Mutex::new(()),
         });
         let shared = inner.clone();
         std::thread::spawn(move || {
@@ -127,6 +150,11 @@ impl Shell {
         }
         (s.view, s.choice, s.rev) = (view, None, s.rev + 1);
         self.inner.changed.notify_all();
+    }
+
+    /// The next page to hand over an earlier app's address is listened to.
+    pub fn expect_migration(&self) {
+        self.inner.state.lock().unwrap().migrate = true;
     }
 
     /// The button pressed, waiting up to `for_at_most`.
@@ -189,7 +217,7 @@ fn route(inner: &Inner, method: &str, target: &str, host: &[String], origin: &[S
             let (mut s, _) = inner.changed.wait_timeout_while(s, HOLD, |s| s.rev == seen).unwrap();
             s.polled = Some(Instant::now());
             let mut body = match &s.view {
-                View::Choose => json!({"state": "choose"}),
+                View::Choose(note) => choose(&inner.base, note),
                 View::Wait { text, percent } => json!({"state": "wait", "text": text, "percent": percent}),
                 View::Error { text, button } => json!({"state": "error", "text": text, "button": button}),
                 View::Go(url) if !s.delivered => json!({"state": "go", "url": url}),
@@ -200,21 +228,102 @@ fn route(inner: &Inner, method: &str, target: &str, host: &[String], origin: &[S
             s.delivered |= matches!(s.view, View::Go(_) | View::Close);
             ("200 OK", "application/json", body.to_string().into())
         }
-        ("POST", "local" | "web" | "retry" | "switch") => {
+        ("POST", "local" | "open" | "add" | "rename" | "remove" | "migrate" | "retry" | "switch") => {
             if origin != [format!("http://{}", inner.host)] {
                 return refuse("403 Forbidden");
             }
-            let mut s = inner.state.lock().unwrap();
-            s.switch |= what == "switch";
-            s.choice = match (what, &s.view) {
-                ("local", View::Choose) => Some(Choice::Local),
-                ("web", View::Choose) => Some(Choice::Web),
-                ("retry", View::Error { .. }) => Some(Choice::Retry),
-                _ => s.choice,
-            };
-            inner.changed.notify_all();
-            ("204 No Content", TEXT, Vec::new())
+            match change(inner, what, query) {
+                Ok(()) => ("204 No Content", TEXT, Vec::new()),
+                Err(error) => ("200 OK", "application/json", json!({"error": error}).to_string().into()),
+            }
         }
         _ => refuse("404 Not Found"),
     }
+}
+
+fn choose(base: &Path, note: &str) -> Value {
+    let list = Servers::load(base).unwrap_or_default().list;
+    let list: Vec<Value> = list.iter().map(|s| json!({"name": s.title(), "url": s.url})).collect();
+    json!({"state": "choose", "local": LOCAL, "note": note, "servers": list})
+}
+
+/// A button of the page. Err: a short text for it.
+fn change(inner: &Inner, what: &str, query: &str) -> Result<(), String> {
+    let get = |name: &str| {
+        let pairs = query.split('&').filter_map(|p| p.split_once('='));
+        let found = pairs.into_iter().find(|p| p.0 == name);
+        found.map(|p| decode(p.1)).unwrap_or_default()
+    };
+    let url = get("url");
+    // asked before anything is locked: it may take a while
+    let added = match what {
+        "add" => {
+            let origins = servers::origins(&get("address"))?;
+            Some(servers::probe(origins).ok_or("Can't reach Clad there.")?)
+        }
+        _ => None,
+    };
+    let _one = inner.list.lock().unwrap();
+    let mut list = Servers::load(&inner.base).unwrap_or_default();
+    let mut changed = false;
+    match (what, added) {
+        ("add", Some(origin)) => list.add(&origin, &get("name"))?,
+        ("rename", _) => list.rename(&url, &get("name")),
+        ("remove", _) => list.remove(&url),
+        _ => {}
+    }
+    if matches!(what, "add" | "rename" | "remove") {
+        list.save(&inner.base)?;
+        changed = true;
+    }
+    let mut s = inner.state.lock().unwrap();
+    let choosing = matches!(s.view, View::Choose(_));
+    match what {
+        "switch" => s.switch = true,
+        "local" if choosing && LOCAL => s.choice = Some(Choice::Local),
+        "open" if choosing && list.get(&url).is_some() => s.choice = Some(Choice::Server(url)),
+        "retry" if matches!(s.view, View::Error { .. }) => s.choice = Some(Choice::Retry),
+        "migrate" if s.migrate => {
+            s.migrate = false;
+            if Servers::load(&inner.base).is_none() {
+                if let Some(origin) = servers::origin_of(&url) {
+                    list.add(&origin, "")?;
+                    list.last = origin;
+                }
+                list.save(&inner.base)?;
+            }
+            s.choice = Some(Choice::Migrated);
+            changed = true;
+        }
+        _ => {}
+    }
+    if changed {
+        // the page's held request is answered with the new list
+        s.rev += 1;
+        if let View::Choose(note) = &mut s.view {
+            note.clear();
+        }
+    }
+    inner.changed.notify_all();
+    Ok(())
+}
+
+/// encodeURIComponent undone.
+fn decode(text: &str) -> String {
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes();
+    while let [first, tail @ ..] = rest {
+        let hex = tail.get(..2).and_then(|h| std::str::from_utf8(h).ok());
+        match hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
+            Some(byte) if *first == b'%' => {
+                bytes.push(byte);
+                rest = &tail[2..];
+            }
+            _ => {
+                bytes.push(*first);
+                rest = tail;
+            }
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
 }

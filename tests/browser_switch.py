@@ -79,6 +79,10 @@ with sync_playwright() as p:
     pg.wait_for_selector("#s-server")
     check("a server of its own is This PC", pg.inner_text("#s-server span") == "This PC", pg.inner_text("#s-server"))
     pg.screenshot(path=str(OUT / "switch-local.png"))
+    ctx, pg, address = open_settings(b, "?app=1&appv=1.1.1&appname=Work%20shop")
+    check("the name of the app's server list is shown", pg.inner_text("#s-server span") == "Work shop", pg.inner_text("#s-server"))
+    check("the name leaves the address", "appname" not in address, address)
+    ctx.close()
     b.close()
 
 check("no page errors", not errs, errs)
