@@ -247,11 +247,55 @@ def download(address, dest, sha=None):
             run("curl", "-fsSL", "--retry", "4", "--retry-all-errors", "--connect-timeout", "30", "--speed-limit", "1000",
                 "--speed-time", "60", "-o", f"{dest}.part", address)
         except subprocess.CalledProcessError:
-            raise Missing(f"cannot download {address}")
-        os.rename(f"{dest}.part", dest)
+            if not (sha and from_previous(dest, sha)):
+                raise Missing(f"cannot download {address}")
+        else:
+            os.rename(f"{dest}.part", dest)
     if sha and sha256(dest) != sha.lower():
         raise Missing(f"checksum of {address} does not match")
     return dest
+
+
+def from_previous(dest, sha):
+    """The upstream server is down: take the same file (same sha256) from an earlier release's source archives, listed in
+    CLAD_SOURCES_PREVIOUS (space separated URLs of clad-sources-*.tar), searched one level deep into the .tar.gz inside."""
+    import tarfile
+    import urllib.request
+    for address in os.environ.get("CLAD_SOURCES_PREVIOUS", "").split():
+        print("  upstream unreachable, looking in", address, flush=True)
+        try:
+            with urllib.request.urlopen(address, timeout=60) as r, tarfile.open(fileobj=r, mode="r|") as outer:
+                for m in outer:
+                    if not m.isfile():
+                        continue
+                    if m.name.rsplit("/", 1)[-1] == dest.name:
+                        found = outer.extractfile(m)
+                    elif m.name.endswith((".tar.gz", ".tgz")):
+                        found = None
+                        with tarfile.open(fileobj=outer.extractfile(m), mode="r|gz") as inner:
+                            for n in inner:
+                                if n.isfile() and n.name.rsplit("/", 1)[-1] == dest.name:
+                                    _save(inner.extractfile(n), dest)
+                                    found = True
+                                    break
+                        if found and sha256(dest) == sha.lower():
+                            return True
+                        continue
+                    else:
+                        continue
+                    _save(found, dest)
+                    if sha256(dest) == sha.lower():
+                        return True
+        except (OSError, tarfile.TarError) as e:
+            print("  ", e, flush=True)
+    dest.unlink(missing_ok=True)
+    return False
+
+
+def _save(f, dest):
+    with open(f"{dest}.part", "wb") as out:
+        shutil.copyfileobj(f, out, 1 << 20)
+    os.rename(f"{dest}.part", dest)
 
 
 def fetch_deb(item, folder):

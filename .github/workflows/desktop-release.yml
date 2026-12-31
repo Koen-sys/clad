@@ -99,6 +99,12 @@ jobs:
           path: dist
       - name: Collect the sources
         env:
+          # an upstream server that is down: the same file (checked by sha256) is taken from these earlier source archives
+          CLAD_SOURCES_PREVIOUS: >-
+            https://github.com/Koen-sys/clad/releases/download/v1.1.2/clad-sources-1.1.2-render.tar
+            https://github.com/Koen-sys/clad/releases/download/v1.1.2/clad-sources-1.1.2-sim.tar
+            https://github.com/Koen-sys/clad/releases/download/v1.1.2/clad-sources-1.1.2-print.tar
+            https://github.com/Koen-sys/clad/releases/download/v1.1.2/clad-sources-1.1.2-core.tar
           TAG: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || github.ref_name }}
         run: |
           python3 -I tools/local/sources.py --version "${TAG#v}" --archives dist --out out --work "$RUNNER_TEMP/sources"
