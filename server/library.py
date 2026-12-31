@@ -487,7 +487,7 @@ def _insert_revision(con, item_id, rev, who, note, kind, filename, solids, stats
 def _who():
     p = auth.current()
     if p and not p["service"]:
-        return p["id"], (p["user"] or {}).get("name") or (p["user"] or {}).get("email") or ""
+        return p["id"], (p["user"] or {}).get("name") or ""
     return None, ""
 
 

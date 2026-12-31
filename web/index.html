@@ -25,6 +25,7 @@
 <link rel="stylesheet" href="/robotdead.css">
 <link rel="stylesheet" href="/robotsleep.css">
 <link rel="stylesheet" href="/home.css">
+<link rel="stylesheet" href="/robotstatus.css">
 <script type="importmap">{"imports":{"three":"/vendor/three.module.js","three/addons/":"/vendor/"}}</script>
 </head>
 <body>
@@ -41,8 +42,9 @@
 <main id="home" hidden>
   <div class="home-wrap">
     <div class="hbar">
+      <div class="hstat"><span id="hrobot" class="rbx" data-mood="cheerful" aria-hidden="true"></span>
+        <div id="presence" class="hstatus off" role="status"><i></i><span>Designer</span></div></div>
       <div class="hsearch"><input id="hq" type="search" placeholder="Search projects and parts" aria-label="Search projects and parts" autocomplete="off" spellcheck="false"><kbd aria-hidden="true">/</kbd></div>
-      <div id="presence" class="hstatus off" role="status"><i></i><span>Designer</span></div>
       <div class="hacts">
         <button id="newbtn">New project</button>
         <button id="importbtn" title="STEP or Clad project file">Import</button>

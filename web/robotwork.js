@@ -211,7 +211,7 @@ function wrenchPoses(angles) {                               // the hand circles
 // ---------------------------------------------------------------- a scene as svg + keyframes
 const built = new Map();
 let sheet;
-function build(id, bot) {
+export function build(id, bot) {
   if (built.has(id)) return built.get(id);
   const S = SCENES[id], rules = [];
   const all = [S.tool, S.near, S.far, S.body, S.head, S.eyes, S.hop, S.tap].filter(k => k && typeof k[0] !== 'number');

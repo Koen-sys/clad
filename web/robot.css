@@ -32,49 +32,49 @@
 .up .rb-hands{opacity:0;transform:translateY(-7px);transition:opacity .08s .06s,transform .12s .06s}
 
 /* drawing */
-#robo .s0{stop-color:#fffaf4}#robo .s1{stop-color:var(--sand)}#robo .s2{stop-color:var(--shade)}
-#robo .glass{fill:var(--graphite);stroke:color-mix(in srgb,var(--mood) 45%,var(--slate));stroke-width:1}
-#robo .ear{fill:var(--peach)}
-#robo .neck{fill:var(--slate);stroke:var(--mute);stroke-width:1}
-#robo .limb,#robo .stem{fill:none;stroke:var(--mute);stroke-width:3.4;stroke-linecap:round}
-#robo .stem{stroke-width:2.2}
-#robo .mitt{fill:var(--peach);stroke:var(--graphite);stroke-width:1}
-#robo .groove{stroke:#0b0d1077;stroke-width:1;stroke-linecap:round}
-#robo .shoe{fill:var(--peach)}
-#robo .shine,#robo .glare{fill:none;stroke:#fff;stroke-width:1.6;stroke-linecap:round}
-#robo .glare{opacity:.22;stroke-width:1.3}
-#robo .bulb,#robo .lit,#robo .zzz{fill:var(--mood)}
-#robo .halo,#robo .glow{fill:var(--mood);opacity:.2}
-#robo .lit{stroke:var(--mood);stroke-width:.8;stroke-linejoin:round}
-#robo .arc{fill:none;stroke:var(--mood);stroke-width:3;stroke-linecap:round}
-#robo .brow{fill:none;stroke:var(--mood);stroke-width:1.7;stroke-linecap:round}
-#robo .mouth path,#robo .mouth ellipse{fill:none;stroke:var(--graphite);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
-#robo .mouth .fill{fill:var(--graphite)}
-#robo .cheeks{fill:var(--accent);opacity:0}
-#robo[data-mood=cheerful] .cheeks{opacity:.45}
-#robo .cell{fill:var(--slate)}
-#robo .charge{fill:var(--mood);transform-box:fill-box;transform-origin:left}
-#robo .drop{fill:var(--info);stroke:var(--graphite);stroke-width:1;opacity:0}
-#robo .zzz{fill:none;stroke:var(--mood);stroke-width:1.3;stroke-linecap:round;stroke-linejoin:round;opacity:0}
+:is(#robo,.rbx) .s0{stop-color:#fffaf4}:is(#robo,.rbx) .s1{stop-color:var(--sand)}:is(#robo,.rbx) .s2{stop-color:var(--shade)}
+:is(#robo,.rbx) .glass{fill:var(--graphite);stroke:color-mix(in srgb,var(--mood) 45%,var(--slate));stroke-width:1}
+:is(#robo,.rbx) .ear{fill:var(--peach)}
+:is(#robo,.rbx) .neck{fill:var(--slate);stroke:var(--mute);stroke-width:1}
+:is(#robo,.rbx) .limb,:is(#robo,.rbx) .stem{fill:none;stroke:var(--mute);stroke-width:3.4;stroke-linecap:round}
+:is(#robo,.rbx) .stem{stroke-width:2.2}
+:is(#robo,.rbx) .mitt{fill:var(--peach);stroke:var(--graphite);stroke-width:1}
+:is(#robo,.rbx) .groove{stroke:#0b0d1077;stroke-width:1;stroke-linecap:round}
+:is(#robo,.rbx) .shoe{fill:var(--peach)}
+:is(#robo,.rbx) .shine,:is(#robo,.rbx) .glare{fill:none;stroke:#fff;stroke-width:1.6;stroke-linecap:round}
+:is(#robo,.rbx) .glare{opacity:.22;stroke-width:1.3}
+:is(#robo,.rbx) .bulb,:is(#robo,.rbx) .lit,:is(#robo,.rbx) .zzz{fill:var(--mood)}
+:is(#robo,.rbx) .halo,:is(#robo,.rbx) .glow{fill:var(--mood);opacity:.2}
+:is(#robo,.rbx) .lit{stroke:var(--mood);stroke-width:.8;stroke-linejoin:round}
+:is(#robo,.rbx) .arc{fill:none;stroke:var(--mood);stroke-width:3;stroke-linecap:round}
+:is(#robo,.rbx) .brow{fill:none;stroke:var(--mood);stroke-width:1.7;stroke-linecap:round}
+:is(#robo,.rbx) .mouth path,:is(#robo,.rbx) .mouth ellipse{fill:none;stroke:var(--graphite);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+:is(#robo,.rbx) .mouth .fill{fill:var(--graphite)}
+:is(#robo,.rbx) .cheeks{fill:var(--accent);opacity:0}
+:is(#robo,.rbx)[data-mood=cheerful] .cheeks{opacity:.45}
+:is(#robo,.rbx) .cell{fill:var(--slate)}
+:is(#robo,.rbx) .charge{fill:var(--mood);transform-box:fill-box;transform-origin:left}
+:is(#robo,.rbx) .drop{fill:var(--info);stroke:var(--graphite);stroke-width:1;opacity:0}
+:is(#robo,.rbx) .zzz{fill:none;stroke:var(--mood);stroke-width:1.3;stroke-linecap:round;stroke-linejoin:round;opacity:0}
 
 /* one face per mood */
-#robo [class^=e-],#robo [class^=m-]{display:none}
-#robo[data-mood=cheerful] :is(.e-cheerful,.m-cheerful),#robo[data-mood=focused] :is(.e-focused,.m-focused),
-#robo[data-mood=worried] :is(.e-worried,.m-worried),#robo[data-mood=exhausted] :is(.e-exhausted,.m-exhausted){display:inline}
+:is(#robo,.rbx) [class^=e-],:is(#robo,.rbx) [class^=m-]{display:none}
+:is(#robo,.rbx)[data-mood=cheerful] :is(.e-cheerful,.m-cheerful),:is(#robo,.rbx)[data-mood=focused] :is(.e-focused,.m-focused),
+:is(#robo,.rbx)[data-mood=worried] :is(.e-worried,.m-worried),:is(#robo,.rbx)[data-mood=exhausted] :is(.e-exhausted,.m-exhausted){display:inline}
 #robo:not(.up) .open-show,#robo[data-mood].up .open-hide{display:none}
 
 /* life: blink, glance, a curious little bob */
-#robo .blink{transform-origin:32px 24px;animation:rb-blink 5.2s infinite}
+:is(#robo,.rbx) .blink{transform-origin:32px 24px;animation:rb-blink 5.2s infinite}
 @keyframes rb-blink{0%,93%,97%,100%{transform:none}95%{transform:scaleY(.08)}}
-#robo .glance{animation:rb-glance 11s ease-in-out infinite}
+:is(#robo,.rbx) .glance{animation:rb-glance 11s ease-in-out infinite}
 @keyframes rb-glance{0%,38%,56%,72%,86%,100%{transform:none}42%,52%{transform:translateX(-3px)}76%,82%{transform:translateX(3px)}}
 #robo:not(.up):not(.down) .rb-bot{animation:rb-peek 11s ease-in-out infinite}
 @keyframes rb-peek{0%,60%,70%,100%{transform:translateY(var(--hide))}63%,67%{transform:translateY(calc(var(--hide) - 2px))}}
-#robo .halo{transform-origin:32px 5px;animation:rb-pulse 2.6s ease-in-out infinite}
+:is(#robo,.rbx) .halo{transform-origin:32px 5px;animation:rb-pulse 2.6s ease-in-out infinite}
 @keyframes rb-pulse{50%{transform:scale(1.35);opacity:.08}}
 
-#robo .arm{transition:transform .2s ease}
-#robo .arm.l{transform-origin:21px 49px}#robo .arm.r{transform-origin:43px 49px}
+:is(#robo,.rbx) .arm{transition:transform .2s ease}
+:is(#robo,.rbx) .arm.l{transform-origin:21px 49px}:is(#robo,.rbx) .arm.r{transform-origin:43px 49px}
 .up .arm.l{transform:rotate(95deg)}.up .arm.r{transform:rotate(-95deg)}
 #robo.up .arm{transition:transform .3s .18s cubic-bezier(.3,1.8,.5,1)}
 #robo[data-mood=cheerful].up .arm.r{animation:rb-wave .9s .65s ease-in-out 2}
@@ -83,15 +83,15 @@
 #robo[data-mood=worried].up .arm.l{transform:rotate(104deg)}#robo[data-mood=worried].up .arm.r{transform:rotate(-104deg)}   /* hands to the cheeks */
 #robo[data-mood=exhausted].up .arm.l{transform:rotate(-14deg)}#robo[data-mood=exhausted].up .arm.r{transform:rotate(14deg)}  /* arms hang */
 
-#robo[data-mood=worried] .drop{opacity:1;animation:rb-drip 2.4s ease-in infinite}
+:is(#robo,.rbx)[data-mood=worried] .drop{opacity:1;animation:rb-drip 2.4s ease-in infinite}
 @keyframes rb-drip{0%{transform:translateY(-2px);opacity:0}15%,65%{opacity:1}100%{transform:translateY(11px);opacity:0}}
-#robo .bent,#robo[data-mood=exhausted] .straight{display:none}
-#robo[data-mood=exhausted] .bent{display:inline}
-#robo[data-mood=exhausted] .tip{transform:translate(-8.5px,1px)}                       /* a drooping antenna */
-#robo[data-mood=exhausted] .halo{animation:none}
-#robo[data-mood=exhausted] .bulb{animation:rb-flicker 2.3s steps(1) infinite}
+:is(#robo,.rbx) .bent,:is(#robo,.rbx)[data-mood=exhausted] .straight{display:none}
+:is(#robo,.rbx)[data-mood=exhausted] .bent{display:inline}
+:is(#robo,.rbx)[data-mood=exhausted] .tip{transform:translate(-8.5px,1px)}                       /* a drooping antenna */
+:is(#robo,.rbx)[data-mood=exhausted] .halo{animation:none}
+:is(#robo,.rbx)[data-mood=exhausted] .bulb{animation:rb-flicker 2.3s steps(1) infinite}
 @keyframes rb-flicker{0%,100%{opacity:1}42%{opacity:.15}48%{opacity:.9}55%{opacity:.1}63%{opacity:1}80%{opacity:.4}84%{opacity:1}}
-#robo[data-mood=exhausted] .zzz{opacity:1;animation:rb-zzz 3.2s ease-in-out infinite}
+:is(#robo,.rbx)[data-mood=exhausted] .zzz{opacity:1;animation:rb-zzz 3.2s ease-in-out infinite}
 @keyframes rb-zzz{0%{transform:translate(-2px,3px);opacity:0}30%,70%{opacity:1}100%{transform:translate(3px,-1px);opacity:0}}
 
 /* the fixed hit area, and the bridge that keeps the pointer "on the robot" while it is up */

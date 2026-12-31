@@ -59,7 +59,7 @@ def seeded(service):
 @pytest.fixture(scope="session")
 def admin(appmod, seeded):
     cl = TestClient(appmod.app)
-    r = cl.post("/api/auth/signup", json={"email": "admin@example.com", "name": "Ada", "password": "correct horse"})
+    r = cl.post("/api/auth/signup", json={"name": "Ada", "password": "correct horse"})
     assert r.status_code == 201, r.text
     assert r.json()["is_admin"] is True
     cl.user = r.json()
@@ -68,7 +68,7 @@ def admin(appmod, seeded):
 
 def new_user(appmod, email, password="another pass 1"):
     cl = TestClient(appmod.app)
-    r = cl.post("/api/auth/signup", json={"email": email, "name": email.split("@")[0], "password": password})
+    r = cl.post("/api/auth/signup", json={"name": email.split("@")[0], "password": password})
     assert r.status_code == 201, r.text
     cl.user = r.json()
     return cl

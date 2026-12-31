@@ -1,0 +1,25 @@
+/* The small robot of the start page (robotstatus.js), toolbar height. The drawing's colours: robot.css, robotwork.css,
+   robotdead.css. */
+.rbx{flex:none;position:relative;width:70px;height:40px;margin:-3px 0;--mood:var(--ok);--shade:color-mix(in srgb,var(--sand) 62%,var(--slate))}
+.hstat:has(>#presence[hidden]) .rbx{display:none}
+.rbx-defs{position:absolute}
+.rbx .open-show{display:none}
+.rbx .rw{position:static;width:70px;height:40px;overflow:visible}
+.rbx .rw-svg{width:65px;height:40px;margin:0 auto}
+.rbx .rd{display:block;position:static;width:70px;height:40px}
+.rbx .rd svg{width:70px;height:40px}
+.rs-svg{display:block;width:70px;height:40px;overflow:visible}
+.rs-sun{fill:var(--warn)}
+.rs-rays path{stroke:var(--warn);stroke-width:2.4;stroke-linecap:round}
+.rs-rays{animation:rs-turn 24s linear infinite}
+@keyframes rs-turn{to{transform:rotate(1turn)}}
+.rs-foot{transform-origin:70px 36px;animation:rs-tap 5s ease-in-out infinite}
+@keyframes rs-tap{0%,70%,100%{transform:none}78%,90%{transform:rotate(-6deg)}84%,96%{transform:none}}
+.rs-frame{fill:none;stroke:color-mix(in srgb,var(--peach) 55%,var(--slate));stroke-width:3;stroke-linecap:round}
+.rs-canvas{fill:none;stroke:var(--info);stroke-width:7;stroke-linecap:round}
+.rs-stripe{fill:none;stroke:var(--sand);stroke-width:2;stroke-linecap:round}
+.rs-shades{fill:#08090b;stroke:var(--sand);stroke-width:1.6;stroke-linejoin:round}
+.rs-glint{stroke:#fff;stroke-width:1.6;stroke-linecap:round}
+.rs-smile{fill:none;stroke:var(--graphite);stroke-width:2;stroke-linecap:round}
+.rs-ground{stroke:var(--line);stroke-width:2;stroke-linecap:round}
+@media (prefers-reduced-motion:reduce){.rbx *{animation:none!important}}

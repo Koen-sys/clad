@@ -408,3 +408,20 @@ def test_the_tag_is_a_real_sliced_file(tmp_path):
     assert 'key="first_layer_time" value="-' not in info
     box = json.loads(z.read("Metadata/plate_1.json"))["bbox_all"]
     assert [round(box[2] - box[0], 2), round(box[3] - box[1], 2)] == [20, 20]
+
+
+def test_slicer_the_server_may_not_enter(appmod, admin, monkeypatch, tmp_path):
+    """Docker (contract 47): the slicer belongs to root and the AppImage's folders were 0700, so these answered 500."""
+    (tmp_path / "app" / "bin").mkdir(parents=True)
+    (tmp_path / "VERSION").write_text("x")
+    monkeypatch.setenv("CLAD_SLICER", str(tmp_path))
+    (tmp_path / "app").chmod(0)
+    try:
+        r = admin.get("/api/print-status")
+        assert r.status_code == 200 and not r.json()["ok"] and "cannot be read" in r.json()["message"], r.text
+        assert admin.get("/api/printer").status_code == 200 and admin.get("/api/printer/status").status_code == 200
+        assert admin.put("/api/printer", json=body()).status_code == 503
+        assert admin.get("/api/print-materials?printer=x").status_code == 503
+    finally:
+        (tmp_path / "app").chmod(0o755)
+    assert 'chmod -R a+rX "$TARGET/app"' in (ROOT / "tools/install_slicer.sh").read_text()

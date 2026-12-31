@@ -247,7 +247,7 @@ def test_serve(tmp_path, releases):
         assert anon("/api/projects", headers={"Host": "evil.example"})[0] == 403
         config = json.loads(anon("/api/auth/config")[2])
         assert config == {"signup": False, "local": True}
-        assert anon("/api/auth/signup", {"email": "a@b.example", "password": "long enough 1"})[0] == 403
+        assert anon("/api/auth/signup", {"name": "Someone", "password": "long enough 1"})[0] == 403
 
         assert anon("/login/once?t=wrong")[0] == 403 and anon("/login/once")[0] == 403
         path = info["login_url"][len(base):]

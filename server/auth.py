@@ -18,6 +18,7 @@ import shutil
 import sqlite3
 import sys
 import time
+import unicodedata
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -86,10 +87,50 @@ def migrate(db_path, data, work, backup_dir):
             con.execute("ALTER TABLE messages ADD COLUMN images TEXT")
         con.execute("CREATE INDEX IF NOT EXISTS ix_projects_owner ON projects(owner_id)")
         con.execute("DELETE FROM sessions WHERE expires < ?", (time.time(),))
+        if "name_key" not in _cols(con, "users"):
+            con.execute("ALTER TABLE users ADD COLUMN name_key TEXT")
+        _unique_names(con)
+        con.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_users_name ON users(name_key)")
         con.execute("COMMIT")
         _drop_columns(con)
     finally:
         con.close()
+
+
+def name_key(name):
+    """What makes two names the same: case and Unicode form don't count."""
+    return unicodedata.normalize("NFKC", name).casefold()
+
+
+def free_name(con, name, uid=None):
+    """name, or name-2, name-3 ... when another account has it."""
+    out, n = name, 1
+    while con.execute("SELECT 1 FROM users WHERE name_key=? AND id IS NOT ?", (name_key(out), uid)).fetchone():
+        n += 1
+        out = f"{name}-{n}"
+    return out
+
+
+def _unique_names(con):
+    """Names are what one logs in with: give every account a key, and a clash (oldest keeps the name) a suffix, once."""
+    clashed = []
+    for uid, name in con.execute("SELECT id, name FROM users WHERE name_key IS NULL ORDER BY id").fetchall():
+        if name.strip() and free_name(con, name, uid) == name:         # names without a clash stay, also "Sam-2"
+            con.execute("UPDATE users SET name_key=? WHERE id=?", (name_key(name), uid))
+        else:
+            clashed.append((uid, name))
+    for uid, name in clashed:
+        new = free_name(con, name.strip() or "User", uid)
+        if new != name:
+            print(f"clad: account {uid} is now named {new!r} (was {name!r}): names must be unique", file=sys.stderr, flush=True)
+        con.execute("UPDATE users SET name=?, name_key=? WHERE id=?", (new, name_key(new), uid))
+
+
+def add_user(con, name, pw_hash, admin, email=None):
+    """The email column is from older versions (they log in with it too); new accounts get a filler that is not an address."""
+    return con.execute("INSERT INTO users(email, name, name_key, pw_hash, is_admin, created) VALUES(?,?,?,?,?,?)",
+                       (email or f"-{secrets.token_hex(12)}", name, name_key(name), pw_hash, 1 if admin else 0,
+                        time.time())).lastrowid
 
 
 def _drop_columns(con):
@@ -170,7 +211,7 @@ _DUMMY = None
 
 
 def _dummy_verify(pw):
-    """Spend the same time for an unknown email as for a wrong password."""
+    """Spend the same time for an unknown name as for a wrong password."""
     global _DUMMY
     if _DUMMY is None:
         _DUMMY = hash_password("dummy-password")
@@ -196,7 +237,7 @@ def set_cookie(resp, token):
 
 
 def user_json(u):
-    return {"id": u["id"], "email": u["email"], "name": u["name"], "is_admin": bool(u["is_admin"])}
+    return {"id": u["id"], "name": u["name"], "is_admin": bool(u["is_admin"])}
 
 
 def _principal_from_cookie(token):
@@ -282,7 +323,7 @@ def on_project_created(con, pid):
 def scrub_presence(pres):
     p = CURRENT.get()
     if p and not p["is_admin"]:
-        return {**pres, "activity": None, "activity_project": None}
+        return {**pres, "activity": None, "activity_project": None, "busy": False}
     return pres
 
 
@@ -461,17 +502,25 @@ def reset_rate_limits():
 
 
 # ------------------------------------------------------------------ routes
-EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,255}\.[^@\s.]{2,}$")
+NAME_RE = re.compile(r"(?:[^\W_]|[ _.-]){3,40}")        # letters and digits of any language, space - _ .
+BAD_NAME = "The name is 3 to 40 letters, digits, spaces or - _ ."
+TAKEN = "This name is taken"
+
+
+def clean_name(name):
+    name = " ".join(unicodedata.normalize("NFC", name).split())
+    if not NAME_RE.fullmatch(name):
+        raise HTTPException(400, BAD_NAME)
+    return name
 
 
 class SignupIn(BaseModel):
-    email: str
-    name: str = ""
+    name: str
     password: str
 
 
 class LoginIn(BaseModel):
-    email: str
+    name: str          # accounts made before names were unique may give their email address here
     password: str
 
 
@@ -494,14 +543,11 @@ def _client_ip(request):
 
 @router.post("/api/auth/signup", status_code=201)
 def signup(body: SignupIn, request: Request, response: Response):
-    email = body.email.strip().lower()
-    if not EMAIL_RE.match(email):
-        raise HTTPException(400, "Enter a valid email address")
+    name = clean_name(body.name)
     if len(body.password) < MIN_PASSWORD:
         raise HTTPException(400, f"The password needs at least {MIN_PASSWORD} characters")
     if len(body.password) > 500:
         raise HTTPException(400, "The password is too long")
-    name = (body.name or "").strip()[:80] or email.split("@")[0]
     ip = _client_ip(request)
     if _fail_count(("signup", ip)) >= 30:
         raise HTTPException(429, "Too many sign-ups from this address, try again later")
@@ -513,11 +559,9 @@ def signup(body: SignupIn, request: Request, response: Response):
             raise HTTPException(403, "Sign-ups are closed on this server")
         first = con.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0
         try:
-            cur = con.execute("INSERT INTO users(email, name, pw_hash, is_admin, created) VALUES(?,?,?,?,?)",
-                              (email, name, pw, 1 if first else 0, time.time()))
+            uid = add_user(con, name, pw, first)
         except sqlite3.IntegrityError:
-            raise HTTPException(409, "An account with this email already exists")
-        uid = cur.lastrowid
+            raise HTTPException(409, TAKEN)
         if first:                                           # the first account is the admin and inherits the old projects
             con.execute("UPDATE projects SET owner_id=? WHERE owner_id IS NULL", (uid,))
         token = create_session(con, uid, request.headers.get("user-agent", ""))
@@ -529,17 +573,22 @@ def signup(body: SignupIn, request: Request, response: Response):
 
 @router.post("/api/auth/login")
 def login(body: LoginIn, request: Request, response: Response):
-    email = body.email.strip().lower()
+    who = body.name.strip()
+    key = name_key(" ".join(who.split()))
     ip = _client_ip(request)
-    if _fail_count(("email", email)) >= FAIL_LIMIT or _fail_count(("ip", ip)) >= FAIL_LIMIT:
+    if _fail_count(("name", key)) >= FAIL_LIMIT or _fail_count(("ip", ip)) >= FAIL_LIMIT:
         raise HTTPException(429, "Too many failed attempts. Try again in 15 minutes.")
     with _db() as con:
-        u = con.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
-        ok = verify_password(body.password, u["pw_hash"]) if u else (_dummy_verify(body.password) or False)
-        if not ok:
-            _record_fail(("email", email))
+        rows = con.execute("SELECT * FROM users WHERE name_key=?", (key,)).fetchall()
+        if "@" in who:                                       # the email of an older account
+            rows += con.execute("SELECT * FROM users WHERE email=?", (who,)).fetchall()
+        u = next((r for r in rows if verify_password(body.password, r["pw_hash"])), None)
+        if not u:
+            if not rows:
+                _dummy_verify(body.password)
+            _record_fail(("name", key))
             _record_fail(("ip", ip))
-            raise HTTPException(401, "Wrong email or password")
+            raise HTTPException(401, "Wrong name or password")
         token = create_session(con, u["id"], request.headers.get("user-agent", ""))
     set_cookie(response, token)
     return user_json(u)
@@ -585,8 +634,12 @@ def _fresh_user(con, uid):
 def put_settings(body: SettingsIn, request: Request):
     p = require_user(request)
     with _db() as con:
-        if body.name is not None:
-            con.execute("UPDATE users SET name=? WHERE id=?", ((body.name.strip()[:80] or "User"), p["id"]))
+        if body.name is not None and body.name != p["user"]["name"]:      # an older, shorter name may stay as it is
+            name = clean_name(body.name)
+            try:
+                con.execute("UPDATE users SET name=?, name_key=? WHERE id=?", (name, name_key(name), p["id"]))
+            except sqlite3.IntegrityError:
+                raise HTTPException(409, TAKEN)
         return _fresh_user(con, p["id"])
 
 

@@ -600,7 +600,7 @@ def post_presence(body: PresenceIn):
 
 @app.get("/api/presence")
 def get_presence():
-    return auth.scrub_presence(presence_json())
+    return auth.scrub_presence({**presence_json(), "busy": activity.busy()})
 
 
 # ------------------------------------------------------------------ projects

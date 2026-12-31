@@ -19,8 +19,8 @@ A.pages.settings = async root => {
   const u = A.user;
   root.innerHTML = `<h1>Settings</h1>
   <section class="acct-card"><h3>Profile</h3>
-    <form id="s-name" class="acct-row"><input name="name" value="${esc(u.name)}" maxlength="80" aria-label="Name"><button>Save name</button></form>
-    <div class="mute">${esc(u.email)}${u.is_admin ? ' · admin' : ''}</div></section>
+    <form id="s-name" class="acct-row"><input name="name" value="${esc(u.name)}" maxlength="40" aria-label="Name"><button>Save name</button></form>
+    ${u.is_admin ? '<div class="mute">admin</div>' : ''}</section>
   ${canSwitch() ? `<section class="acct-card" id="s-server"><h3>Server</h3>
     <div class="acct-row acct-server"><span>${A.cfg.local ? 'This PC' : esc(serverName())}</span><button type="button" id="s-switch">Switch</button></div></section>` : ''}
   <section class="acct-card" id="s-own"><h3>Connect the Designer</h3>

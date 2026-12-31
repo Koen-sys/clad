@@ -122,8 +122,8 @@ with sync_playwright() as p:
         # library component from the same part, seen through the library viewer
         step = urllib.request.urlopen(f"{BASE}/api/versions/{vid}/files/part.step", timeout=60).read()
         user = b.new_context()          # library uploads need a signed-in user, not the loopback service
-        cred = {"email": "holes@example.com", "password": "correct horse battery"}
-        if not user.request.post(f"{BASE}/api/auth/signup", data={**cred, "name": "Holes"}).ok:
+        cred = {"name": "Holes", "password": "correct horse battery"}
+        if not user.request.post(f"{BASE}/api/auth/signup", data=cred).ok:
             assert user.request.post(f"{BASE}/api/auth/login", data=cred).ok
         r = user.request.post(f"{BASE}/api/library", multipart={"name": NAME, "file": {"name": "plate.step", "mimeType": "application/step", "buffer": step}})
         assert r.ok, r.text()

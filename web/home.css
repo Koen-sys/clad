@@ -7,7 +7,9 @@
 
 /* top bar */
 .hbar{flex:none;display:flex;align-items:center;gap:8px 16px;padding:10px 12px;border-bottom:1px solid var(--line);background:var(--panel)}
-.hsearch{position:relative;width:calc(var(--side) - 24px);flex:none}
+.hstat{flex:0 1 auto;min-width:calc(var(--side) - 24px);display:flex;align-items:center;gap:10px}
+.hstat:has(>#presence[hidden]){min-width:0;margin-right:-16px}
+.hsearch{position:relative;flex:0 1 320px;min-width:150px}
 .hsearch input{width:100%;padding:7px 30px 7px 34px;background:var(--bg)}
 .hsearch input::-webkit-search-cancel-button{-webkit-appearance:none}
 .hsearch .ic{position:absolute;left:11px;top:50%;margin-top:-8px;color:var(--mute);pointer-events:none}
@@ -19,6 +21,7 @@
 .hstatus.idle i{background:var(--warn)}
 .hstatus span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hacts{flex:none;display:flex;gap:6px;margin-left:auto}
+.hbar>#usermenu{flex:none;margin-left:-8px}
 .hacts button,#home .hacts .btnlink{white-space:nowrap;line-height:20px;padding:6px 13px;font-weight:500}
 #home .hacts #importbtn,#home .hacts #libhome{border-color:transparent;background:none;color:var(--mute)}
 #home .hacts #importbtn:hover,#home .hacts #libhome:hover{color:var(--fg);background:var(--hover)}
@@ -181,14 +184,12 @@ input.tchk:checked{background:var(--acc)}
   .hacts button,#home .hacts .btnlink,#home .pbtns .btnlink{display:inline-flex;align-items:center}
   .hmenu [data-i]{min-height:40px;display:flex;align-items:center}
 }
-@media (max-width:1180px){
-  .hbar{flex-wrap:wrap}
-  .hstatus{order:3;flex-basis:100%}
-}
 @media (max-width:899px){
   #home{--pad:14px}
-  .hbar{padding:8px}
-  .hsearch{width:100%}
+  .hbar{padding:8px;flex-wrap:wrap}
+  .hstat{flex:1;min-width:0}
+  .hbar>#usermenu{order:-1;margin-left:0}
+  .hsearch{flex-basis:100%}
   .hacts{margin-left:0;width:100%;flex-wrap:wrap;gap:2px}
   #home .hacts button,#home .hacts .btnlink{padding-left:10px;padding-right:10px}
   .hbody{grid-template-columns:minmax(0,1fr)}

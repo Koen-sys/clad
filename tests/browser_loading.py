@@ -61,7 +61,7 @@ try:
         forced = [False]
         pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and not forced[0] and "status of 401" not in m.text else None)
         ev = pg.evaluate
-        assert ctx.request.post(f"{BASE}/api/auth/signup", data={"email": "ui@example.com", "name": "Ui", "password": "test-server-only-pw"}).ok
+        assert ctx.request.post(f"{BASE}/api/auth/signup", data={"name": "Uma", "password": "test-server-only-pw"}).ok
         slug = api("/api/projects", "POST", {"name": "Loading A"})["slug"]
         for part, src in PARTS.items():
             api(f"/api/projects/{slug}/parts", "POST", {"name": part})

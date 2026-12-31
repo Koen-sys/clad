@@ -59,6 +59,8 @@ ${FACE}
 const hand = x => `<g transform="translate(${x} 0)"><rect class="mitt" x="-6" y="1" width="12" height="10.500" rx="5"/><path class="groove" d="M-2 7.500v4M2 7.500v4"/></g>`;
 const HANDS = `<svg width="64" height="13" viewBox="0 0 64 13" aria-hidden="true">${hand(11)}${hand(53)}</svg>`;
 
+export const PARTS = { LEGS, TORSO, ANTENNA, SKULL, VISOR, EYES, MOUTH, CHEEKS, EXTRA };      // robotstatus.js draws the same robot
+
 const root = document.createElement('div');
 root.id = 'robo'; root.hidden = true; root.dataset.mood = 'cheerful';
 root.innerHTML = `<div class="rb-stage"><div class="rb-bot">${BOT}</div><i class="rb-dust l"></i><i class="rb-dust r"></i></div>
@@ -75,7 +77,7 @@ const q = s => root.querySelector(s);
 const btn = q('#robo-btn'), bubble = q('#robo-bubble'), wins = q('.rb-wins');
 
 let data = null, skew = 0, asked = 0, busy = false, open = false, line = '', lineMood = '', leaveT = 0, hovering = false, touch = false;
-const work = setupWork(root, tab, { LEGS, TORSO, ANTENNA, SKULL, VISOR, EYES, MOUTH, CHEEKS, EXTRA }, () => open);
+const work = setupWork(root, tab, PARTS, () => open);
 const dead = setupDead(root, tab, { TORSO, SKULL, VISOR });
 const sleep = setupSleep(root, tab, { TORSO, ANTENNA, SKULL, VISOR });
 const serverNow = () => Date.now() / 1000 + skew;

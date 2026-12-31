@@ -395,6 +395,13 @@ def _connected(pid):
     return ready if ready is not None else (_host_waiting(pid) or _app.presence_json()["connected"])
 
 
+def busy():
+    """Is the Designer at work on any project? For the start page's robot (the global presence only knows `clad activity`)."""
+    with _lock:
+        pids = [p for p, st in _S.items() if st["state"] != "idle" or p in _J or p in _H]
+    return any(state_json(p)["state"] in ("working", "building") for p in pids)      # state_json expires what is over
+
+
 def state_json(pid):
     _check_hold(pid)
     _check_job(pid)

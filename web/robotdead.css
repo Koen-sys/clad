@@ -17,17 +17,17 @@
 .playdead #robo-bubble::after{right:52px}
 
 /* drawing: shell, ears and limbs come from robot.css; every light is out */
-#robo .rd .glass{stroke:var(--slate)}
-#robo .rd .charge{opacity:0}
-#robo .rd .stem{stroke-width:2.2}
-#robo .rd .bulb{fill:var(--slate);stroke:var(--mute);stroke-width:1}
-#robo .rd .sole{fill:none;stroke:var(--graphite);stroke-width:1;stroke-linecap:round}
+:is(#robo,.rbx) .rd .glass{stroke:var(--slate)}
+:is(#robo,.rbx) .rd .charge{opacity:0}
+:is(#robo,.rbx) .rd .stem{stroke-width:2.2}
+:is(#robo,.rbx) .rd .bulb{fill:var(--slate);stroke:var(--mute);stroke-width:1}
+:is(#robo,.rbx) .rd .sole{fill:none;stroke:var(--graphite);stroke-width:1;stroke-linecap:round}
 .rd-x path,.rd-shut path{fill:none;stroke:#d5dae0;stroke-width:2.4;stroke-linecap:round}
-#robo .rd .rd-glow{fill:var(--mood);opacity:.25}
+:is(#robo,.rbx) .rd .rd-glow{fill:var(--mood);opacity:.25}
 .rd-awake,.rd-peek,.rd-light{opacity:0}
-#robo .rd .rd-mouth{fill:none;stroke:var(--graphite);stroke-width:1.6;stroke-linecap:round}
+:is(#robo,.rbx) .rd .rd-mouth{fill:none;stroke:var(--graphite);stroke-width:1.6;stroke-linecap:round}
 .rd .tongue{fill:#f0707e;stroke:var(--graphite);stroke-width:1;stroke-linejoin:round}
-#robo .rd .rd-tongue .groove{fill:none;stroke:#9c3a48}
+:is(#robo,.rbx) .rd .rd-tongue .groove{fill:none;stroke:#9c3a48}
 .rd .stalk{fill:none;stroke:var(--ok);stroke-width:1.8;stroke-linecap:round}
 .rd .leaf{fill:var(--ok)}
 .rd .petal{fill:#fff4d6;stroke:var(--graphite);stroke-width:.5}

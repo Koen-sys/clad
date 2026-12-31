@@ -4,7 +4,7 @@
 .umbtn{border:0;background:none;font-weight:600;padding:4px 6px}
 .umenu{position:absolute;right:0;top:100%;z-index:30;min-width:180px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:2px;box-shadow:0 6px 20px #0003}
 .umenu[hidden]{display:none}
-.umenu a,.umenu .linkbtn{padding:5px 6px;border-radius:4px;color:var(--fg);text-align:left;text-decoration:none}
+.umenu a,.umenu .linkbtn{padding:5px 6px;border-radius:4px;color:var(--fg);text-align:left;justify-content:flex-start;text-decoration:none}
 .umenu a:hover,.umenu .linkbtn:hover{background:var(--bg)}
 .linkbtn{background:none;border:0;padding:0;cursor:pointer;color:inherit;font-size:inherit}
 .linkbtn:hover{border:0;color:var(--acc)}

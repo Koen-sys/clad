@@ -37,6 +37,7 @@ echo "$SHA  $APP" | sha256sum -c - >/dev/null || { echo "checksum of $APP does n
 cp "$APP" "$WORK/x.AppImage"; chmod +x "$WORK/x.AppImage"
 (cd "$WORK" && ./x.AppImage --appimage-extract >/dev/null)
 mv "$WORK/squashfs-root" "$TARGET/app"
+chmod -R a+rX "$TARGET/app"   # the AppImage unpacks folders as 0700: the server's user (not the owner, Docker) could not enter them
 # GUI-only resources (error texts, translations, pictures, web pages): not read when slicing
 rm -rf "$TARGET"/app/resources/{hms,i18n,images,web,tooltip}
 
