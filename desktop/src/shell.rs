@@ -1,6 +1,7 @@
-//! The chooser, and the page a local server's window shows until it is ready: served on 127.0.0.1 under a random path while
-//! the launcher runs. Another start of the app asks here for a switch of server (it knows the path from a file only this
-//! user can read).
+//! The launcher's own page: the chooser, and what the window shows on its way to a server. Served on 127.0.0.1 under a
+//! random path while the launcher runs. Clad's Settings page is handed the path, and sends the window here to switch in
+//! place; another site's page cannot read anything from it (no CORS, the Host is checked, and a change needs a POST from
+//! this page itself). Another start of the app asks here too (it knows the path from a file only this user can read).
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
@@ -34,9 +35,8 @@ pub enum View {
         text: String,
         button: &'static str,
     },
-    /// the server is ready: go there (the link logs in once, so it is told once)
+    /// the server is ready: go there (a local server's link logs in once, so it is told once)
     Go(String),
-    Close,
 }
 
 // (parts of it are for local mode only)
@@ -61,6 +61,8 @@ pub enum Choice {
     Retry,
     /// the page has handed over the address an earlier app had saved
     Migrated,
+    /// the window came here for the list
+    Chooser,
 }
 
 struct State {
@@ -72,7 +74,7 @@ struct State {
     switch: Option<Option<String>>,
     /// the page may hand over an earlier app's address, once
     migrate: bool,
-    /// the page has been told where to go, or to close
+    /// the page has been told where to go
     delivered: bool,
     /// since the current page was expected
     since: Instant,
@@ -222,13 +224,12 @@ fn route(inner: &Inner, method: &str, target: &str, host: &[String], origin: &[S
                 View::Error { text, button } => json!({"state": "error", "text": text, "button": button}),
                 View::Go(url) if !s.delivered => json!({"state": "go", "url": url}),
                 View::Go(_) => json!({"state": "gone"}),
-                View::Close => json!({"state": "close"}),
             };
             body["rev"] = s.rev.into();
-            s.delivered |= matches!(s.view, View::Go(_) | View::Close);
+            s.delivered |= matches!(s.view, View::Go(_));
             ("200 OK", "application/json", body.to_string().into())
         }
-        ("POST", "local" | "open" | "add" | "rename" | "remove" | "migrate" | "retry" | "switch") => {
+        ("POST", "local" | "open" | "add" | "rename" | "remove" | "migrate" | "retry" | "switch" | "to") => {
             if origin != [format!("http://{}", inner.host)] {
                 return refuse("403 Forbidden");
             }
@@ -280,6 +281,17 @@ fn change(inner: &Inner, what: &str, query: &str) -> Result<(), String> {
     let choosing = matches!(s.view, View::Choose(_));
     match what {
         "switch" => s.switch = Some(Some(url).filter(|u| !u.is_empty())),
+        // the window itself came: from a server's Settings page, or for the list
+        "to" => {
+            s.choice = Some(match url.as_str() {
+                servers::LOCAL if LOCAL => Choice::Local,
+                _ if list.get(&url).is_some() => Choice::Server(url),
+                _ => Choice::Chooser,
+            });
+            // (what was last told belongs to the page it left)
+            (s.view, s.rev) = (View::wait("Connecting"), s.rev + 1);
+            (s.delivered, s.polled, s.since) = (false, None, Instant::now());
+        }
         "local" if choosing && LOCAL => s.choice = Some(Choice::Local),
         "open" if choosing && list.get(&url).is_some() => s.choice = Some(Choice::Server(url)),
         "retry" if matches!(s.view, View::Error { .. }) => s.choice = Some(Choice::Retry),

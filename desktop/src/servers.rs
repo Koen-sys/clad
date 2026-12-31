@@ -124,11 +124,16 @@ impl Servers {
     }
 }
 
-/// The list for the Settings page of the window that shows `on` (an origin, or LOCAL), as JSON.
-pub fn handover(base: &Path, on: &str) -> String {
+/// The list for the Settings page of the window that shows `on` (an origin, or LOCAL), as JSON. `door`: the address of the
+/// launcher's page, where the window goes to switch.
+pub fn handover(base: &Path, on: &str, door: Option<&str>) -> String {
     let list = Servers::load(base).unwrap_or_default().list;
     let list: Vec<Value> = list.iter().map(|s| json!({"name": s.title(), "url": s.url})).collect();
-    json!({"local": crate::shell::LOCAL, "on": on, "servers": list}).to_string()
+    let mut all = json!({"local": crate::shell::LOCAL, "on": on, "servers": list});
+    if let Some(door) = door {
+        all["door"] = door.into();
+    }
+    all.to_string()
 }
 
 fn clean(name: &str) -> String {

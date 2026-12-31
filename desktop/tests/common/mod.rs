@@ -146,9 +146,12 @@ impl User {
             .env("HOME", self.home())
             .env("PATH", self.root.join("bin"))
             .env("CLAD_SNAP_BIN", self.root.join("snap"))
+            // the launcher stays as long as its window: here that browser ends at once
+            .env("CLAD_DESKTOP_TEST_GRACE_MS", "300")
             .env("TMPDIR", std::env::temp_dir());
         #[cfg(windows)]
         c.env("CLAD_DESKTOP_TEST_HOME", self.home())
+            .env("CLAD_DESKTOP_TEST_GRACE_MS", "300")
             .env("CLAD_DESKTOP_TEST_BROWSER", r"C:\Windows\System32\whoami.exe");
         c.stdin(Stdio::null());
         c

@@ -467,9 +467,9 @@ def through_the_program(p, program):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0)); debug = s.getsockname()[1]
     wrapper = tmp / "bin" / "google-chrome"
-    wrapper.write_text(f"#!/bin/sh\ncase \"$*\" in *local-profile*) port={debug + 1};; *) port={debug};; esac\n"
+    wrapper.write_text(f"#!/bin/sh\n"
                        f"exec '{p.chromium.executable_path}' --headless=new --no-sandbox --use-angle=swiftshader "
-                       f"--enable-unsafe-swiftshader --remote-debugging-port=$port \"$@\"\n")
+                       f"--enable-unsafe-swiftshader --remote-debugging-port={debug} \"$@\"\n")
     wrapper.chmod(0o755)
     env = {**os.environ, "HOME": str(tmp / "home dir"), "PATH": f"{tmp / 'bin'}:/usr/bin:/bin"}
     env.pop("XDG_DATA_HOME", None)
@@ -502,7 +502,7 @@ def through_the_program(p, program):
 
     def chooser():
         """The list's window: the program serves it while it runs."""
-        c = connect(debug + 1)
+        c = connect()
         for _ in range(100):
             for pg in c.contexts[0].pages:
                 if pg.url.startswith("http://127.0.0.1:") and pg.locator("#add").count():
@@ -518,22 +518,21 @@ def through_the_program(p, program):
             pick.click("#add")
         pick.fill("#address", f"{LAN}:{PORT}"); pick.click("#save")
         pick.click(f"#list .open >> text=http://{LAN}:{PORT}")
-        b = connect()
-        pg = page(b, f"{PORT}/")
-        check("the picked server opens", pg is not None, [x.url for x in b.contexts[0].pages])
-        first.wait(timeout=40)
-        quit_(c)                # (headless Chromium stays when its window closes itself)
-        app_window(b, pg, f"http://{LAN}:{PORT}")
+        pg = page(c, f"{PORT}/#/login")
+        check("the picked server opens in the same window", pg is not None and len(c.contexts[0].pages) == 1,
+              [x.url for x in c.contexts[0].pages])
+        check("the program stays with the window", first.poll() is None)
+        app_window(c, pg, f"http://{LAN}:{PORT}")
         pg.goto(f"http://{LAN}:{PORT}/")
-        quit_(b)
-        # (headless Chromium does not hand a second start over to the running one, so it is closed first)
+        quit_(c)
+        first.wait(timeout=40)
         asking = subprocess.Popen([installed, "--switch-server"], env=env)
         c, pick = chooser()
         pick.wait_for_selector("#list .open")
         check("--switch-server shows the saved server", f"{LAN}:{PORT}" in pick.inner_text("#list"), pick.inner_text("#list"))
         quit_(c)
         asking.wait(timeout=40)
-        run()
+        again = subprocess.Popen([installed], env=env)
         b = connect()
         pg = page(b, f"{PORT}/")
         check("the next start goes straight to Clad", pg is not None, [x.url for x in b.contexts[0].pages])
@@ -542,6 +541,7 @@ def through_the_program(p, program):
         check("as the app, with the mark taken off the address",
               href.startswith(f"http://{LAN}:{PORT}/") and "app=1" not in href and pg.evaluate("document.documentElement.classList.contains('app')"), href)
         quit_(b)
+        again.wait(timeout=40)
         out = run("--uninstall")
         check("--uninstall removes it with its profile", out.returncode == 0 and not base.exists(), out.stdout + out.stderr)
     except Exception as e:
@@ -565,9 +565,13 @@ def update_window(p, program):
     code = program.read_bytes()
     version = lambda v: code + f"\nCLAD-TEST-VERSION:{v}\n".encode()
     download = tmp / "download"; download.write_bytes(version("1.0.0")); download.chmod(0o755)
-    env = {"HOME": str(tmp / "home dir"), "PATH": f"{tmp / 'bin'}:/usr/bin:/bin", "CLAD_SNAP_BIN": str(tmp / "snap"), "TMPDIR": os.environ["TMPDIR"]}
+    env = {"HOME": str(tmp / "home dir"), "PATH": f"{tmp / 'bin'}:/usr/bin:/bin", "CLAD_SNAP_BIN": str(tmp / "snap"), "TMPDIR": os.environ["TMPDIR"],
+           "CLAD_DESKTOP_TEST_GRACE_MS": "500"}                  # (this "browser" ends at once: so does the launcher)
     installed = tmp / "home dir" / ".local" / "share" / "clad-desktop" / "clad-desktop"
     subprocess.run([str(download), "--install"], env=env, check=True, capture_output=True, timeout=30)
+    # a server used before: a start opens it and then looks for an update (the chooser would have to be answered first)
+    (installed.parent / "servers.json").write_text('{"servers":[{"name":"","url":"http://127.0.0.1:1"}],"last":"http://127.0.0.1:1"}')
+    (installed.parent / "mode").write_text("web")
     # a release, signed as the release workflow does it
     (tmp / "dist" / "clad-desktop-linux-x86_64").write_bytes(version("1.2.0"))
     (tmp / "dist" / "clad-desktop-windows-x86_64.exe").write_bytes(b"windows")

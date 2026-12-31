@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use crate::SCHEME;
 use crate::browser::{self, Browser, Kind};
-use crate::{paths, prefs, version};
+use crate::{app, chooser, paths, prefs, version};
 
 #[cfg(unix)]
 const ICON: (&str, &[u8]) = ("clad.png", include_bytes!("../clad.png"));
@@ -259,8 +259,12 @@ pub fn uninstall() -> Result<String, String> {
     if !base.join(STATE).exists() {
         return Ok("Clad desktop is not installed.".into());
     }
+    // the launcher runs while a window is open
+    if base.join(app::LOCK).exists() && chooser::held(&base.join(app::LOCK))?.is_none() {
+        return Err("Close Clad first.".into());
+    }
     #[cfg(target_os = "linux")]
-    let local = crate::local::uninstall(&base, remembered(&base).map(|r| r.1))?;
+    let local = crate::local::uninstall(&base)?;
     #[cfg(not(target_os = "linux"))]
     let local = String::new();
     // the profiles first: Windows locks them while Clad is open, and then nothing else should go
@@ -268,7 +272,7 @@ pub fn uninstall() -> Result<String, String> {
     if let Some((_, data)) = remembered(&base)
         && (data == base || data.file_name() == Some("clad-desktop".as_ref()))
     {
-        for profile in [data.join(prefs::POPUP), data.join(prefs::LOCAL), data.join("profile")] {
+        for profile in [data.join(prefs::POPUP), data.join(prefs::LOCAL), data.join(prefs::WEB)] {
             if profile.exists() {
                 fs::remove_dir_all(&profile)
                     .map_err(|_| "Could not delete the profile. Close all Clad windows and try again.")?;
@@ -288,6 +292,8 @@ pub fn uninstall() -> Result<String, String> {
         "gtk-look-local",
         "mode",
         "switch.lock",
+        app::LOCK,
+        app::CONTROL,
         crate::servers::FILE,
         "told-restart",
         "connect.html",

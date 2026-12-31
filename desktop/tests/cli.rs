@@ -622,7 +622,7 @@ fn a_download_installs_itself_opens_and_is_removed_again() {
     );
     let chooser = user.starts().lines().nth(1).unwrap().to_string();
     assert!(
-        chooser.contains("connect.html#go=http://127.0.0.1:") && chooser.contains("/local-profile "),
+        chooser.contains("connect.html#go=http://127.0.0.1:") && chooser.contains("/profile "),
         "{chooser}"
     );
 
@@ -904,9 +904,14 @@ fn the_profile_allows_downloads_and_gets_the_gtk_look_once_and_only_when_unused(
         assert!(out.status.success() && text(&out).is_empty(), "{}", text(&out));
     };
     let allowed = r#""content_settings":{"exceptions":{"automatic_downloads":{"http://*,*":{"setting":1}},"mixed_script":{"http://*,*":{"setting":1}}}}"#;
-    // the saved server's links (tests/local.rs has more of them)
+    // the saved server's links (tests/local.rs has more of them), and where there is a This PC, its own Clad
+    let own = if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        r#","http://127.0.0.1""#
+    } else {
+        ""
+    };
     let handler = format!(
-        r#""protocol_handler":{{"allowed_origin_protocol_pairs":{{"{SAVED}":{{"bambustudio":true,"clad-desktop":true}}}},"policy":{{"auto_launch_protocols_from_origins":[{{"allowed_origins":["{SAVED}"],"protocol":"bambustudio"}},{{"allowed_origins":["{SAVED}"],"protocol":"clad-desktop"}}]}}}}"#
+        r#""protocol_handler":{{"allowed_origin_protocol_pairs":{{"{SAVED}":{{"bambustudio":true,"clad-desktop":true}}}},"policy":{{"auto_launch_protocols_from_origins":[{{"allowed_origins":["{SAVED}"{own}],"protocol":"bambustudio"}},{{"allowed_origins":["{SAVED}"{own}],"protocol":"clad-desktop"}}]}}}}"#
     );
     let downloads = format!(r#""profile":{{{allowed}}},{handler}"#);
     let no_question = r#""download":{"prompt_for_download":false}"#;
@@ -962,7 +967,7 @@ fn the_profile_allows_downloads_and_gets_the_gtk_look_once_and_only_when_unused(
     // as its own argument, and in one with the others, as Chromium's processes have it
     for argument in [ours.clone(), format!("browser --type=renderer {ours} --lang=en")] {
         let _browser = Running::with(&argument);
-        start(&user.installed());
+        start_in_use(&user);
         assert_eq!(read(), before, "{argument}");
         assert!(!marker.exists());
     }
@@ -972,12 +977,12 @@ fn the_profile_allows_downloads_and_gets_the_gtk_look_once_and_only_when_unused(
     let earlier = std::fs::read_to_string(&told).unwrap();
     {
         let _browser = Running::with(&ours);
-        start(&user.installed());
+        start_in_use(&user);
         assert_eq!(std::fs::read_to_string(&told).unwrap(), earlier);
         // nothing to ask when the running browser has the setting
         std::fs::remove_file(&told).unwrap();
         std::fs::write(&file, format!("{{{downloads}}}")).unwrap();
-        start(&user.installed());
+        start_in_use(&user);
         assert!(!told.exists());
         std::fs::write(&file, &before).unwrap();
     }
@@ -1020,6 +1025,16 @@ fn the_profile_allows_downloads_and_gets_the_gtk_look_once_and_only_when_unused(
     assert!(!user.base().exists());
 }
 
+/// A start while a browser has the profile: the launcher stays as long as that is so, so it is ended here.
+#[cfg(unix)]
+fn start_in_use(user: &User) {
+    let before = user.starts().lines().count();
+    let mut launcher = user.command(&user.installed()).spawn().unwrap();
+    assert!(wait_for(|| user.starts().lines().count() > before), "{}", user.starts());
+    let _ = launcher.kill();
+    let _ = launcher.wait();
+}
+
 #[cfg(windows)]
 #[test]
 fn a_download_installs_itself_and_is_removed_again() {
@@ -1046,7 +1061,11 @@ fn a_download_installs_itself_and_is_removed_again() {
         std::os::windows::fs::OpenOptionsExt::share_mode(std::fs::OpenOptions::new().write(true).create(true), 0)
             .open(profile.join("lockfile"))
             .unwrap();
-    assert!(run(&mut user.command(&user.installed())).status.success());
+    // (the launcher stays as long as the profile is in use: it is ended here)
+    let mut launcher = user.command(&user.installed()).spawn().unwrap();
+    std::thread::sleep(Duration::from_secs(2));
+    let _ = launcher.kill();
+    let _ = launcher.wait();
     assert_eq!(std::fs::read_to_string(&preferences).unwrap(), "{}");
     drop(held);
     assert!(run(&mut user.command(&user.installed())).status.success());
@@ -1234,7 +1253,12 @@ fn the_update_window_has_a_new_profile_of_its_own() {
     let mut app: serde_json::Value = serde_json::from_str(&prefs(&profile)).unwrap();
     assert!(app.as_object_mut().unwrap().remove("protocol_handler").is_some());
     assert_eq!(serde_json::from_str::<serde_json::Value>(&prefs(&popup)).unwrap(), app);
-    assert_eq!(std::fs::read_to_string(profile.join("Local State")).unwrap(), state);
+    // (its browser does not stay after the last window)
+    let mut kept: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(profile.join("Local State")).unwrap()).unwrap();
+    let background = kept.as_object_mut().unwrap().remove("background_mode");
+    assert_eq!(background, Some(serde_json::json!({"enabled": false})));
+    assert_eq!(kept, serde_json::from_str::<serde_json::Value>(state).unwrap());
     assert_eq!(
         std::fs::read_to_string(user.base().join("gtk-look")).unwrap(),
         format!("{}\nsystem", profile.display())
