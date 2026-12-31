@@ -310,6 +310,7 @@ canvas.addEventListener('pointerup', ev => {
   if (S.measure) { measureClick(pickMeasure(ev)); return; }
   const p = pick(ev);
   if (window.CladEditTray?.pick(p)) return;         // the edit tray is open and adding: the pick goes to the edited comment (contract 14)
+  if (guide?.on) guide.clicked(hitInstance(ev)?.inst);      // the step's parts play again
   if (S.view === 'asm' && (ev.ctrlKey || ev.metaKey)) { const h = hitInstance(ev); if (h) toggleInsts([h.inst]); return; }     // the whole component
   const same = s => s.kind === p?.kind && s.id === p?.id && s.inst === p?.inst && (p.kind !== 'point' || s.point?.join() === p.point?.join());
   if (!p) { if (!ev.shiftKey) S.selection = S.selection.filter(s => s.kind === 'section'); }
@@ -451,7 +452,7 @@ function updatePins() {
   const box = $('#pins'), asm = S.view === 'asm';
   if (!(asm || (S.mesh && S.view === 'part'))) { box.innerHTML = ''; return; }
   const rect = canvas.getBoundingClientRect();
-  const want = visibleComments().filter(c => asm ? c.world_point && instOf(c.instance_id)?.visible : c.selections.length && c.match !== 'lost' && c.match !== 'not-yet');
+  const want = visibleComments().filter(c => asm ? c.world_point && instRec(c.instance_id)?.group.visible : c.selections.length && c.match !== 'lost' && c.match !== 'not-yet');
   const have = new Map([...box.children].map(el => [+el.dataset.id, el]));
   for (const c of want) {
     const p = asm ? c.world_point : anchorPoint(c.selections.filter(s => !s.part || s.part === c.part)); if (!p) continue;   // other parts' ids belong to other meshes
@@ -484,7 +485,7 @@ const frames = createFrames({ renderer, scene, camera, canvas, plane: clipPlane,
   state: () => [S.view, S.focusComment, S.edit, S.section.on, S.comments.map(c => `${c.id}:${c.status}:${c.match}:${c.world_point}`)].join() });
 function loop() {
   requestAnimationFrame(loop);
-  controls.update(); hlPulse(); section.tick(); profile.tick();
+  controls.update(); hlPulse(); section.tick(); profile.tick(); guide?.tick();
   if (frames.due()) { const show = hideTiny(asmRecs, camera, canvas.height); renderer.render(scene, camera); show(); updatePins(); updateLabels(); frames.done(); }
 }
 
@@ -709,7 +710,7 @@ function setCrumb(partName) {
 }
 
 async function showPart(ps, vparam, sameProject) {
-  printlist.off(); $('#plseg').hidden = true;
+  guide?.close(false); printlist.off(); $('#plseg').hidden = true;
   if (S.view === 'asm') { S.selection = []; S.focusComment = null; S.hover = null; S.comments = []; S.lastSig = ''; clearMeasures(); }
   S.view = 'part'; document.body.classList.remove('asm');
   $('#lp-part').hidden = false; $('#lp-asm').hidden = true; $('#asmbar').hidden = true; $('#toolbar').hidden = false;
@@ -750,7 +751,7 @@ async function showPart(ps, vparam, sameProject) {
 // Leaving for the start page or another project: the viewer lets go of everything of the old one, and loads that are
 // still running find their token stale (nothing of theirs is put back or drawn).
 function releaseProject() {
-  asmTok++; partTok++;
+  asmTok++; partTok++; guide?.close(false);
   asmMove.setTriad(false); showCheckBox(null); hlClear();
   for (const r of [...asmRecs]) removeRec(r);
   pruneGeo([]); clearWorld();
@@ -842,8 +843,14 @@ async function answerQuestion(qid, text) {
     addMsgs([m], false); C.ok = true; updateStatus();
   } catch (e) { btns().forEach(b => b.disabled = false); alert('Could not send answer: ' + e.message); }
 }
+// ---- assembly guides (server/guides.py): a card in the chat; guide.js plays it and is loaded on the first Show
+const guideCard = m => `<div class="msg claude gcard" data-id="${m.id}" data-guide="${m.guide?.id ?? ''}"><div class="qhd">${icon('box')}<span>Assembly guide</span><button type="button" class="gmore" aria-label="More">${icon('more')}</button></div>
+    <div class="mt">${esc(m.text)}</div>
+    <div class="row"><span class="mute gsteps">${m.guide ? `${m.guide.steps} step${m.guide.steps === 1 ? '' : 's'}` : ''}</span><span class="spacer"></span><button type="button" class="gshow primary">Show</button></div>
+    <span class="tm">Designer · ${clock(m.created)}</span></div>`;
 function msgHtml(m) {
   if (m.kind === 'question') return questionHtml(m);
+  if (m.kind === 'guide') return guideCard(m);
   if (m.batch_id && window.CladEdits) return window.CladEdits.cardHtml(m, clock(m.created));   // edits.js: batch card
   const chips = (m.description || []).map(d => `<span class="chip">${esc(d)}</span>`).join('');
   return `<div class="msg ${esc(m.author)}" data-id="${m.id}"><div class="mt">${esc(m.text)}</div>${chips ? `<div class="chips">${chips}</div>` : ''}
@@ -1232,6 +1239,7 @@ function placeAll() {
     r.group.matrix.copy(r.M).premultiply(new THREE.Matrix4().makeTranslation(r.ofs.x, r.ofs.y, r.ofs.z));
     r.group.matrixWorldNeedsUpdate = true; r.group.visible = !!r.inst.visible;
   }
+  guide?.apply();      // an open assembly guide decides what is shown, and where a moving part is
   asmGroup.updateMatrixWorld(true);
 }
 
@@ -1265,6 +1273,7 @@ async function showAsm(sameProject) {
   S.camAsm = slug;
   if (newCam || was === 'part') setView(newCam ? 'iso' : 'fit');
   selectPending();
+  if (pendingGuide?.slug === slug) { const id = pendingGuide.id; pendingGuide = null; showGuide(id); }
   await loadComments(true);
 }
 
@@ -1306,6 +1315,7 @@ function paintAsm() {
     if (r.paintKey !== key) { for (let i = 0; i < a.length; i += 3) { a[i] = base.r; a[i + 1] = base.g; a[i + 2] = base.b; } attr.needsUpdate = true; r.paintKey = key; }
     r.mesh3.material.emissive.setHex(id === S.selInst ? 0xf4a27c : 0x000000); r.mesh3.material.emissiveIntensity = 0.18;
   }
+  guide?.paint();
   overlayDraw(true, s => { const r = s.inst && instRec(s.inst); return r && { t: { geo: r.geo, mesh: r.mesh }, m: r.group.matrixWorld }; });
 }
 
@@ -1377,7 +1387,7 @@ const asmMenu = createAsmMenu({ instOf: id => instOf(id), open: id => openInst(i
 const openInst = id => { const i = instOf(id); if (i) navigate(`#/${S.project.slug}/part/${i.part}`); };
 function renderXform() {}      // the transform panel was removed: move instances with the triad (T / right-click)
 const asmMove = createAsmMove({ scene, camera, canvas, nav: controls,
-  active: () => !$('#proj').hidden && S.view === 'asm' && !printlist.on, measuring: () => S.measure, sectionBusy: () => section.busy(),
+  active: () => !$('#proj').hidden && S.view === 'asm' && !printlist.on && !guide?.on, measuring: () => S.measure, sectionBusy: () => section.busy(),
   hitInstance: ev => hitInstance(ev), instOf: id => instOf(id), rec: id => instRec(id), selected: () => S.selInst,
   selectInst: (id, p) => selectInst(id, p), patch: (id, body) => patchInst(id, body), menu: (x, y, inst) => openMenu(x, y, inst == null ? [] : [inst], true), closeMenu: () => asmMenu.close(), toast: (m, err) => toast(m, err !== false),
   hasMates: () => true, freeInfo: id => api(`/api/projects/${S.project.slug}/mates/free?instance=${id}`),
@@ -1449,6 +1459,62 @@ const printlist = createPrintlist({ S, api, recs: asmRecs, instOf: id => instOf(
     S.selection = []; S.focusComment = null; S.highlightCheck = null; selectInst(null, true); renderChips(); renderComments();
   } });
 
+// ---- assembly guides (contract 50): the step player; its chat card is above msgHtml
+let guide = null, pendingGuide = null, guideLib = null;
+const guideEnv = { THREE, S, recs: asmRecs, controls, camera, instOf: id => instOf(id), paint: () => paint(),
+  enter: () => {
+    printlist.off(); if (S.measure) setMeasure(false); lasso.cancel(); asmMove.setTriad(false); asmMenu.close();
+    S.selection = []; S.hover = null; S.focusComment = null; S.highlightCheck = null; selectInst(null, true); renderChips(); renderComments();
+  },
+  leave: saved => {
+    S.selection = saved.selection.filter(s => !s.inst || instOf(s.inst));
+    selectInst(instOf(saved.selInst) ? saved.selInst : null, true); placeAll(); renderChips(); paint(); renderComments();
+  } };
+function dropGuideCard(gid) { $$(`#msgs .gcard[data-guide="${gid}"]`).forEach(el => el.remove()); }
+async function showGuide(id) {
+  if (!S.project) return;
+  const slug = S.project.slug;
+  if (S.view !== 'asm') { pendingGuide = { slug, id }; navigate(`#/${slug}/assembly`); return; }
+  try {
+    const [data, lib] = await Promise.all([api(`/api/projects/${slug}/guides/${id}`), guideLib ||= import('./guide.js')]);
+    if (S.project?.slug !== slug || S.view !== 'asm') return;
+    guide ||= lib.createGuide(guideEnv);
+    guide.open(data, slug);
+  } catch (e) {
+    guideLib = null;
+    if (e.status === 404 || /no guide/.test(e.message)) { guide?.id === id && guide.close(true); dropGuideCard(id); toast('This guide was deleted', true); }
+    else toast(e.message, true);
+  }
+}
+// the server changed or deleted a guide (live.js)
+async function guideEvent(d) {
+  if (d.deleted) { if (guide?.id === d.id) guide.close(true); dropGuideCard(d.id); return; }
+  const slug = S.project?.slug; if (!slug) return;
+  const g = (await api(`/api/projects/${slug}/guides`)).find(x => x.id === d.id);
+  if (!g || S.project?.slug !== slug) return;
+  $$(`#msgs .gcard[data-guide="${d.id}"]`).forEach(el => { el.querySelector('.mt').textContent = g.title; el.querySelector('.gsteps').textContent = `${g.steps} step${g.steps === 1 ? '' : 's'}`; });
+  if (guide?.id === d.id) showGuide(d.id);
+}
+const guideMenu = document.createElement('div');
+guideMenu.className = 'ctxmenu gmenu'; guideMenu.hidden = true; guideMenu.innerHTML = '<button type="button">Delete</button>';
+document.body.appendChild(guideMenu);
+addEventListener('pointerdown', e => { if (!guideMenu.contains(e.target)) guideMenu.hidden = true; }, true);
+guideMenu.onclick = async () => {
+  guideMenu.hidden = true;
+  const id = +guideMenu.dataset.id, slug = S.project?.slug;
+  try { await api(`/api/projects/${slug}/guides/${id}`, { method: 'DELETE' }); if (guide?.id === id) guide.close(true); dropGuideCard(id); }
+  catch (e) { toast(e.message, true); }
+};
+$('#msgs').addEventListener('click', e => {
+  const card = e.target.closest('.gcard'); if (!card) return;
+  const id = +card.dataset.guide;
+  if (e.target.closest('.gshow')) showGuide(id);
+  else if (e.target.closest('.gmore')) {
+    const r = e.target.closest('.gmore').getBoundingClientRect();
+    guideMenu.dataset.id = id; guideMenu.hidden = false;
+    guideMenu.style.left = Math.max(4, r.right - guideMenu.offsetWidth) + 'px'; guideMenu.style.top = r.bottom + 4 + 'px';
+  }
+});
 // ---- export
 const printLink = path => `<a data-print href="/print.html#/${path}">Print</a>`;       // opened by printentry.js
 function renderAsmExport() {
@@ -1730,6 +1796,6 @@ for (const [btn, inp] of [['#importbtn', '#importfile'], ['#importplate', '#impo
 }
 
 addEventListener('hashchange', route);
-window.CladApp = { S, C, api, runCheck, addCommentImages, imgError, fileToUrl, thumbsHtml, zoomable, pollProject, pollChat, toast, esc, ago, setWork, xhrPost, busy, showInAssembly, loadComments, focusComment, repaint: () => { paint(); renderComments(); }, setTab, selTexts, clickComment, selOut, describe };   // for live.js (contract 6)
+window.CladApp = { S, C, api, runCheck, addCommentImages, imgError, fileToUrl, thumbsHtml, zoomable, pollProject, pollChat, toast, esc, ago, setWork, xhrPost, busy, showInAssembly, loadComments, focusComment, repaint: () => { paint(); renderComments(); }, setTab, selTexts, clickComment, selOut, describe, guideEvent };   // for live.js (contract 6)
 route(); resize(); loop();
-window.CLAD = { renderer, paint, pick, S, hl, world, asmRecs, camera, nav: controls, section, asmMove, profile, lasso, shownMeshes, overlay, scene, setView, pickMeasure, instRec, toScreen: (x, y, z) => { const r = canvas.getBoundingClientRect(); const [px, py] = project([x, y, z], r); return [r.left + px, r.top + py]; } };
+window.CLAD = { renderer, paint, pick, S, hl, world, asmRecs, camera, nav: controls, section, asmMove, profile, lasso, shownMeshes, overlay, scene, setView, pickMeasure, instRec, get guide() { return guide; }, showGuide, toScreen: (x, y, z) => { const r = canvas.getBoundingClientRect(); const [px, py] = project([x, y, z], r); return [r.left + px, r.top + py]; } };

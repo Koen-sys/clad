@@ -235,6 +235,32 @@ TOOLS = [
      "input_schema": {"type": "object", "additionalProperties": False,
                       "properties": {"comment_id": {"type": "integer"}, "text": {"type": "string"}},
                       "required": ["comment_id", "text"]}},
+    {"name": "guide_create",
+     "description": "Only when the user asks how to assemble something: a step player for those instances, posted as a card in the chat. "
+                    "steps = [{text, add:[instance ids placed in this step], move?:{inst, from:[dx,dy,dz] | along:\"inst:4 face:6\" | mate:ID, distance}, "
+                    "rotate?:{deg, axis?}, fasteners?:[{inst, tool, torque?}], tools?:[..], note?, camera?:{view, target:[ids]}}]. "
+                    "Leave out move and camera: they are worked out from the mates (a move without inst applies to every part of the step). instances = the parts the guide is about "
+                    "(or from_message = the message whose selection asked); what they are mounted on is shown with them. Then run guide_check.",
+     "input_schema": {"type": "object", "additionalProperties": False,
+                      "properties": {"title": {"type": "string"}, "steps": {"type": "array", "items": {"type": "object"}},
+                                     "instances": {"type": "array", "items": {"type": "integer"}}, "from_message": {"type": "integer"}},
+                      "required": ["title", "steps"]}},
+    {"name": "guide_update",
+     "description": "Change an assembly guide: title, all steps and/or its instances.",
+     "input_schema": {"type": "object", "additionalProperties": False,
+                      "properties": {"id": {"type": "integer"}, "title": {"type": "string"},
+                                     "steps": {"type": "array", "items": {"type": "object"}},
+                                     "instances": {"type": "array", "items": {"type": "integer"}}},
+                      "required": ["id"]}},
+    {"name": "guide_list", "description": "The project's assembly guides.",
+     "input_schema": {"type": "object", "additionalProperties": False, "properties": {}}},
+    {"name": "guide_get", "description": "One assembly guide with its steps.",
+     "input_schema": {"type": "object", "additionalProperties": False, "properties": {"id": {"type": "integer"}}, "required": ["id"]}},
+    {"name": "guide_check",
+     "description": "Per step: does a part collide on its way in, can each fastener be reached by a straight tool. Advisory.",
+     "input_schema": {"type": "object", "additionalProperties": False, "properties": {"id": {"type": "integer"}}, "required": ["id"]}},
+    {"name": "guide_delete", "description": "Delete an assembly guide and its card.",
+     "input_schema": {"type": "object", "additionalProperties": False, "properties": {"id": {"type": "integer"}}, "required": ["id"]}},
 ]
 
 
@@ -754,6 +780,9 @@ def run_tool(pid, name, inp):
         return mates.run_tool(_app(), pid, name, inp)
     if name == "spring_set":
         return springs.run_tool(_app(), pid, inp)
+    if name.startswith("guide_"):
+        from . import guides
+        return guides.run_tool(_app(), pid, name, inp)
     if name == "rename_project":
         return tool_rename(pid, inp)
     if name == "reply_comment":

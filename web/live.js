@@ -66,6 +66,7 @@ function connect(slug) {
   on('comments', () => A().pollProject());
   on('assembly', () => A().pollProject());
   on('project', () => A().pollProject());
+  on('guides', d => A().guideEvent(d));
   on('version', onVersion);
 }
 function setState(s, first) {

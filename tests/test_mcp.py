@@ -390,7 +390,7 @@ ARGS = {   # every property any tool takes; a new tool with a new property makes
     "question", "options", "comment_ids", "done", "offset", "timeout_s", "instance", "at", "rot", "groups", "study", "type",
     "bodies", "materials", "fixtures", "loads", "mesh", "element_size", "modes", "fmin", "fmax", "allow_interference",
     "mates", "wait_s", "run", "detail", "query", "folder", "slug", "a", "b", "angle", "limits", "value", "flip", "rotate",
-    "id", "ground", "length", "between_a", "between_b", "force", "free", "vibration", "note", "revert"}
+    "title", "steps", "instances", "from_message", "id", "ground", "length", "between_a", "between_b", "force", "free", "vibration", "note", "revert"}
 
 
 def example(name, spec, v):
@@ -401,7 +401,8 @@ def example(name, spec, v):
              "instance": v["inst"], "study": str(v.get("study", 1)), "id": v.get("mate", 1), "code": BOX, "message": "m",
              "refs": [f"{v['inst']}:face:0"], "a": f"{v['inst']}:face:0", "b": f"{v['inst2']}:face:0",
              "between_a": f"{v['inst']}:face:0", "between_b": f"{v['inst2']}:face:0", "type": "fastened",
-             "groups": {"Stolen": [v["part"]]}, "text": "hi", "question": "q?", "name": "n", "at": [1, 2, 3], "rot": [0, 0, 90], "slug": "nothing"}
+             "groups": {"Stolen": [v["part"]]}, "text": "hi", "question": "q?", "name": "n", "at": [1, 2, 3], "rot": [0, 0, 90], "slug": "nothing",
+             "title": "t", "steps": [{"text": "s", "add": [v["inst"]]}], "instances": [v["inst"]], "from_message": v.get("mid", 1)}
     if name in fixed:
         return fixed[name]
     return {"string": "x", "integer": 1, "number": 1, "boolean": True, "array": [], "object": {}}[spec.get("type", "string")]

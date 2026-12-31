@@ -92,11 +92,13 @@ def test_every_mcp_tool_stays_in_the_checked_project(web, appmod, mods, admin):
                        ("sim_setup", {"name": "xshake", "type": "vibration", "bodies": [f"inst:{i[0]}"], "mesh": "coarse",
                                       "fixtures": [{"on": "face:0"}], "loads": [{"kind": "force", "on": "face:1", "value": 10, "direction": "z"}],
                                       "vibration": {"speeds": ["spindle 6000"], "watch": ["tip=face:1"], "goal": "at_speed tip 30um",
-                                                    "parts": "body", "modes": 4}})):
+                                                    "parts": "body", "modes": 4}}),
+                       ("guide_create", {"title": "xguide", "steps": [{"text": "a", "add": [i[0]]}]})):
         out, err = designer.run_tool(x["id"], tool, args)
         assert not err, out
     with appmod.db() as con:
         mate = con.execute("SELECT id FROM mates WHERE project_id=?", (x["id"],)).fetchone()[0]
+        guide = con.execute("SELECT id FROM assembly_guides WHERE project_id=?", (x["id"],)).fetchone()[0]
     slug = set_slug(appmod, x["id"], str(y["id"]))          # x's project is now named like y's id
 
     args = {
@@ -111,7 +113,9 @@ def test_every_mcp_tool_stays_in_the_checked_project(web, appmod, mods, admin):
         "mate_add": {"type": "fastened", "a": f"{i[2]}:face:0", "b": f"{i[3]}:face:0"}, "mate_update": {"id": mate, "offset": 1},
         "mate_remove": {"id": mate}, "instance_ground": {"instance": i[3]}, "spring_set": {"instance": spring, "length": 20},
         "say": {"text": "from xavier"}, "reply_comment": {"comment_id": x["cid"], "text": "done"},
-        "ask_user": {"question": "which colour?"}, "report_activity": {"text": "working on it"}}
+        "ask_user": {"question": "which colour?"}, "report_activity": {"text": "working on it"},
+        "guide_create": {"title": "second", "steps": [{"text": "a", "add": [i[0]]}]}, "guide_list": {}, "guide_get": {"id": guide},
+        "guide_update": {"id": guide, "title": "renamed"}, "guide_check": {"id": guide}, "guide_delete": {"id": guide}}
     tools = {n: t for n, t in server.TOOLS.items() if "project" in t["schema"]["properties"]}
     assert set(tools) == set(args), "a tool that takes a project is new or gone: give its arguments here"
     tok = sign_in(web, xu)["access_token"]

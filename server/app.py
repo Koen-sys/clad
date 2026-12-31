@@ -26,7 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
-from . import activity, anchors, asks, assembly, auth, batches, commentimages, compress, designer, designerstatus, library, local, mates, mcp_server, printlist, projthumb, retention, sandbox, springs, tokens, transfer, usagelimits, viewmesh
+from . import activity, anchors, asks, assembly, auth, batches, commentimages, compress, designer, designerstatus, guides, library, local, mates, mcp_server, printlist, projthumb, retention, sandbox, springs, tokens, transfer, usagelimits, viewmesh
 from .gen import routes as genroutes
 from .print import agent as printagent, routes as printroutes, store as printstore
 from .printer import routes as printerroutes
@@ -1804,6 +1804,9 @@ def message_refs(con, msgs):
                                                  f"JOIN parts pt ON pt.id=v.part_id WHERE v.id IN {ids}",
                                                  [m["version_id"] for m in msgs])},
             "answers": answers,
+            "guides": {r["message_id"]: {"id": r["id"], "steps": r["n"]} for r in
+                       get("SELECT id, message_id, json_array_length(steps, '$.steps') AS n FROM assembly_guides "
+                           f"WHERE message_id IN {ids}", [m["id"] for m in msgs if m["kind"] == "guide"])},
             "questions": {r["id"]: r["text"] for r in get(f"SELECT id, text FROM messages WHERE id IN {ids}",
                                                           [m["reply_to"] for m in msgs if m["kind"] != "question"])}}
 
@@ -1815,6 +1818,8 @@ def question_fields(m, refs):
         a = refs["answers"].get(m["id"])
         out.update(options=json.loads(m["options"]) if m["options"] else [], comment_id=m["comment_id"], ask_part=m["ask_part"],
                    answer_id=a["id"] if a else None, answer=a["text"] if a else None)
+    elif m["kind"] == "guide":
+        out["guide"] = refs["guides"].get(m["id"])
     elif m["reply_to"]:
         out["question_text"] = refs["questions"].get(m["reply_to"])
     return out
@@ -2076,6 +2081,7 @@ printlist.register(app, sys.modules[__name__])     # printed marks in the assemb
 springs.register(app, sys.modules[__name__])       # PATCH .../instances/{iid}/flex (contract 18)
 batches.register(app, sys.modules[__name__])       # edit batches (contract 8)
 asks.register(app, sys.modules[__name__])          # questions in the chat (kind=question, reply_to)
+guides.register(app, sys.modules[__name__])        # assembly guides (contract 50; after asks: its message columns)
 with db() as _con:
     commentimages.migrate(_con)                    # comments.images (contract 10)
     library.migrate(_con)                          # component library tables + parts.library_ref/rev (contract 13)

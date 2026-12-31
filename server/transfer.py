@@ -32,7 +32,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
-from . import activity, assembly, auth, designer, library, projthumb, springs
+from . import activity, assembly, auth, designer, guides, library, projthumb, springs
 
 log = logging.getLogger("clad.transfer")
 FORMAT, VERSION = "clad-project", 1
@@ -71,6 +71,7 @@ SPEC = {
     "replies": "id:i comment_id:i author:s text:s created:f",
     "messages": "id:i author:s text:s selections:j snapshot:s? version_id:i? read_by_claude:i created:f images:j? seen_by_claude_at:f? "
                 "batch_id:i? kind:s? options:j? comment_id:i? ask_part:s? reply_to:i?",
+    "assembly_guides": "id:i title:s steps:j created:f updated:f message_id:i?",
     "sim_studies": "id:i name:s type:s config:j created:f updated:f",
     "sim_runs": "id:i study_id:i n:i status:s snapshot:j log:s timings:s? summary:j? error:s? created:f started:f? finished:f?",
     "sim_rounds": "id:i study_id:i n:i status:s note:s verdict:s base:i? data:j answer:s seen:i created:f",
@@ -196,7 +197,7 @@ def collect(m, ref, stage):
             q = "project_id=?"
             data = {"project": {c: p[c] for c in PROJECT_SPEC if c in p.keys()}}
             for t in ("parts", "versions", "instances", "mates", "batches", "comments", "messages", "sim_studies", "sim_rounds",
-                      "sim_guard", "sim_known", "gen_studies", "render_materials", "print_prefs"):
+                      "sim_guard", "sim_known", "gen_studies", "render_materials", "print_prefs", "assembly_guides"):
                 where = "part_id IN (SELECT id FROM parts WHERE project_id=?)" if t == "render_materials" else q
                 data[t] = _rows(con, t, where, (pid,))
             for t in ("sim_runs", "gen_runs", "renders"):
@@ -453,7 +454,8 @@ def _check_data(data):
 
 
 _NEEDED = {"id", "part_id", "slug", "name", "kind", "num", "study_id", "n", "status", "version_id", "comment_id", "a_inst",
-           "b_inst", "a_conn", "b_conn", "type", "config", "snapshot", "data", "key", "text", "selections", "author"} - {"snapshot"}
+           "b_inst", "a_conn", "b_conn", "type", "config", "snapshot", "data", "key", "text", "selections", "author",
+           "title", "steps"} - {"snapshot"}
 
 
 def _check_library(items):
@@ -763,6 +765,11 @@ def _check_rows(d):
         for r in d[t]:
             if r["status"] not in FINAL or not 0 < r["n"] < 10 ** 9:
                 raise _bad(f"{t}: unfinished or bad run")
+    for r in d["assembly_guides"]:
+        try:
+            guides.adds_of(guides.parse(json.loads(r["steps"]))["steps"])
+        except guides.GuideError as ex:
+            raise _bad(f"assembly guide: {ex}") from None
     for r in d["renders"]:
         files = json.loads(r.get("files") or "[]")
         if r["status"] not in FINAL or not isinstance(files, list) or not all(isinstance(f, str) and _ok_name(f) for f in files):
@@ -892,6 +899,10 @@ def _write(m, d, stage, made):
                 mmap[x["id"]] = new
                 con.execute("UPDATE messages SET snapshot=?, images=? WHERE id=?",
                             (snapshot(x.get("snapshot"), "m", new), images(x.get("images"), "uploads"), new))
+
+            for x in d["assembly_guides"]:
+                _insert(con, "assembly_guides", {**x, "id": None, "project_id": pid, "message_id": mmap.get(x.get("message_id")),
+                                                 "steps": json.dumps(guides.remap(json.loads(x["steps"]), maps))})
 
             # studies: first all ids (a goal names another study), then the contents
             for x in d["sim_studies"]:

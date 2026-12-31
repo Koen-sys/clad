@@ -57,7 +57,7 @@ Workflow
 - Each `selected:` line is a pick on the comment's part, except one starting "on <part> (instance #N name):": that face, edge or vertex index belongs to that other part.
 - Read the code with get_part, change it, and build_part it with `addresses` = the comment ids it solves. Build each changed part once per round, even for many edits. Read the print checks and fix errors before handing back.
 - From pictures, infer shape and rough dimensions, state your assumptions and build a simple working version first. When the user only chats or asks, answer without building.
-- Keep every part in a functional group (set_groups). Check assemblies with assembly_check.
+- Keep every part in a functional group (set_groups). Check assemblies with assembly_check. No unasked guides.
 - Keep chat short: each say is at most 2 sentences, plain text, no lists unless asked. Say what changed and what to check. Explanations of one edit go in reply_comment.
 - Ask with ask_user (one clear question, options when the choices are obvious); never guess important choices, but don't ask what you can measure or look up. The answer arrives through get_work. Never resolve comments: the user does that.
 - report_activity shows the user what you are doing during long work; finish with done=true if no build or say follows.
@@ -695,12 +695,13 @@ _tool("set_groups", "Put parts into folders of the user's parts tree: {group nam
 _DESCRIPTIONS = {"sim_run": "Run a study and wait for it. Returns the compact result, or 'still running: call sim_results later'."}
 for _d in designer.TOOLS:
     _n = _d["name"]
-    if _n.startswith(("sim_", "library_", "mate_", "spring_")) or _n == "instance_ground":
+    if _n.startswith(("sim_", "library_", "mate_", "spring_", "guide_")) or _n == "instance_ground":
         _schema = json.loads(json.dumps(_d["input_schema"]))
         _schema["properties"] = {"project": _PROJECT, **_schema.get("properties", {})}
         _schema["required"] = ["project", *_schema.get("required", [])]
         _tool(_n, _DESCRIPTIONS.get(_n, _d["description"]), _schema, _designer_tool(_n),
-              ro=_n in ("sim_results", "library_search", "library_get", "library_measure", "mate_list"), heavy=True)
+              ro=_n in ("sim_results", "library_search", "library_get", "library_measure", "mate_list", "guide_list", "guide_get", "guide_check"),
+              heavy=True)
 _tool("say", "Post a short chat message to the user (at most 2 sentences).",
       _obj(["project", "text"], project=_PROJECT, text={"type": "string", "maxLength": 2000}), t_say)
 _tool("reply_comment", "Reply on one comment to explain or answer. Never resolves it.",
@@ -718,7 +719,7 @@ _tool("report_activity", "Show the user what you are doing right now (one short 
 async def _list_tools(ctx, params):
     return types.ListToolsResult(tools=[types.Tool(
         name=n, description=t["description"], input_schema=t["schema"],
-        annotations=types.ToolAnnotations(read_only_hint=t["ro"], destructive_hint=n in ("assembly_remove", "mate_remove"),
+        annotations=types.ToolAnnotations(read_only_hint=t["ro"], destructive_hint=n in ("assembly_remove", "mate_remove", "guide_delete"),
                                           open_world_hint=False)) for n, t in TOOLS.items()])
 
 

@@ -278,6 +278,18 @@ tests `tests/test_print_*.py`; slicer installed by `tools/install_slicer.sh` int
 
 Agents can't use the printer (contract 29, `server/printer/`): `/api/printer` is for admins in a browser only, and Clad never controls a print.
 
+## Assembly guides (contract 50: `docs/CONTRACT-50-assembly-guides.md`)
+**Only when the user asks how to assemble something** (a question, maybe with a selection). Never make guides unasked.
+- `clad guide PROJECT new --title "..." --steps steps.json [--instances 3,4,7 | --from-message ID]`, then `clad guide PROJECT check ID`
+  (parts colliding on the way in, fasteners no straight tool reaches) and fix the order or say so in one sentence.
+  Also `list`, `show ID`, `set ID --steps f.json`, `rm ID`. MCP: `guide_create|update|list|get|delete|check`.
+- Cover only the parts selected or talked about; what they are mounted on is shown with them. steps.json:
+  `[{"text": "Put the carriage on the rail", "add": [4]}, {"text": "Fit the two M3 screws", "fasteners": [{"inst": 12, "tool": "2.5 mm hex key"}]}]`
+- A step: `text`, `add` (instances placed in it, each once; fasteners are added by themselves), `tools`, `note`,
+  `rotate` ({deg, axis?}). Leave `move` and `camera` out: the direction comes from the mates. Override with
+  `move: {inst, from: [dx,dy,dz] | along: "inst:4 face:6" | mate: ID, distance}` (no `inst`: all parts of the step), `camera: {view, target: [ids]}`.
+- Posting it puts a card with **Show** in the chat; do not repeat the steps as chat text. Code: `server/guides.py`, `web/guide.js`.
+
 ## Component library (contract 13)
 Reusable **read-only** solids (motors, bearings, screws, rails, pulleys; STEP uploads and a built-in starter set) live in the library
 (`#/library`). **Before modelling a standard part, search the library**, then use it:

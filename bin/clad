@@ -108,6 +108,8 @@ use the project's only part (build: the part whose work-dir part.py was given) o
   clad print list PROJECT / show PROJECT JOB   print jobs / one job: orientations, options, settings, warnings
   clad print set PROJECT JOB [--part S --orient N] [--material M] [--layer 0.12] [--set key=value]... --why "..."
   clad print done PROJECT JOB "one or two sentences"   finish the review the user's print window is waiting for
+  clad guide PROJECT new --title T --steps steps.json [--instances 3,4 | --from-message ID]   assembly guide (only when asked)
+  clad guide PROJECT list|show ID|set ID|check ID|rm ID    check = collisions on the way in, tool access to fasteners
   clad batches PROJECT / clad batch PROJECT ID   edit batches and the state of each edit
   clad inbox [PROJECT]                       unread chat messages + unseen comments (marks them read)
   clad say PROJECT TEXT                      post a chat message as claude
@@ -1002,6 +1004,56 @@ def cmd_asm(a):
                 print(f"angle {r['angle_deg']:g}°" + ("  (parallel)" if r["parallel"] else ""))
     else:
         sys.exit(f"clad: unknown asm action {act!r} (list, add, move, rm, get, set, check, export, measure)")
+
+
+def cmd_guide(a):
+    """Assembly guides: list | new | show ID | set ID | rm ID | check ID."""
+    base = f"/api/projects/{a.project}/guides"
+    act, rest = (a.args[0], a.args[1:]) if a.args else ("list", [])
+    body = {}
+    if a.title is not None:
+        body["title"] = a.title
+    if a.steps:
+        try:
+            with open(a.steps) as f:
+                steps = json.load(f)
+        except (OSError, ValueError) as ex:
+            sys.exit(f"clad: {a.steps}: {ex}")
+        body["steps"] = steps.get("steps") if isinstance(steps, dict) else steps
+    if a.instances:
+        try:
+            body["instances"] = [int(x.lstrip("#")) for x in a.instances.replace(" ", "").split(",") if x]
+        except ValueError:
+            sys.exit("clad: --instances 3,4,7")
+    if a.from_message is not None:
+        body["from_message"] = a.from_message
+    gid = int(rest[0].lstrip("#")) if len(rest) == 1 and rest[0].lstrip("#").isdigit() else None
+    if act == "list":
+        rows = die_on_error(call("GET", base))
+        for g in rows:
+            print(f"#{g['id']} {g['title']}: {g['steps']} steps, instances {','.join(map(str, g['instances']))}")
+        if not rows:
+            print("no guides")
+    elif act == "new":
+        if "title" not in body or "steps" not in body:
+            sys.exit('clad: usage: clad guide PROJECT new --title "..." --steps steps.json [--instances 3,4,7 | --from-message ID]')
+        g = die_on_error(call("POST", base, body))
+        print(f"guide #{g['id']} posted in the chat: {g['steps']} steps, {g['instances']} instances "
+              f"(check it: clad guide {a.project} check {g['id']})")
+    elif act in ("show", "set", "rm", "check") and gid is not None:
+        if act == "show":
+            g = die_on_error(call("GET", f"{base}/{gid}?raw=1"))
+            print(json.dumps(g, indent=1, ensure_ascii=False))
+        elif act == "set":
+            g = die_on_error(call("PATCH", f"{base}/{gid}", body))
+            print(f"guide #{g['id']} updated: {g['steps']} steps, {g['instances']} instances")
+        elif act == "rm":
+            die_on_error(call("DELETE", f"{base}/{gid}"))
+            print(f"removed guide #{gid}")
+        else:
+            print(die_on_error(call("GET", f"{base}/{gid}/check", timeout=900))["text"])
+    else:
+        sys.exit("clad: usage: clad guide PROJECT list|new|show ID|set ID|check ID|rm ID")
 
 
 def fmt_flex(s):
@@ -1913,6 +1965,9 @@ def main():
     s = sub.add_parser("spring"); s.add_argument("project"); s.add_argument("instance", type=int, nargs="?")
     s.add_argument("--length", type=float); s.add_argument("--between", nargs=2, metavar=("A-REF", "B-REF")); s.add_argument("--force", type=float)
     s.add_argument("--free", action="store_true"); s.add_argument("--fit", type=float, metavar="GAP"); s.set_defaults(f=cmd_spring)
+    s = sub.add_parser("guide"); s.add_argument("project"); s.add_argument("args", nargs="*")
+    s.add_argument("--title"); s.add_argument("--steps", metavar="steps.json"); s.add_argument("--instances")
+    s.add_argument("--from-message", type=int, dest="from_message"); s.set_defaults(f=cmd_guide)
     s = sub.add_parser("build"); s.add_argument("project"); s.add_argument("file")
     s.add_argument("-m", "--message"); s.add_argument("-a", "--addresses"); s.add_argument("--part"); s.set_defaults(f=cmd_build)
     s = sub.add_parser("comments"); s.add_argument("project"); s.add_argument("-s", "--status")

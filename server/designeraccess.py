@@ -73,6 +73,10 @@ ALLOW = [
     ("GET", _P + r"/mates/free"),
     ("POST", _P + r"/mates/solve"),
     ("PATCH DELETE", _P + rf"/mates/{_S}"),
+    # assembly guides
+    ("GET POST", _P + r"/guides"),
+    ("GET PATCH DELETE", _P + rf"/guides/{_S}"),
+    ("GET", _P + rf"/guides/{_S}/check"),
     # renders
     ("GET POST", _P + r"/renders"),
     ("GET", _P + r"/renders/(estimate|motion)"),

@@ -291,3 +291,17 @@ html.app .brand:hover{color:var(--acc)}
 html.app .brand img{display:none}
 html.app .brand .ic{display:block;width:18px;height:18px}
 
+/* assembly guides (contract 50) */
+.msg.gcard .qhd .gmore{margin-left:auto;padding:0 4px;border:0;background:transparent;color:var(--mute)}
+.msg.gcard .row{margin-top:6px}
+.msg.gcard .gshow{padding:2px 14px}
+#gbar{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);width:min(460px,calc(100% - 20px));background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;box-shadow:0 4px 16px #0006;z-index:6}
+#gbar .gtext{cursor:pointer}
+#gbar .ginfo{display:flex;flex-direction:column;gap:2px;font-size:12px;color:var(--mute)}
+#gbar .ginfo span{margin-top:2px}
+#gbar .gmiss{color:var(--warn)}
+#gbar .gnav{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:13px}
+#gbar .gnav button{padding:3px 10px;display:inline-flex;align-items:center}
+body.guiding #hint,body.guiding #plseg{display:none}
+.gcard .qhd{display:flex;align-items:center;gap:6px;font-size:11px;font-weight:600;color:var(--acc);text-transform:uppercase;letter-spacing:.04em;margin-bottom:4px}
+.ctxmenu.gmenu{position:fixed;z-index:60}

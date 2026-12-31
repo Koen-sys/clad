@@ -88,6 +88,12 @@ GET /api/projects/{ref}/mates/free
 POST /api/projects/{ref}/mates/solve
 PATCH /api/projects/{ref}/mates/{mid}
 DELETE /api/projects/{ref}/mates/{mid}
+GET /api/projects/{ref}/guides
+POST /api/projects/{ref}/guides
+GET /api/projects/{ref}/guides/{gid}
+PATCH /api/projects/{ref}/guides/{gid}
+DELETE /api/projects/{ref}/guides/{gid}
+GET /api/projects/{ref}/guides/{gid}/check
 GET /api/projects/{ref}/renders
 POST /api/projects/{ref}/renders
 GET /api/projects/{ref}/renders/estimate

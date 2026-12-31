@@ -359,6 +359,8 @@ def authorize(principal, method, path):
             if method not in ("GET", "HEAD") and not principal["service"] and (
                     (rest[:1] == ["mates"] and rest[1:] != ["drive"]) or rest[-1:] == ["ground"] or rest[-1:] == ["flex"]):
                 return 403                               # mates and springs are set by the agent only; users only drive mates
+            if rest[:1] == ["guides"] and method not in ("GET", "HEAD", "DELETE") and not principal["service"]:
+                return 403                               # guides are written by the Designer; users may delete one
             return None
         if area in ("versions", "comments", "messages") and len(seg) >= 3:
             if not seg[2].isdigit():
