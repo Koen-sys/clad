@@ -311,7 +311,7 @@ def build_print(stage, work, cache, version, python):
         sys.exit(f"the slicer took libraries from this computer, not from an Ubuntu 24.04 package: {host}")
     lic = d / "LICENSES"
     rows = [("Bambu Studio", (d / "slicer/VERSION").read_text().strip(), "AGPL-3.0", 1)]
-    shutil.copyfile(fetch("https://www.gnu.org/licenses/agpl-3.0.txt", cache / "agpl-3.0.txt"), lic / "AGPL-3.0.txt")
+    shutil.copyfile(ROOT / "LICENSE", lic / "AGPL-3.0.txt")
     rows += pool.copyrights([p.name for p in (d / "slicer/libs").iterdir()], lic)
     for n in ("GPL-2", "GPL-3", "LGPL-2.1", "LGPL-3", "Apache-2.0"):
         common_licence(n, lic)
