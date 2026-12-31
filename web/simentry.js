@@ -35,7 +35,7 @@ export async function simulate(proj, { asm = false, slug = null, type = 'static'
     }
     const s = await api(`/api/projects/${encodeURIComponent(proj)}/sims`, { method: 'POST', body: { ...body, type } }); open(proj, s.id); refresh();
   }
-  catch (e) { alert(e.message); }
+  catch (e) { window.CladApp?.toast(e.message, true); }
 }
 async function refresh() {
   const { proj, part } = route(); const my = ++seq;

@@ -5,6 +5,7 @@ import { Nav } from './nav.js';
 import { icon } from './icons.js';
 import { initVib, VIB_BC } from './simvib.js';
 import { createFrames } from './ondemand.js';
+import { ask } from './dialog.js';
 
 // ---------------------------------------------------------------- helpers
 const $ = s => document.querySelector(s);
@@ -515,9 +516,9 @@ function bindMat(root) {
 }
 const instById = id => S.assembly.find(i => i.id === id);
 const nextBodyId = () => { let n = S.cfg.bodies.length + 1; const ids = new Set(S.cfg.bodies.map(b => b.id)); while (ids.has('b' + n)) n++; return 'b' + n; };
-function setBodies(list) {
+async function setBodies(list) {
   const keep = new Set(list.map(b => b.id)), lost = S.cfg.bcs.filter(b => !keep.has(b.body));
-  if (lost.length && !confirm(`${lost.length} fixture/load${lost.length > 1 ? 's' : ''} on removed bodies will be deleted. Continue?`)) return;
+  if (lost.length && !await ask(`${lost.length} fixture/load${lost.length > 1 ? 's' : ''} on removed bodies will be deleted. Continue?`, { ok: 'Delete', danger: true })) return renderTree();
   S.cfg.bodies = list; S.cfg.bcs = S.cfg.bcs.filter(b => keep.has(b.body)); VB.dropBodies(keep); if (!S.cfg.bcs.some(b => b.id === S.active) && !VB.faceSet()) S.active = null;
   touch(); renderTree();
 }
@@ -744,7 +745,7 @@ function renderRuns() {
   }
 }
 async function deleteRun(n) {
-  if (!confirm(`Delete run #${n} and its results?`)) return;
+  if (!await ask(`Delete run #${n} and its results?`, { ok: 'Delete', danger: true })) return;
   try {
     await api(`/api/sims/${S.sid}/runs/${n}`, { method: 'DELETE' });
     if (S.run === n) { S.R = null; S.run = null; dropResults(); if (S.mode === 'results') setMode('setup'); $('#r-log').hidden = true; }
@@ -889,7 +890,7 @@ async function tick() {
 $('#savebtn').onclick = async () => { S.dirty = true; await save(); toast('Saved', false); };
 $('#sdup').onclick = async () => { await save(); const d = await api(`/api/sims/${S.sid}/duplicate`, { method: 'POST' }); location.hash = `#/${S.ref}/${d.id}`; };
 $('#sdel').onclick = async () => {
-  if (!confirm(`Delete the study "${S.study.name}" and all its results?`)) return;
+  if (!await ask(`Delete the study "${S.study.name}" and all its results?`, { ok: 'Delete', danger: true })) return;
   await api(`/api/sims/${S.sid}`, { method: 'DELETE' }).catch(e => toast(e.message));
   if (opener && !opener.closed) window.close(); else location.href = `/#/${S.ref}`;
 };
@@ -933,7 +934,12 @@ async function init() {
 }
 addEventListener('hashchange', () => location.reload());
 addEventListener('focus', () => { if (S.study && !S.dirty && !S.saving) refreshStudy().catch(() => {}); });
-addEventListener('beforeunload', e => { if (S.dirty) { save(); e.preventDefault(); } });
+// leaving with unsaved work: it is sent along without asking, and the request outlives the page
+addEventListener('pagehide', () => {
+  if (!(S.dirty || S.saving)) return;
+  const body = JSON.stringify(payload());      // (a browser takes at most 64 KB along)
+  fetch(`/api/sims/${S.sid}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body, keepalive: body.length < 60000 }).catch(() => {});
+});
 
 const clock = new THREE.Clock();
 const frames = createFrames({ renderer, scene, camera, canvas, twoPass: true,   // ondemand.js: draw only when something changed

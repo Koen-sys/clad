@@ -3,6 +3,9 @@ from playwright.sync_api import sync_playwright
 BASE = "http://127.0.0.1:8826"; OUT = "/home/adminusr/clad/docs/screens"
 scheme = sys.argv[1] if len(sys.argv) > 1 else "dark"
 D = json.load(open("/tmp/claude-1000/s/686898635786/scratchpad/demo.json")); SLUG = D["slug"]
+OK_DIALOGS = "new MutationObserver(() => document.querySelector('dialog.cdlg [data-ok]')?.click()).observe(document, {childList: true, subtree: true})"      # answers Clad's own questions with OK
+
+
 def api(path, method="GET", body=None):
     r = urllib.request.Request(BASE + path, method=method, data=json.dumps(body).encode() if body is not None else None, headers={"Content-Type": "application/json"})
     return json.load(urllib.request.urlopen(r))
@@ -13,9 +16,9 @@ errs = []
 with sync_playwright() as p:
     b = p.chromium.launch(chromium_sandbox=False, args=["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
     ctx = b.new_context(viewport={"width": 1500, "height": 850}, color_scheme=scheme)
+    ctx.add_init_script(OK_DIALOGS)
     pg = ctx.new_page()
     pg.on("pageerror", lambda e: errs.append("PAGEERR " + str(e)))
-    pg.on("dialog", lambda d: d.accept())
     pg.goto(BASE + f"/#/{SLUG}"); pg.wait_for_selector("#simsec-asm .simnew", timeout=30000)
     check("Simulate assembly button", "assembly" in pg.inner_text("#simsec-asm .simnew").lower(), pg.inner_text("#simsec-asm .simnew"))
     with ctx.expect_page() as pi:
@@ -23,7 +26,6 @@ with sync_playwright() as p:
     sw = pi.value
     sw.on("console", lambda m: errs.append("SIM " + m.text) if m.type == "error" else None)
     sw.on("pageerror", lambda e: errs.append("SIMPAGEERR " + str(e)))
-    sw.on("dialog", lambda d: d.accept())
     sw.set_viewport_size({"width": 1500, "height": 850})
     sw.wait_for_function("window.__sim && window.__sim.S.bodies.length===3", timeout=40000); time.sleep(1.5)
     sid = int(sw.url.split("/")[-1]); check("sim window opened with 3 bodies", sid > 0, sw.url)

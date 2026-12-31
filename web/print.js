@@ -440,7 +440,7 @@ async function openInBambu(el, j) {
   el.disabled = true;
   try {
     const { path } = await api(`${P}/prints/${j.id}/share`, { method: 'POST' });
-    location.href = `bambustudio://open?file=${encodeURIComponent(location.origin + path)}`;   // the browser asks first
+    location.href = `bambustudio://open?file=${encodeURIComponent(location.origin + path)}`;
   } catch (e) { toast(e.message); }
   el.disabled = false;
 }

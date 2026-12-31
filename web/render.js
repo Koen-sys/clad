@@ -8,6 +8,7 @@ import { accelerate } from './bvh.js';
 import { icon } from './icons.js';
 import { clipPlan, cutPlane, supportPoints, boundsOf, CLIP_EXPLODE, CLIP_FPS } from './rendervideo.js';
 import { inApp } from './appwindow.js';
+import { ask } from './dialog.js';
 
 // ---------------------------------------------------------------- the server's numbers (scene.py, store.py, tone.py)
 const FOV_V = 24, MARGIN = 0.86, EXPLODE_K = 1.5, PART_COLOR = '#cfc8bf';
@@ -1138,7 +1139,7 @@ $('#reslist').addEventListener('click', async e => {
   try {
     if (e.target.closest('[data-cancel]')) await api(`${P}/renders/${id}/cancel`, { method: 'POST' });
     else if (e.target.closest('[data-del]')) {
-      if (!confirm(card.querySelector('.thumb.clip') ? 'Delete this video?' : 'Delete this picture?')) return;
+      if (!await ask(card.querySelector('.thumb.clip') ? 'Delete this video?' : 'Delete this picture?', { ok: 'Delete', danger: true })) return;
       await api(`${P}/renders/${id}`, { method: 'DELETE' });
     } else return;
   } catch (ex) { toast(ex.message); }

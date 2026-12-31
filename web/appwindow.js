@@ -86,3 +86,14 @@ if (link) {
   standalone.addEventListener('change', name);      // (appmark.js listens first, so the class is already right)
   name();
 }
+
+// The app keeps the browser's download popup shut (contract 52): say that a download started.
+let noticeT;
+addEventListener('click', e => {
+  if (!inApp() || !e.target.closest?.('a[download]')) return;
+  if (window.CladApp) return window.CladApp.toast('Downloading', false);
+  const t = document.getElementById('toast');
+  if (!t) return;
+  t.textContent = 'Downloading'; t.className = 'ok'; t.hidden = false;
+  clearTimeout(noticeT); noticeT = setTimeout(() => { t.hidden = true; }, 3000);
+}, true);

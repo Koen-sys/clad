@@ -199,7 +199,7 @@ async function focusDraft(d) {
   const a = A(), S = a.S, slug = S.project.slug;
   const wantAsm = !!d.instance_id, ready = () => wantAsm ? S.view === 'asm' : S.view === 'part' && S.part?.slug === d.part;
   if (!ready()) {
-    if (window.CladEditTray && !window.CladEditTray.canLeave(d.id)) return;      // unsaved text in the open edit tray
+    if (window.CladEditTray && !await window.CladEditTray.canLeave(d.id)) return;      // unsaved text in the open edit tray
     location.hash = wantAsm ? `#/${slug}/assembly` : `#/${slug}/part/${d.part}`;
     for (let i = 0; i < 40 && !ready(); i++) await new Promise(r => setTimeout(r, 150));
     await new Promise(r => setTimeout(r, 400));          // let the route reset and reload its comments
@@ -215,7 +215,7 @@ sendBtn.onclick = async () => {
     await A().api(`/api/projects/${E.slug}/batches/send`, { method: 'POST', body: { note: note.value.trim() || null } });
     note.value = ''; E.note = ''; E.sig = '';
     await A().loadComments(true); await refresh(); A().pollChat();
-  } catch (e) { alert('Could not send the edits: ' + e.message); }
+  } catch (e) { window.CladApp?.toast('Could not send the edits: ' + e.message, true); }
   E.busy = false; drawSend();
 };
 

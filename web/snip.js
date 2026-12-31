@@ -80,7 +80,7 @@ function showToast(file, attached, why, where = 'chat message') {
   toastEl.onclick = async e => {
     const a = e.target.dataset?.a; if (!a) return;
     if (a === 'copy') { try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': file })]); e.target.textContent = 'Copied'; } catch { e.target.textContent = 'Copy failed'; } }
-    else if (a === 'dl') { const l = document.createElement('a'); l.href = url; l.download = file.name; l.click(); }
+    else if (a === 'dl') { const l = document.createElement('a'); l.href = url; l.download = file.name; document.body.append(l); l.click(); l.remove(); }
     else toastEl.hidden = true;
   };
   arm();

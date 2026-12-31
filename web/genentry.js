@@ -42,7 +42,7 @@ async function refresh() {
     <div class="simlist">${list(studies.filter(s => s.config.design.part === info.slug))}</div>`;
   el.querySelector('.simnew').onclick = async () => {
     try { const s = await api(`/api/projects/${encodeURIComponent(proj)}/gens`, { method: 'POST', body: { part: info.slug } }); open(proj, s.id); refresh(); }
-    catch (e) { alert(e.message); }
+    catch (e) { window.CladApp?.toast(e.message, true); }
   };
   el.querySelectorAll('.simrow').forEach(r => { r.onclick = () => open(proj, +r.dataset.id); r.onkeydown = e => { if (e.key === 'Enter') r.click(); }; });
 }

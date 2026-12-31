@@ -1,6 +1,7 @@
 // The printer (contract 29): the card on the Settings page and the status line in the print window. Admins only.
 // Read-only: there is nothing here that starts, pauses or stops a print.
 import { icon } from './icons.js';
+import { ask } from './dialog.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 async function api(path, method = 'GET', body) {
@@ -210,11 +211,11 @@ export async function card(root) {
     } catch (ex) { say(ex.message); }
   };
   $('#pr-test').onclick = () => startTest('/api/printer/test');
-  $('#pr-trust button').onclick = () => {
-    if (confirm('Trust the new certificate? Do this only if you know why it changed, for example after a firmware update.')) startTest('/api/printer/trust');
+  $('#pr-trust button').onclick = async () => {
+    if (await ask('Trust the new certificate? Do this only if you know why it changed, for example after a firmware update.', { ok: 'Trust' })) startTest('/api/printer/trust');
   };
   $('#pr-remove').onclick = async () => {
-    if (!confirm('Remove this printer from Clad? Its settings and access code are deleted.')) return;
+    if (!await ask('Remove this printer from Clad? Its settings and access code are deleted.', { ok: 'Remove', danger: true })) return;
     try {
       info = await api('/api/printer', 'DELETE');
       fill(); $('#pr-steps').innerHTML = $('#pr-status').innerHTML = ''; $('#pr-trust').hidden = true; showPrint({ state: 'idle' });

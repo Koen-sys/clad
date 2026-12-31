@@ -15,6 +15,16 @@ pub const FLATPAK: [&str; 5] = [
     "com.vivaldi.Vivaldi",
 ];
 
+/// No first-run pages, "default browser?", search engine choice, "Restore pages?" or permission questions (contract 52; the
+/// rest of that is in the profile, prefs.rs).
+const QUIET: [&str; 5] = [
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-search-engine-choice-screen",
+    "--hide-crash-restore-bubble",
+    "--deny-permission-prompts",
+];
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Kind {
     Native,
@@ -175,7 +185,7 @@ impl Browser {
             .arg(format!("--app={url}"))
             .arg(data)
             .arg(format!("--class={class}"))
-            .args(["--no-first-run", "--no-default-browser-check"])
+            .args(QUIET)
             .args(more)
             .args(system_frame.then_some("--ozone-platform=x11"))
             .stdin(Stdio::null())

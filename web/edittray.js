@@ -1,4 +1,5 @@
 import { icon } from './icons.js';
+import { ask } from './dialog.js';
 // Edit tray: clicking one of your own comments (list row, pin, or a draft row in the Edits tray) opens it in a
 // compact tray docked just above the Edits section. Text, images and the selections are editable: the selections are
 // chips with a x to deselect, and while the tray is open ("Add to this edit") clicking geometry in the viewer (faces,
@@ -50,11 +51,15 @@ function drawHead() {
   q('.et-note').hidden = c.status === 'draft';
   q('.et-del').hidden = c.status !== 'draft';
 }
-function open(id) {
-  const a = A(), c = a.S.comments.find(x => x.id === id);
-  if (!c || c.author !== 'user' || !['open', 'draft'].includes(c.status)) return false;
+const discard = () => ask(`Discard the unsaved changes to comment #${T.id}?`, { ok: 'Discard', danger: true });
+async function open(id) {
+  const a = A(), find = () => a.S.comments.find(x => x.id === id && x.author === 'user' && ['open', 'draft'].includes(x.status));
+  let c = find();
+  if (!c) return false;
   if (T.id === id) { ta.focus(); return true; }
-  if (T.id != null && dirty() && !confirm(`Discard the unsaved changes to comment #${T.id}?`)) return false;
+  if (T.id != null && dirty()) {
+    if (!await discard() || !(c = find())) return false;      // (the comments may have been reloaded meanwhile)
+  }
   T.id = id; T.c = c; T.images = [...(c.images || [])]; a.S.edit = id; T.adding = true;
   T.sels = (c.selections || []).map((s, i) => ({ ...s, _txt: (c.match !== 'lost' && a.selTexts(c)[i]) || c.description?.[i] || s.kind }));
   a.S.selection = [];
@@ -158,5 +163,5 @@ document.addEventListener('keydown', e => {
   if (tray.contains(a) || !a || a === document.body || !/INPUT|TEXTAREA|SELECT/.test(a.tagName)) { e.preventDefault(); e.stopImmediatePropagation(); close(); }
 }, true);
 
-const canLeave = id => T.id == null || T.id === id || !dirty() || confirm(`Discard the unsaved changes to comment #${T.id}?`);
+const canLeave = async id => T.id == null || T.id === id || !dirty() || discard();
 window.CladEditTray = { pick, target, add, sels: () => (T.id != null ? T.sels : null), canLeave, open, close, sync, addFiles, isOpen: () => T.id != null, id: () => T.id };

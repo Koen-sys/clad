@@ -14,6 +14,9 @@ NAME = f"vib-ui-{int(time.time())}"
 res, errs = [], []
 
 
+OK_DIALOGS = "new MutationObserver(() => document.querySelector('dialog.cdlg [data-ok]')?.click()).observe(document, {childList: true, subtree: true})"      # answers Clad's own questions with OK
+
+
 def check(name, ok, extra=""):
     res.append(bool(ok)); print(("PASS " if ok else "FAIL ") + name + (f"  [{extra}]" if extra and not ok else ""), flush=True)
 
@@ -307,7 +310,7 @@ try:
         pg = b.new_page(viewport={"width": 1500, "height": 900})
         pg.on("pageerror", lambda e: errs.append("PAGEERR " + str(e)))
         pg.on("console", lambda m: errs.append(m.text) if m.type == "error" else None)
-        pg.on("dialog", lambda d: d.accept())
+        pg.add_init_script(OK_DIALOGS)
         try:
             main(pg); big(pg)
         except Exception:
