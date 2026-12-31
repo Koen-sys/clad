@@ -2,6 +2,8 @@
 import { icon } from './icons.js';
 
 const A = window.CladAccount, { jfetch, esc } = A;
+// the address of the app's page on this computer
+const DOOR = /^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{32}\/$/;
 
 // The desktop app (1.1.2+) hands over its server list (appmark.js).
 function serverList() {
@@ -9,10 +11,17 @@ function serverList() {
   try { const d = JSON.parse(sessionStorage.getItem('clad.servers')); return Array.isArray(d?.servers) ? d : null; } catch { return null; }
 }
 
+// A newer signed release the app knows of (only then is it handed over): the window goes to the app's page, which installs
+// it and comes back here.
+function updateButton(d) {
+  if (!/^\d+\.\d+\.\d+$/.test(d?.update) || !DOOR.test(d.door)) return '';
+  return `<div><button type="button" class="primary" id="s-update">Update to ${d.update}</button></div>`;
+}
+
 // Picking another entry ('' for the app's own list) sends this window to the app's page on this computer, which goes on from
 // there. Without one (no 'door') the app is asked by its link, and opens a window of its own.
 function switchTo(d, server) {
-  if (/^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{32}\/$/.test(d.door)) location.href = d.door + '?to=' + encodeURIComponent(server);
+  if (DOOR.test(d.door)) location.href = d.door + '?to=' + encodeURIComponent(server);
   else location.href = server ? 'clad-desktop://open?server=' + encodeURIComponent(server) : 'clad-desktop://switch-server';
 }
 
@@ -29,6 +38,7 @@ function serverCard(d) {
 A.pages.settings = async root => {
   const u = A.user, servers = serverList();
   root.innerHTML = `<h1>Settings</h1>
+  ${updateButton(servers)}
   <section class="acct-card"><h3>Profile</h3>
     <form id="s-name" class="acct-row"><input name="name" value="${esc(u.name)}" maxlength="40" aria-label="Name"><button>Save name</button></form>
     ${u.is_admin ? '<div class="mute">admin</div>' : ''}</section>
@@ -47,6 +57,10 @@ A.pages.settings = async root => {
   <p class="mute"><a href="https://github.com/Koen-sys/clad" target="_blank" rel="noopener">AGPL-3.0 · source</a></p>`;
   const $ = s => root.querySelector(s);
   loadMcp($);
+  $('#s-update')?.addEventListener('click', e => {
+    e.target.disabled = true; e.target.textContent = 'Updating…';
+    location.href = servers.door + '?update=' + encodeURIComponent(servers.on);
+  });
   $('#s-manage')?.addEventListener('click', () => switchTo(servers, ''));
   root.querySelectorAll('[data-server]:not([aria-current])').forEach(b => b.onclick = () => switchTo(servers, b.dataset.server));
   if (u.is_admin) import('./printer.js').then(m => m.card($('#s-printer')));

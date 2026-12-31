@@ -59,6 +59,8 @@ pub enum Choice {
     /// a saved server's origin
     Server(String),
     Retry,
+    /// Settings' Update button; the server (or "local") to come back to
+    Update(String),
     /// the page has handed over the address an earlier app had saved
     Migrated,
     /// the window came here for the list
@@ -229,7 +231,7 @@ fn route(inner: &Inner, method: &str, target: &str, host: &[String], origin: &[S
             s.delivered |= matches!(s.view, View::Go(_));
             ("200 OK", "application/json", body.to_string().into())
         }
-        ("POST", "local" | "open" | "add" | "rename" | "remove" | "migrate" | "retry" | "switch" | "to") => {
+        ("POST", "local" | "open" | "add" | "rename" | "remove" | "migrate" | "retry" | "switch" | "to" | "update") => {
             if origin != [format!("http://{}", inner.host)] {
                 return refuse("403 Forbidden");
             }
@@ -283,15 +285,14 @@ fn change(inner: &Inner, what: &str, query: &str) -> Result<(), String> {
         "switch" => s.switch = Some(Some(url).filter(|u| !u.is_empty())),
         // the window itself came: from a server's Settings page, or for the list
         "to" => {
-            s.choice = Some(match url.as_str() {
+            let choice = match url.as_str() {
                 servers::LOCAL if LOCAL => Choice::Local,
                 _ if list.get(&url).is_some() => Choice::Server(url),
                 _ => Choice::Chooser,
-            });
-            // (what was last told belongs to the page it left)
-            (s.view, s.rev) = (View::wait("Connecting"), s.rev + 1);
-            (s.delivered, s.polled, s.since) = (false, None, Instant::now());
+            };
+            arrived(&mut s, choice, "Connecting");
         }
+        "update" => arrived(&mut s, Choice::Update(url), "Updating…"),
         "local" if choosing && LOCAL => s.choice = Some(Choice::Local),
         "open" if choosing && list.get(&url).is_some() => s.choice = Some(Choice::Server(url)),
         "retry" if matches!(s.view, View::Error { .. }) => s.choice = Some(Choice::Retry),
@@ -318,6 +319,14 @@ fn change(inner: &Inner, what: &str, query: &str) -> Result<(), String> {
     }
     inner.changed.notify_all();
     Ok(())
+}
+
+/// The window came from a server's page.
+fn arrived(s: &mut State, choice: Choice, text: &'static str) {
+    s.choice = Some(choice);
+    // (what was last told belongs to the page it left)
+    (s.view, s.rev) = (View::wait(text), s.rev + 1);
+    (s.delivered, s.polled, s.since) = (false, None, Instant::now());
 }
 
 /// encodeURIComponent undone.

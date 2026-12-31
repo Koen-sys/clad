@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use common::*;
 #[cfg(unix)]
-use ring::signature::Ed25519KeyPair;
+use ring::signature::{Ed25519KeyPair, KeyPair};
 
 /// Installs 1.0.0, publishes `version`, runs --check-update and returns what it said.
 fn check(name: &str, version: &str, change: impl FnOnce(&Server, &mut Vec<u8>)) -> (User, String, bool) {
@@ -367,7 +367,10 @@ fn later_or_closing_asks_again_a_day_later() {
     assert_eq!(server.requests(), asked, "checked twice within an hour");
     age(&user, "last-check", 2 * 3600);
     start_quiet(&server, &user, &key);
-    assert_eq!(server.requests(), asked, "no need to check while it may not ask");
+    let looked = server.requests();
+    assert!(looked > asked, "Settings' Update button needs the check");
+    start_quiet(&server, &user, &key);
+    assert_eq!(server.requests(), looked, "looked twice within an hour");
     age(&user, "later", 86400 + 60);
     let window = start_asking(&server, &user, &key);
     // closed: the page stops asking, and the program ends
@@ -1265,4 +1268,266 @@ fn the_update_window_has_a_new_profile_of_its_own() {
     );
     let mut child = child;
     assert!(wait_for_child(&mut child));
+}
+
+// ---------------------------------------------------------------- Settings' Update button (contract 49)
+
+/// A launcher whose window stays open while the file "window" exists, on a saved server that answers. `release` is
+/// published; the popup was answered with Later, so the check only notes what it sees.
+#[cfg(target_os = "linux")]
+struct Open {
+    user: User,
+    server: Server,
+    key: Ed25519KeyPair,
+    launcher: std::process::Child,
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for Open {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(self.user.root.join("window"));
+        let _ = self.launcher.kill();
+        let _ = self.launcher.wait();
+        // (a launcher that took over ends once its window is gone)
+        wait_for(|| !self.user.base().join("local-control").exists());
+    }
+}
+
+/// An installed 1.0.0, a browser that stays, and one saved server: the release server, which also is a Clad by its /healthz.
+#[cfg(target_os = "linux")]
+fn staying(name: &str, release: &str, program: &[u8]) -> (User, Server, Ed25519KeyPair) {
+    let (user, server, key) = (User::new(name), Server::start(), key());
+    user.install("1.0.0");
+    server.publish(&key, release, program);
+    server
+        .served
+        .lock()
+        .unwrap()
+        .files
+        .insert("/healthz".into(), b"{\"ok\":true}".to_vec());
+    let url = &server.url;
+    std::fs::write(
+        user.base().join("servers.json"),
+        format!(r#"{{"servers":[{{"name":"","url":"{url}"}}],"last":"{url}"}}"#),
+    )
+    .unwrap();
+    let (root, log) = (user.root.display(), user.root.join("starts.log"));
+    std::fs::write(
+        user.root.join("bin/chromium"),
+        format!(
+            "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 'Chromium 161.0'; exit; }}\nprintf '%s\\n' \"$*\" >> \"{}\"\n\
+             case \"$*\" in */profile\\ *)\n  data=${{*#*--user-data-dir=}}; data=\"${{data%% --class=*}}\"\n  \
+             /bin/mkdir -p \"$data\"; : > \"$data/SingletonLock\"\n  \
+             while [ -e \"{root}/window\" ]; do /bin/sleep 0.05; done; /bin/rm -f \"$data/SingletonLock\";;\nesac\n",
+            log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::write(user.root.join("window"), "").unwrap();
+    age(&user, "later", 60);
+    (user, server, key)
+}
+
+#[cfg(target_os = "linux")]
+fn launch(user: User, server: Server, key: Ed25519KeyPair) -> Open {
+    let mut c = server.command(&user, &key);
+    c.env("CLAD_DESKTOP_TEST_GONE_MS", "1500")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let launcher = c.spawn().unwrap();
+    Open {
+        user,
+        server,
+        key,
+        launcher,
+    }
+}
+
+/// The launcher's page, as (host, path).
+#[cfg(target_os = "linux")]
+fn door(user: &User) -> Option<(String, String)> {
+    let url = std::fs::read_to_string(user.base().join("local-control")).ok()?;
+    let url = url.strip_prefix("http://")?;
+    let (host, path) = url.split_at(url.find('/')?);
+    Some((host.to_string(), path.to_string()))
+}
+
+#[cfg(target_os = "linux")]
+fn post_page((host, path): &(String, String), what: &str) -> u16 {
+    let origin = format!("http://{host}");
+    let headers = [("Host", host.as_str()), ("Origin", &origin)];
+    request(host, "POST", &format!("{path}{what}"), &headers).0
+}
+
+/// Polls like the page until the state is `name`.
+#[cfg(target_os = "linux")]
+fn page_until((host, path): &(String, String), name: &str) -> String {
+    for _ in 0..100 {
+        let body = request(host, "GET", &format!("{path}state?seen=0"), &[("Host", host)]).1;
+        if body.contains(&format!("\"state\":\"{name}\"")) {
+            return body;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    panic!("the launcher's page never showed {name}");
+}
+
+/// The launcher is up, its window is open and the check has noted `version`.
+#[cfg(target_os = "linux")]
+fn ready(open: &Open, version: &str) -> (String, String) {
+    let note = open.user.base().join("update-available");
+    assert!(wait_for(|| {
+        std::fs::read_to_string(&note).is_ok_and(|v| v == version) && door(&open.user).is_some()
+    }));
+    door(&open.user).unwrap()
+}
+
+/// The list handed to the Settings page at the last start, still percent-encoded.
+#[cfg(target_os = "linux")]
+fn handed(user: &User) -> String {
+    let starts = user.starts();
+    let line = starts.lines().rfind(|l| l.contains("/connect.html#")).unwrap();
+    line.split_once("servers=")
+        .unwrap()
+        .1
+        .split(' ')
+        .next()
+        .unwrap()
+        .to_string()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_settings_page_is_told_of_a_newer_release_only() {
+    let (user, server, key) = newer("told");
+    user.saved_server();
+    let start = |user: &User| {
+        let out = run(spawn_command(&server, user, &key).env("CLAD_DESKTOP_TEST_GRACE_MS", "300"));
+        assert!(out.status.success(), "{}", text(&out));
+        handed(user)
+    };
+    let note = user.base().join("update-available");
+    let told = |version: &str| format!("%22update%22%3A%22{version}%22");
+    age(&user, "later", 60); // no popup: the button is there all the same
+    assert!(
+        !start(&user).contains("%22update%22"),
+        "nothing is known before the first check"
+    );
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), "1.2.0");
+    assert!(start(&user).contains(&told("1.2.0")));
+    assert!(popups(&user).is_empty());
+    // offline: the note stays
+    age(&user, "last-look", 2 * 3600);
+    let out = run(spawn_command(&server, &user, &key).env("CLAD_DESKTOP_TEST_URL", "http://127.0.0.1:1"));
+    assert!(
+        out.status.success() && handed(&user).contains(&told("1.2.0")),
+        "{}",
+        text(&out)
+    );
+    // not newer any more: gone from the next start
+    for version in ["1.0.0", "0.9.0"] {
+        std::fs::write(&note, "1.2.0").unwrap();
+        server.publish(&key, version, &program(version));
+        age(&user, "last-look", 2 * 3600);
+        start(&user);
+        assert!(!note.exists(), "{version}");
+        assert!(!start(&user).contains("%22update%22"));
+    }
+    // and a note that this program is not older than says nothing
+    std::fs::write(&note, "1.0.0").unwrap();
+    assert!(!start(&user).contains("%22update%22"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_update_button_installs_and_the_new_program_takes_over_the_window() {
+    let (user, server, key) = staying("button", "1.2.0", &program("1.2.0"));
+    let mut open = launch(user, server, key);
+    let old = ready(&open, "1.2.0");
+    let url = open.server.url.clone();
+    assert_eq!(downloads(&open.server), 0);
+    // only the launcher's own page may ask
+    let headers = [("Host", old.0.as_str()), ("Origin", url.as_str())];
+    assert_eq!(
+        request(&old.0, "POST", &format!("{}update?url={url}", old.1), &headers).0,
+        403
+    );
+    assert_eq!(post_page(&old, &format!("update?url={url}")), 204);
+    let go = page_until(&old, "go");
+    assert_eq!(open.user.version(), "1.2.0");
+    assert!(open.user.installed().with_extension("old").exists());
+    assert!(wait_for_child(&mut open.launcher), "the old launcher stayed");
+    let new = door(&open.user).unwrap();
+    assert_ne!(new, old);
+    assert!(go.contains(&format!("http://{}{}?to={url}", new.0, new.1)), "{go}");
+    // the window arrives there, and is sent on to the server it was on
+    assert_eq!(post_page(&new, &format!("to?url={url}")), 204);
+    let go = page_until(&new, "go");
+    assert!(go.contains(&format!("{url}/?app=1&appv=1.2.0")), "{go}");
+    assert!(!go.contains("%22update%22"), "{go}");
+    let starts = open.user.starts();
+    assert_eq!(starts.lines().count(), 1, "another window: {starts}");
+    std::thread::sleep(Duration::from_millis(1000));
+    assert!(door(&open.user).is_some(), "the launcher left the open window");
+    std::fs::remove_file(open.user.root.join("window")).unwrap();
+    assert!(
+        wait_for(|| door(&open.user).is_none()),
+        "the launcher stayed without a window"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_update_button_refuses_a_bad_signature_and_goes_back() {
+    let (user, server, key) = staying("button-signature", "1.2.0", &program("1.2.0"));
+    let open = launch(user, server, key);
+    let page = ready(&open, "1.2.0");
+    let url = open.server.url.clone();
+    open.server.publish(&self::key(), "1.2.0", &program("1.2.0"));
+    assert_eq!(post_page(&page, &format!("update?url={url}")), 204);
+    let error = page_until(&page, "error");
+    assert!(
+        error.contains("not signed with the right key") && error.contains("\"Back\""),
+        "{error}"
+    );
+    untouched(&open.user);
+    assert_eq!(downloads(&open.server), 0);
+    assert_eq!(post_page(&page, "retry"), 204);
+    let go = page_until(&page, "go");
+    assert!(go.contains(&format!("{url}/?app=1&appv=1.0.0")), "{go}");
+    assert!(open.key.public_key().as_ref() != self::key().public_key().as_ref());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_restart_that_fails_says_to_restart_clad() {
+    // says its version, and nothing else
+    let broken = b"#!/bin/sh\n[ \"$1\" = --version ] && { echo 'clad-desktop 1.2.0'; exit; }\nexit 1\n";
+    let (user, server, key) = staying("button-restart", "1.2.0", broken);
+    let open = launch(user, server, key);
+    let page = ready(&open, "1.2.0");
+    assert_eq!(post_page(&page, &format!("update?url={}", open.server.url)), 204);
+    let error = page_until(&page, "error");
+    assert!(error.contains("Restart Clad to finish."), "{error}");
+    assert_eq!(std::fs::read(open.user.installed()).unwrap(), broken);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn without_a_known_update_the_launcher_installs_nothing() {
+    let (user, server, key) = staying("button-unknown", "1.0.0", &program("1.0.0"));
+    let open = launch(user, server, key);
+    assert!(wait_for(
+        || open.user.base().join("last-look").exists() && door(&open.user).is_some()
+    ));
+    let page = door(&open.user).unwrap();
+    let url = open.server.url.clone();
+    // a newer one appears, not yet seen by a check: any page with the address may send the window here
+    open.server.publish(&open.key, "1.2.0", &program("1.2.0"));
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(post_page(&page, &format!("update?url={url}")), 204);
+    let go = page_until(&page, "go");
+    assert!(go.contains(&format!("{url}/?app=1&appv=1.0.0")), "{go}");
+    untouched(&open.user);
+    assert_eq!(downloads(&open.server), 0);
 }

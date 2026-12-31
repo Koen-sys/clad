@@ -102,6 +102,8 @@ fn main() {
         ["--open-url", ..] => Ok(()),
         ["--install"] => install::install().map(|b| ui::info(&format!("Clad is installed (browser: {}).", b.program))),
         ["--uninstall"] => install::uninstall().map(|m| ui::info(&m)),
+        // (the launcher's own: it starts the updated program with it, app.rs)
+        ["--resume"] => open(Ask::Resume),
         ["--check-update"] => update::check_now().map(|m| ui::info(&m)),
         ["--version"] => {
             println!("clad-desktop {}", version::own());

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use crate::SCHEME;
 use crate::browser::{self, Browser, Kind};
-use crate::{app, chooser, paths, prefs, version};
+use crate::{app, chooser, paths, popup, prefs, version};
 
 #[cfg(unix)]
 const ICON: (&str, &[u8]) = ("clad.png", include_bytes!("../clad.png"));
@@ -298,6 +298,8 @@ pub fn uninstall() -> Result<String, String> {
         "told-restart",
         "connect.html",
         "update.lock",
+        crate::update::NOTE,
+        popup::LOOKED,
         "last-check",
         "popup.lock",
         "later",

@@ -1,11 +1,18 @@
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use semver::Version;
 
-/// The version of this program. Test builds can be given another one by appending a line to the file.
+/// The version of this program, as it was started: an update replaces the file while the program runs.
 pub fn own() -> String {
+    static OWN: OnceLock<String> = OnceLock::new();
+    OWN.get_or_init(read_own).clone()
+}
+
+/// Test builds can be given another one by appending a line to the file.
+fn read_own() -> String {
     if cfg!(feature = "test-server") {
         const MARK: &[u8] = b"\nCLAD-TEST-VERSION:";
         if let Ok(bytes) = std::env::current_exe().and_then(std::fs::read) {
