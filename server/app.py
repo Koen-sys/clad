@@ -26,7 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
 
-from . import activity, anchors, asks, assembly, auth, batches, commentimages, compress, designer, designerstatus, guides, library, local, mates, mcp_server, printlist, projthumb, retention, sandbox, springs, tokens, transfer, usagelimits, viewmesh
+from . import activity, anchors, asks, assembly, auth, batches, commentimages, compress, designer, designerstatus, guides, library, libtransfer, local, mates, mcp_server, printlist, projthumb, retention, sandbox, springs, tokens, transfer, usagelimits, viewmesh
 from .gen import routes as genroutes
 from .print import agent as printagent, routes as printroutes, store as printstore
 from .printer import routes as printerroutes
@@ -2091,6 +2091,7 @@ genroutes.register(app, sys.modules[__name__])      # generative design: studies
 renderroutes.register(app, sys.modules[__name__])   # still renders (contract 21)
 printroutes.register(app, sys.modules[__name__])    # print window: slicing jobs (contract 23)
 printerroutes.register(app, sys.modules[__name__])  # the printer: settings, status, test (contract 29)
+libtransfer.register(app, sys.modules[__name__])   # .cladlib export / import (contract 51): before the {slug} routes
 library.register(app, sys.modules[__name__])       # component library (contract 13)
 transfer.register(app, sys.modules[__name__])       # GET .../export: a project as one file (contract 44)
 designerstatus.register(app, sys.modules[__name__])   # live status and tokens of the designer container (contract 39)

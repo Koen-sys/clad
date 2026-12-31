@@ -106,7 +106,9 @@ async function showGrid() {
     r.innerHTML = `<div class="libwrap"><div class="libbar"><h1>Component library</h1><span class="grow"></span>
       <input id="libq" type="search" placeholder="Search name, tags, specs…" value="${esc(L.q)}">
       <label class="chk libev" id="libevw" hidden title="Search all folders, not just the selected one"><input type="checkbox" id="libev"${L.everywhere ? ' checked' : ''}> Search everywhere</label>
-      <button id="libselbtn" title="Select several components to move or delete them">Select</button>
+      <button id="libexport">Export</button>
+      <button id="libimport">Import</button><input type="file" id="libfile" accept=".cladlib" hidden>
+      <button id="libselbtn" title="Select several components">Select</button>
       <button id="libreseed" class="hide-unless-admin" hidden title="Add the starter components that are missing">Re-seed starter set</button>
       <button id="libadd" class="primary">+ Add component</button></div>
       <div class="mute libsub">Read-only components (motors, bearings, screws, rails …) you can place in a project or reference from part code with <code>library("slug")</code>. The Designer can search and measure them, never edit them.</div>
@@ -115,6 +117,9 @@ async function showGrid() {
     $('#libq', r).oninput = e => { L.q = e.target.value; clearTimeout(showGrid.t); showGrid.t = setTimeout(refreshGrid, 180); };
     $('#libev', r).onchange = e => { L.everywhere = e.target.checked; refreshGrid(); };
     $('#libadd', r).onclick = () => addDialog();
+    $('#libexport', r).onclick = () => download('');
+    $('#libimport', r).onclick = () => $('#libfile', r).click();
+    $('#libfile', r).onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importLibrary(f); };
     $('#libselbtn', r).onclick = () => { L.selMode = !L.selMode; if (!L.selMode) L.sel.clear(); renderChrome(); };
     $('#newfolder', r).onclick = () => folderDialog(null, typeof L.folder === 'number' ? L.folder : null);
     $('#libreseed', r).onclick = async () => { try { const d = await api('/api/library/reseed', { method: 'POST' }); toast(d.missing.length ? `Seeding ${d.missing.length} component(s)…` : 'The starter set is complete', false); setTimeout(refreshGrid, 4000); } catch (e) { toast(e.message); } };
@@ -157,7 +162,7 @@ function renderBulk() {
   const del = L.folder === 'deleted';
   bar.innerHTML = `<b>${n} selected</b><button data-bulk="all">Select all (${L.items.length})</button>` + (n ? (del
     ? `<button data-bulk="restore">Restore ${n}</button><button class="danger" data-bulk="purge">Delete ${n} permanently</button>`
-    : `<button data-bulk="move">Move ${n} to…</button><button class="danger" data-bulk="delete">Delete ${n}</button>`) + '<button data-bulk="clear">Clear</button>' : '<span class="mute">Click components to select them, or drag them onto a folder.</span>');
+    : `<button data-bulk="move">Move ${n} to…</button><button data-bulk="export">Export ${n}</button><button class="danger" data-bulk="delete">Delete ${n}</button>`) + '<button data-bulk="clear">Clear</button>' : '<span class="mute">Click components to select them, or drag them onto a folder.</span>');
 }
 
 function renderTree() {
@@ -175,6 +180,29 @@ function selectFolder(key) {
   L.folder = key === 'all' ? null : key === 'none' || key === 'deleted' ? key : +key;
   if (typeof L.folder === 'number') for (let f = folderById(L.folder); f && f.parent_id != null; f = folderById(f.parent_id)) collapsed.delete(f.parent_id);
   L.sel.clear(); L.selMode = false; refreshGrid();
+}
+
+// export / import as a .cladlib file (contract 51). The browser streams the download to disk itself.
+function download(query) {
+  const a = document.createElement('a'); a.href = '/api/library/export' + query; a.download = ''; document.body.appendChild(a); a.click(); a.remove();
+}
+// all of them selected: the plain address, so a large selection does not become a very long one
+function exportItems(slugs) { download(slugs.length === L.counts?.all ? '' : `?items=${slugs.map(encodeURIComponent).join(',')}`); }
+let importing = false;
+async function importLibrary(file) {
+  if (importing) return;
+  importing = true; busy(`Uploading ${file.name}… 0%`);
+  try {
+    const d = await window.CladApp.xhrPost('/api/library/import', file, (pct, _l, _t, done) => busy(done ? `Importing ${file.name}…` : `Uploading ${file.name}… ${pct}%`));
+    toast(`Imported ${d.imported}, updated ${d.updated}, skipped ${d.skipped}`, false);
+  } catch (e) { if (e.status === 401) window.CladAccount?.onUnauth(); toast('Import failed: ' + e.message); }
+  finally { importing = false; busy(false); }
+  if (active && root.dataset.view === 'grid') await refreshGrid();
+}
+// files dropped on a library page (app.js owns the page-wide drop)
+function dropFiles(files) {
+  const f = [...files].find(x => /\.cladlib$/i.test(x.name));
+  if (f) importLibrary(f); else toast('Only .cladlib files can be imported here');
 }
 
 // small popup menu next to a button
@@ -199,7 +227,7 @@ async function runAction(fn, okMsg) {
   await refreshGrid();
 }
 function folderMenu(btn, f) {
-  popMenu(btn, [{ label: 'New subfolder…', fn: () => folderDialog(null, f.id) },
+  popMenu(btn, [{ label: 'New subfolder…', fn: () => folderDialog(null, f.id) }, { label: 'Export folder', fn: () => download(`?folder=${f.id}`) },
     ...(f.can_edit ? [{ label: 'Rename…', fn: () => folderDialog(f) }, { sep: true }, { label: 'Delete folder…', danger: true, fn: () => deleteFolderDialog(f) }] : [])]);
 }
 function cardMenu(btn, it) {
@@ -330,7 +358,7 @@ function bindGrid() {
   $('#libbulk', root).addEventListener('click', e => {
     const b = e.target.closest('[data-bulk]'); if (!b) return; const slugs = [...L.sel];
     ({ all: () => { L.items.forEach(i => L.sel.add(i.slug)); renderChrome(); }, clear: () => { L.sel.clear(); renderChrome(); },
-       move: () => moveDialog(slugs), delete: () => deleteItems(slugs), restore: () => restore(slugs), purge: () => purge(slugs) })[b.dataset.bulk]();
+       move: () => moveDialog(slugs), export: () => exportItems(slugs), delete: () => deleteItems(slugs), restore: () => restore(slugs), purge: () => purge(slugs) })[b.dataset.bulk]();
   });
   $('.libcrumbs', root).addEventListener('click', e => { const a = e.target.closest('[data-crumb]'); if (a) { e.preventDefault(); selectFolder(a.dataset.crumb); } });
 }
@@ -680,5 +708,5 @@ async function saveToLibraryDialog(part, project) {
   };
 }
 
-window.CladLibrary = { handleRoute, partExtras };
+window.CladLibrary = { handleRoute, partExtras, dropFiles, get active() { return active; } };
 if (/^#\/?library/.test(location.hash)) setTimeout(() => dispatchEvent(new HashChangeEvent('hashchange')), 0);

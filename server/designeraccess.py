@@ -39,7 +39,7 @@ ALLOW = [
     # component library: read only
     ("GET", r"/api/library"),
     ("GET", r"/api/library/folders"),
-    ("GET", rf"/api/library/{_S}(/(summary|mesh|thumbnail|step))?"),
+    ("GET", rf"/api/library/(?!export$){_S}(/(summary|mesh|thumbnail|step))?"),      # export (contract 51) is not for it
     ("POST", rf"/api/library/{_S}/measure"),
     # a project: chat, comments, activity
     ("GET", _P),

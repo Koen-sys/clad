@@ -1774,7 +1774,7 @@ let dragDepth = 0;
 const hasFiles = ev => [...(ev.dataTransfer?.types || [])].includes('Files');
 function showDrop(on) {
   $('#dropov').hidden = !on;
-  if (on) $('#dropov div').textContent = onHome() ? 'Drop STEP or project file' : `Drop STEP to add to ${S.project?.name || 'this project'}`;
+  if (on) $('#dropov div').textContent = window.CladLibrary?.active ? 'Drop library file' : onHome() ? 'Drop STEP or project file' : `Drop STEP to add to ${S.project?.name || 'this project'}`;
 }
 // The page-wide STEP overlay. Elements with their own drop handling (dialogs and their drop boxes, the comment
 // composer, the edit tray, the chat box) get no overlay, and the overlay is always removed when a drag ends,
@@ -1789,7 +1789,9 @@ addEventListener('dragover', ev => { if (!hasFiles(ev)) return; ev.preventDefaul
 addEventListener('dragleave', ev => { if (!hasFiles(ev)) return; dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) endDrag(); });
 addEventListener('drop', endDrag, true);          // capture phase: runs even if a drop box calls stopPropagation
 addEventListener('dragend', endDrag, true);
-addEventListener('drop', ev => { if (!hasFiles(ev)) return; ev.preventDefault(); if (document.querySelector('.dlg')) return; importFiles(ev.dataTransfer.files); });
+addEventListener('drop', ev => { if (!hasFiles(ev)) return; ev.preventDefault(); if (document.querySelector('.dlg')) return;
+  if (window.CladLibrary?.active) return window.CladLibrary.dropFiles(ev.dataTransfer.files);
+  importFiles(ev.dataTransfer.files); });
 for (const [btn, inp] of [['#importbtn', '#importfile'], ['#importplate', '#importfile2']]) {
   $(btn).onclick = () => $(inp).click();
   $(inp).onchange = e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) importFiles(f); };
