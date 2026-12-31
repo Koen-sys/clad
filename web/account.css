@@ -35,6 +35,7 @@
 .acct-servers button[aria-current]{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 14%,transparent);cursor:default}
 .acct-servers small{display:block;color:var(--mute);font-weight:400}
 .acct-servers svg{width:18px;height:18px;flex:none;color:var(--acc)}
+#s-update{margin-bottom:16px}
 #s-manage{color:var(--mute);font-size:13px}
 .acct-col{display:flex;flex-direction:column;gap:8px}.acct-col input,.acct-col textarea{padding:7px 9px}
 .acct-status{font-size:13px;margin-bottom:8px;padding:6px 8px;border-radius:6px;background:var(--bg)}

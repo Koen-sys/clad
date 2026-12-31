@@ -4,7 +4,6 @@ use std::fs::{self, File};
 use std::path::Path;
 use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
-#[cfg(target_os = "linux")]
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -47,6 +46,8 @@ pub enum Ask {
     No,
     /// the user asked for the chooser
     Switch,
+    /// after an update from Settings: the window is there already and comes by itself
+    Resume,
 }
 
 /// An earlier app kept its one address in the connect page's storage, in the web profile: only a window of that profile can
@@ -70,7 +71,8 @@ pub fn first_view(browser: &Browser, base: &Path, ask: Ask) -> Result<View, Stri
 
 /// The app's window.
 pub struct Window {
-    child: Child,
+    /// None: the launcher before this one started it
+    child: Option<Child>,
     profile: std::path::PathBuf,
     /// it has only shown our own page so far: the page no longer asking means it is closed
     pub fresh: bool,
@@ -80,6 +82,15 @@ pub struct Window {
 
 impl Window {
     pub fn of(browser: &Browser, child: Child, fresh: bool) -> Result<Window, String> {
+        Window::new(browser, Some(child), fresh)
+    }
+
+    /// The window that is open already; it has yet to show our page.
+    pub fn adopt(browser: &Browser) -> Result<Window, String> {
+        Window::new(browser, None, true)
+    }
+
+    fn new(browser: &Browser, child: Option<Child>, fresh: bool) -> Result<Window, String> {
         Ok(Window {
             child,
             profile: browser.dir()?.join(prefs::WEB),
@@ -95,7 +106,7 @@ impl Window {
         if STOP.load(Ordering::Relaxed) || (self.fresh && shell.silent()) {
             return true;
         }
-        if matches!(self.child.try_wait(), Ok(None)) {
+        if self.child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None))) {
             return false;
         }
         if self.checked.elapsed() >= Duration::from_millis(500) {
@@ -119,11 +130,13 @@ impl Window {
     /// Ends the app's browser: a window that another start, or a server that is gone, has to replace.
     #[cfg(target_os = "linux")]
     pub fn end(&mut self) {
-        if matches!(self.child.try_wait(), Ok(None)) {
+        if let Some(child) = self.child.as_mut()
+            && matches!(child.try_wait(), Ok(None))
+        {
             // SAFETY: the child is not reaped yet, so its process group is still its own
-            unsafe { libc::kill(-(self.child.id() as libc::pid_t), libc::SIGTERM) };
+            unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGTERM) };
             let start = Instant::now();
-            while matches!(self.child.try_wait(), Ok(None)) && start.elapsed() < Duration::from_secs(3) {
+            while matches!(child.try_wait(), Ok(None)) && start.elapsed() < Duration::from_secs(3) {
                 thread::sleep(STEP);
             }
         }
@@ -136,7 +149,6 @@ impl Window {
 }
 
 /// Lets the page take the last thing it was told.
-#[cfg(target_os = "linux")]
 pub fn settle(shell: &Shell) {
     let start = Instant::now();
     while !shell.delivered() && !STOP.load(Ordering::Relaxed) && start.elapsed() < Duration::from_secs(20) {

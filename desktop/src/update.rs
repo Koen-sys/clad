@@ -21,6 +21,8 @@ pub const ASSET: &str = if cfg!(windows) {
 };
 const MANIFEST: &str = "clad-desktop.manifest";
 const HEADER: &str = "clad-desktop manifest 1";
+/// The version of a newer release, as the last check saw it: the Settings page's Update button.
+pub const NOTE: &str = "update-available";
 const MAX_PROGRAM: u64 = 64 << 20;
 #[cfg(target_os = "linux")]
 const MAX_BUNDLE: u64 = 2 << 30;
@@ -312,21 +314,36 @@ pub struct Offer {
     pub old: Version,
 }
 
-/// Looks only: None if there is nothing newer, updating is off, or anything at all goes wrong.
+/// Looks only: None if there is nothing newer, updating is off, or anything at all goes wrong. Notes what it saw for
+/// known(); after an error the earlier note stays.
 pub fn available() -> Option<Offer> {
     let (source, exe) = (source()?, paths::installed_exe().ok()?);
     let (release, old, newer) = latest(&source, &agent(), &exe).ok()?;
-    newer.then_some(Offer {
+    let note = paths::base().ok()?.join(NOTE);
+    if !newer {
+        let _ = fs::remove_file(note);
+        return None;
+    }
+    let _ = fs::write(note, release.version.to_string());
+    Some(Offer {
         new: release.version,
         old,
     })
 }
 
-/// The user said Update.
-pub fn install() -> Result<(), String> {
+/// The newer release the last check saw, if this program is older than it. Reads only the note.
+pub fn known() -> Option<Version> {
+    source()?;
+    let noted = fs::read_to_string(paths::base().ok()?.join(NOTE)).ok()?;
+    let noted = Version::parse(noted.trim()).ok()?;
+    (noted > Version::parse(&version::own()).ok()?).then_some(noted)
+}
+
+/// The user said Update. Returns the version that is installed now.
+pub fn install() -> Result<Version, String> {
     let source = source().ok_or(OFF)?;
     match update(&source, &paths::base()?, &paths::installed_exe()?)? {
-        Done::Updated(_) | Done::UpToDate(_) => Ok(()),
+        Done::Updated(v) | Done::UpToDate(v) => Ok(v),
         Done::Busy => Err("another update is running".into()),
     }
 }

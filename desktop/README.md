@@ -91,6 +91,12 @@ When you start the app and there is a newer release, a small window says that a 
 **Later**. Nothing is downloaded or installed unless you press Update. It is used after you close Clad and open it again. After
 Later (or closing the window) it asks again at the first start at least a day later.
 
+**Settings** in the Clad window has an **Update to 1.x.y** button while the app knows of a newer release (also after Later).
+It installs the same way and starts the new program in the same window, on the same server (if that cannot be done: "Restart
+Clad to finish."). The app hands the version to the page with the server list, so a release found just now shows from the
+next server switch or start on. It needs a Clad server new enough to show the button. A server's page can send the window to
+the button's address by itself; all that can do is install the signed release.
+
 The app looks for a release at most once an hour, after the Clad window is started, and says nothing when you are offline. An
 update is only installed if its signed description, size and hash are right and the new program runs; the previous program is
 kept next to it (`.old`). `clad-desktop --check-update` in a terminal checks and installs at once, without asking.

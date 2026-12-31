@@ -85,8 +85,13 @@ async function post(what, values) {
 
 // Clad's Settings page sent the window here: "?to=<a saved server, or local>" goes there, "?to=" shows the list. (The query
 // leaves the address first: a reload must not switch again.)
+// Its Update button sends it with "?update=<that server>": the launcher installs, and comes back there.
 async function arrive() {
-  if (query.has('to')) {
+  if (query.has('update')) {
+    const url = query.get('update');
+    history.replaceState(null, '', location.pathname);
+    await post('update', { url });
+  } else if (query.has('to')) {
     const url = query.get('to');
     history.replaceState(null, '', location.pathname);
     await post('to', url ? { url } : {});

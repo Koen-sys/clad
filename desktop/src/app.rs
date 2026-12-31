@@ -1,15 +1,18 @@
 //! The launcher: one per user, running while the app's window is open. The window moves between servers in place: Clad's
 //! Settings page sends it to the launcher's page (shell.rs), which sends it on once the server is there. This PC's server
 //! (local.rs) runs only while the window is on it, or on the list opened from it.
+//! Settings' Update button comes here too: after installing, the updated program takes over as the launcher of the same
+//! window (`--resume`).
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpStream};
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::Ordering;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::browser::{self, Browser};
 use crate::chooser::{self, Ask, Mode, STEP, Window};
@@ -17,7 +20,7 @@ use crate::chooser::{self, Ask, Mode, STEP, Window};
 use crate::local::{self, runtime, server};
 use crate::servers::{self, Server, Servers};
 use crate::shell::{self, Choice, Shell, View};
-use crate::{paths, popup};
+use crate::{paths, popup, update, version};
 
 /// Held while the launcher runs. (The name is from when only local mode stayed.)
 pub const LOCK: &str = "local.lock";
@@ -84,7 +87,7 @@ fn marked(url: &str, door: Option<&str>) -> String {
     let list = browser::handover(servers::LOCAL, door)
         .map(|l| format!("&{l}"))
         .unwrap_or_default();
-    format!("{url}#appv={}{list}", crate::version::own())
+    format!("{url}#appv={}{list}", version::own())
 }
 
 /// Opens the window and stays as long as it does. `installed`: this is the installed program, so it also looks for updates.
@@ -103,6 +106,11 @@ pub fn run(browser: &Browser, ask: Ask, installed: bool) -> Result<(), String> {
         let result = Session::run(browser, &base, ask, Box::new(at_start));
         // (the next start is a launcher of its own, also while an update window is still open)
         drop(lock);
+        let result = result.map(|updated| {
+            if let Some((shell, to)) = updated {
+                restart(&base, &shell, &to);
+            }
+        });
         if chooser::STOP.load(Ordering::Relaxed) {
             std::process::exit(0); // the server is stopped; an update window must not hold this up
         }
@@ -120,8 +128,38 @@ fn last_server(base: &Path) -> Option<Server> {
     last.filter(|_| !shell::LOCAL || chooser::mode() == Some(Mode::Web))
 }
 
+/// Starts the updated program as the launcher and sends the window on to its page, which goes to `to`. Call without the
+/// launcher's lock. If that cannot be done, the window says so until it is closed.
+fn restart(base: &Path, shell: &Shell, to: &str) {
+    let started = paths::installed_exe().ok().and_then(|exe| {
+        let mut command = Command::new(exe);
+        command.arg("--resume").stdin(Stdio::null());
+        command.stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok()
+    });
+    if let Some(mut child) = started {
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(20) {
+            if let Some(page) = running_page(base) {
+                shell.show(View::Go(format!("{page}?to={to}")));
+                return chooser::settle(shell);
+            }
+            if !matches!(child.try_wait(), Ok(None)) {
+                break;
+            }
+            thread::sleep(STEP);
+        }
+    }
+    shell.show(View::error("Restart Clad to finish.", ""));
+    while !shell.silent() && !chooser::STOP.load(Ordering::Relaxed) {
+        thread::sleep(STEP);
+    }
+}
+
 /// A launcher runs already: one more window of what was used last, or, when the chooser was asked for, that one shows it.
 fn again(browser: &Browser, base: &Path, ask: Ask, installed: bool) -> Result<(), String> {
+    if ask == Ask::Resume {
+        return Ok(()); // the window goes to that one
+    }
     if ask == Ask::Switch {
         // (one that is just starting or ending does not answer: nothing to do)
         ask_running(base, None);
@@ -161,6 +199,8 @@ struct Session<'a> {
     window: Window,
     /// looks for an update, once
     at_start: Box<dyn FnMut() + 'a>,
+    /// where "Back" goes, after an update that failed
+    back: Option<String>,
     #[cfg(target_os = "linux")]
     server: Option<server::Server>,
     /// read at the start: an update replaces the program file while this one runs
@@ -169,9 +209,15 @@ struct Session<'a> {
 }
 
 impl<'a> Session<'a> {
-    fn run(browser: &'a Browser, base: &'a Path, ask: Ask, mut at_start: Box<dyn FnMut() + 'a>) -> Result<(), String> {
+    /// Ok(Some): an update was installed; the new program is to go on there, with this page still up.
+    fn run(
+        browser: &'a Browser,
+        base: &'a Path,
+        ask: Ask,
+        mut at_start: Box<dyn FnMut() + 'a>,
+    ) -> Result<Option<(Shell, String)>, String> {
         #[cfg(target_os = "linux")]
-        let own = semver::Version::parse(&crate::version::own()).map_err(|e| e.to_string())?;
+        let own = semver::Version::parse(&version::own()).map_err(|e| e.to_string())?;
         // a window without a launcher (an earlier app's) makes way for the chooser
         #[cfg(target_os = "linux")]
         if ask == Ask::Switch {
@@ -183,7 +229,7 @@ impl<'a> Session<'a> {
         } else {
             None
         };
-        let view = if local || server.is_some() {
+        let view = if local || server.is_some() || ask == Ask::Resume {
             View::wait("Starting Clad")
         } else {
             chooser::first_view(browser, base, ask)?
@@ -200,6 +246,7 @@ impl<'a> Session<'a> {
                 at_start();
                 Window::of(browser, child, false)?
             }
+            None if ask == Ask::Resume => Window::adopt(browser)?,
             None => own_page(browser, base, &shell)?,
         };
         let mut session = Session {
@@ -208,6 +255,7 @@ impl<'a> Session<'a> {
             shell,
             window,
             at_start,
+            back: None,
             #[cfg(target_os = "linux")]
             server: None,
             #[cfg(target_os = "linux")]
@@ -216,11 +264,13 @@ impl<'a> Session<'a> {
         if local {
             session.open_local();
         }
-        session.watch(ask)
+        let updated = session.watch(ask)?;
+        Ok(updated.map(|to| (session.shell, to)))
     }
 
-    /// Until the window is closed. The server, if one runs, stops when this returns.
-    fn watch(&mut self, mut ask: Ask) -> Result<(), String> {
+    /// Until the window is closed, or an update is installed (Some: where to go on). The server, if one runs, stops when
+    /// this returns.
+    fn watch(&mut self, mut ask: Ask) -> Result<Option<String>, String> {
         loop {
             // another start of the app: it cannot send the window anywhere, so that one is replaced
             if let Some(to) = self.shell.take_switch() {
@@ -232,8 +282,19 @@ impl<'a> Session<'a> {
                 self.replace_window(to)?;
                 continue;
             }
-            match self.shell.take_choice(STEP * 2) {
-                Some(Choice::Local | Choice::Retry) => self.open_local(),
+            let choice = self.shell.take_choice(STEP * 2);
+            let back = if choice.is_some() { self.back.take() } else { None };
+            match choice {
+                Some(Choice::Local) => self.open_local(),
+                Some(Choice::Retry) => match back {
+                    Some(to) => self.go_back(&to),
+                    None => self.open_local(),
+                },
+                Some(Choice::Update(to)) => {
+                    if let Some(to) = self.update(to) {
+                        return Ok(Some(to));
+                    }
+                }
                 Some(Choice::Server(url)) => self.open_server(&url),
                 Some(Choice::Chooser) => self.shell.show(View::Choose(String::new())),
                 Some(Choice::Migrated) => {
@@ -254,7 +315,7 @@ impl<'a> Session<'a> {
                 self.window = own_page(self.browser, self.base, &self.shell)?;
             }
             if self.window.closed(&self.shell) {
-                return Ok(());
+                return Ok(None);
             }
         }
     }
@@ -302,6 +363,55 @@ impl<'a> Session<'a> {
         match gone {
             Ok(to) => self.go(to),
             Err(e) => self.shell.show(View::Choose(e)),
+        }
+    }
+
+    fn go_back(&mut self, to: &str) {
+        if to == servers::LOCAL {
+            self.open_local();
+        } else {
+            self.open_server(to);
+        }
+    }
+
+    /// Settings' Update button, pressed on `from`: installs like the update window does. Some: restart, and go on there.
+    fn update(&mut self, from: String) -> Option<String> {
+        let here = from == servers::LOCAL && shell::LOCAL;
+        if !here && Servers::load(self.base).and_then(|s| s.get(&from).cloned()).is_none() {
+            self.shell.show(View::Choose(String::new()));
+            return None;
+        }
+        // nothing to install (any page with the address could send the window here): straight back
+        if update::known().is_none() {
+            self.go_back(&from);
+            return None;
+        }
+        self.shell.show(View::wait("Updating…"));
+        let mut closed = false;
+        let (window, shell) = (&mut self.window, &self.shell);
+        // (an install is never cut off, also when the window is closed meanwhile)
+        let installed = thread::scope(|scope| {
+            let install = scope.spawn(update::install);
+            while !install.is_finished() {
+                closed = closed || window.closed(shell);
+                thread::sleep(STEP);
+            }
+            install.join().unwrap_or_else(|_| Err("it stopped".into()))
+        });
+        match installed {
+            Ok(_) if closed => None,
+            Ok(v) if v.to_string() != version::own() => Some(from),
+            Ok(_) => {
+                // the release is gone again
+                let _ = fs::remove_file(self.base.join(update::NOTE));
+                self.go_back(&from);
+                None
+            }
+            Err(e) => {
+                self.shell.show(View::error(&format!("Update failed: {e}."), "Back"));
+                self.back = Some(from);
+                None
+            }
         }
     }
 

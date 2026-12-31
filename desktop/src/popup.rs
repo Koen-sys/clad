@@ -10,6 +10,8 @@ use crate::{http, paths, update};
 
 const PAGE: &str = include_str!("../update.html");
 const ICON: &[u8] = include_bytes!("../clad.png");
+/// when the last check was made that was not to ask
+pub const LOOKED: &str = "last-look";
 const HOUR: u64 = 60 * 60;
 pub(crate) const DAY: u64 = 24 * HOUR;
 /// the longest a request for the state is held before it is answered with no news
@@ -31,7 +33,8 @@ pub(crate) fn within(file: &std::path::Path, span: u64) -> bool {
     (last..last.saturating_add(span)).contains(&now())
 }
 
-/// Call after the browser is started. Looks for a newer release at most once an hour and asks about it at most once a day.
+/// Call after the browser is started. Looks for a newer release at most once an hour (also for Settings' Update button)
+/// and asks about it at most once a day.
 /// Silent whatever happens: offline, a bad release or a browser that does not open the window never get in the way.
 pub fn at_start(browser: &Browser) {
     let Ok(base) = paths::base() else { return };
@@ -46,10 +49,19 @@ pub fn at_start(browser: &Browser) {
         return;
     }
     let (checked, asked) = (base.join("last-check"), base.join("later"));
-    if within(&asked, DAY) || within(&checked, HOUR) || fs::write(&checked, now().to_string()).is_err() {
+    // while Later holds, the looks (for the button) are noted apart: they do not put off the next question
+    let later = within(&asked, DAY);
+    let looked = base.join(LOOKED);
+    if within(&checked, HOUR) || (later && within(&looked, HOUR)) {
+        return;
+    }
+    if fs::write(if later { &looked } else { &checked }, now().to_string()).is_err() {
         return;
     }
     let Some(offer) = update::available() else { return };
+    if later {
+        return;
+    }
     let _ = serve(browser, &offer, &asked);
 }
 
@@ -127,7 +139,7 @@ fn serve(browser: &Browser, offer: &update::Offer, asked: &std::path::Path) -> O
         if s.name == "working" && !working {
             let popup = popup.clone();
             install = Some(std::thread::spawn(move || match update::install() {
-                Ok(()) => popup.set("done", String::new()),
+                Ok(_) => popup.set("done", String::new()),
                 Err(e) => popup.set("error", format!("Update failed: {e}.")),
             }));
             continue;
