@@ -173,7 +173,12 @@ function connect(text) {
 
 $('form').addEventListener('submit', e => { e.preventDefault(); connect(field.value); });
 $('retry').addEventListener('click', () => connect(last));
-$('servers').addEventListener('click', () => { location.href = 'clad-desktop://switch-server'; });
+// the launcher's page shows its list in this window; an app without one is asked by its link
+function door() {
+  try { const d = JSON.parse(picked().get('servers')).door; return /^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{32}\/$/.test(d) ? d : ''; }
+  catch { return ''; }
+}
+$('servers').addEventListener('click', () => { location.href = door() ? door() + '?to=' : 'clad-desktop://switch-server'; });
 $('cancel').addEventListener('click', () => { idle(false); show('Cancelled.'); field.focus(); });
 addEventListener('keydown', e => { if (e.key === 'Escape' && stop) $('cancel').click(); });
 

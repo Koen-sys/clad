@@ -23,6 +23,8 @@ const STOP: Duration = Duration::from_secs(12);
 pub struct Server {
     child: Child,
     pub login_url: String,
+    /// without the one-time login
+    pub url: String,
     ready: PathBuf,
     stopped: bool,
 }
@@ -123,12 +125,14 @@ impl Server {
         let mut server = Server {
             child: command.spawn().map_err(io)?,
             login_url: String::new(),
+            url: String::new(),
             ready: ready.clone(),
             stopped: false,
         };
         let started = Instant::now();
         loop {
-            if let Some((_, url)) = read_ready(&ready) {
+            if let Some((port, url)) = read_ready(&ready) {
+                server.url = format!("http://127.0.0.1:{port}/");
                 server.login_url = url;
                 return Ok(server);
             }

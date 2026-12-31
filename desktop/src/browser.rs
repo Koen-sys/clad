@@ -69,7 +69,8 @@ impl Browser {
     }
 
     /// Writes the connect page (so that an update brings its new page) and starts the browser on it, for `server`.
-    pub fn open_server(&self, server: &Server) -> Result<(), String> {
+    /// `door`: the launcher's page, for the Settings page's list.
+    pub fn open_server(&self, server: &Server, door: Option<&str>) -> Result<std::process::Child, String> {
         let dir = self.dir()?;
         std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
         let url = format!(
@@ -77,32 +78,26 @@ impl Browser {
             file_url(&write_page(&dir)?),
             encode(&server.url),
             encode(server.title()),
-            handover(&server.url)?
+            handover(&server.url, door)?
         );
-        let system = self.system_frame();
-        crate::prefs::apply(&dir.join(crate::prefs::WEB), system);
-        self.show(&url, crate::prefs::WEB, system, &["--start-maximized"])
-            .map(drop)
+        self.window(&url)
     }
 
-    /// A window of local mode, with a profile of its own, so that the caller can tell when it is closed. It starts on the
-    /// connect page, which goes on to `go` (on 127.0.0.1): so the window has the same name as every other window of the app.
-    pub fn open_local(&self, go: &str) -> Result<std::process::Child, String> {
+    /// A window on the launcher's own page `go` (on 127.0.0.1). It starts on the connect page, which goes on there: so it
+    /// has the same name as every other window of the app.
+    pub fn open_go(&self, go: &str) -> Result<std::process::Child, String> {
         let dir = self.dir()?;
         std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
         let url = format!("{}#go={go}", file_url(&write_page(&dir)?));
-        let system = self.system_frame();
-        crate::prefs::apply_local(&dir.join(crate::prefs::LOCAL), system);
-        self.show(&url, crate::prefs::LOCAL, system, &["--start-maximized"])
+        self.window(&url)
     }
 
-    /// The chooser in the web profile, so that the connect page can hand it the address an earlier app saved there.
-    pub fn open_migrating(&self, chooser: &str) -> Result<std::process::Child, String> {
-        let dir = self.dir()?;
-        let url = format!("{}#go={chooser}?migrate", file_url(&write_page(&dir)?));
+    /// The app's window. There is one profile for every server and the launcher's pages, so that a window can go from one to
+    /// another.
+    fn window(&self, url: &str) -> Result<std::process::Child, String> {
         let system = self.system_frame();
-        crate::prefs::apply(&dir.join(crate::prefs::WEB), system);
-        self.show(&url, crate::prefs::WEB, system, &["--start-maximized"])
+        crate::prefs::apply(&self.dir()?.join(crate::prefs::WEB), system);
+        self.show(url, crate::prefs::WEB, system, &["--start-maximized"])
     }
 
     /// Opens the small update window. It has a profile of its own, made new each time: a running browser applies its own
@@ -216,10 +211,22 @@ impl Browser {
 }
 
 /// What an address's fragment carries for the Settings page (web/appmark.js): the list, and which entry this window is.
-pub fn handover(on: &str) -> Result<String, String> {
+pub fn handover(on: &str, door: Option<&str>) -> Result<String, String> {
     Ok(format!(
         "servers={}",
-        encode(&crate::servers::handover(&paths::base()?, on))
+        encode(&crate::servers::handover(&paths::base()?, on, door))
+    ))
+}
+
+/// Where the window goes for a saved server, as the connect page does it: the app's marks in the query (for Clad's pages,
+/// web/appmark.js), the list in the fragment, which is not sent to the server.
+pub fn server_url(server: &Server, door: &str) -> Result<String, String> {
+    Ok(format!(
+        "{}/?app=1&appv={}&appname={}#{}",
+        server.url,
+        crate::version::own(),
+        encode(server.title()),
+        handover(&server.url, Some(door))?
     ))
 }
 

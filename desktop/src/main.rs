@@ -8,6 +8,7 @@
 #[cfg(all(feature = "test-server", not(debug_assertions)))]
 compile_error!("the test-server feature must never be part of a release build");
 
+mod app;
 mod browser;
 mod chooser;
 mod http;
@@ -24,13 +25,14 @@ mod update;
 mod version;
 
 use chooser::{Ask, Mode};
-use servers::{Server, Servers};
+use servers::Servers;
 
 const USAGE: &str =
     "usage: clad-desktop [--change-address | --switch-server | --install | --uninstall | --check-update | --version]";
 
-/// The links the app answers to, both from the Settings page: the chooser, and one entry of its list. Anything on any web
-/// page could try the scheme, so nothing else does anything.
+/// The links the app answers to, from Clad's pages that cannot send their window to the launcher's page (an earlier server
+/// version) and the connect page: the chooser, and one entry of the list. Anything on any web page could try the scheme, so
+/// nothing else does anything.
 const SWITCH_URL: &str = "clad-desktop://switch-server";
 const OPEN_URL: &str = "clad-desktop://open?server=";
 /// The scheme of these, as it is registered and allowed.
@@ -38,8 +40,8 @@ pub const SCHEME: &str = "clad-desktop";
 
 enum Link {
     Chooser,
-    Local,
-    Server(Server),
+    /// servers::LOCAL, or a saved server's origin
+    Open(String),
 }
 
 /// None for everything else, also for a server that is not in the saved list.
@@ -49,47 +51,31 @@ fn link(url: &str) -> Option<Link> {
     }
     let server = shell::decode(url.strip_prefix(OPEN_URL)?);
     if server == servers::LOCAL {
-        return shell::LOCAL.then_some(Link::Local);
+        return shell::LOCAL.then_some(Link::Open(server));
     }
     let list = Servers::load(&paths::base().ok()?)?;
-    list.get(&server).cloned().map(Link::Server)
+    list.get(&server).map(|_| Link::Open(server))
 }
 
 /// Goes where a link says.
 fn follow(link: Link) -> Result<(), String> {
-    let target = match link {
-        Link::Chooser => return open(Ask::Switch),
-        Link::Local => None,
-        Link::Server(server) => Some(server),
+    let Link::Open(target) = link else {
+        return open(Ask::Switch);
     };
     let base = paths::base()?;
-    // a local server runs: its own launcher stops it and opens the server
-    #[cfg(target_os = "linux")]
-    if let Some(server) = &target
-        && local::switch_running(&base, Some(&server.url))
-    {
+    // a launcher runs: it does it
+    if app::switch_running(&base, Some(&target)) {
         return Ok(());
     }
-    // two clicks open one window
-    let Some(one) = chooser::hold_switch(&base)? else {
-        return Ok(());
-    };
-    let browser = install::browser()?;
-    // the window of another computer's Clad makes way (Windows: it stays)
+    // a window without a launcher makes way (Windows: it stays)
     #[cfg(target_os = "linux")]
-    prefs::end(&browser.dir()?.join(prefs::WEB));
-    let Some(server) = target else {
+    prefs::end(&install::browser()?.dir()?.join(prefs::WEB));
+    if target == servers::LOCAL {
         chooser::remember(Mode::Local);
-        drop(one);
-        return open(Ask::No);
-    };
-    chooser::remember_server(&server.url)?;
-    browser.open_server(&server)?;
-    drop(one);
-    if paths::running_installed() {
-        popup::at_start(&browser);
+    } else {
+        chooser::remember_server(&target)?;
     }
-    Ok(())
+    open(Ask::No)
 }
 
 fn main() {
@@ -146,31 +132,5 @@ fn open(ask: Ask) -> Result<(), String> {
     if installed && let Ok(exe) = paths::installed_exe() {
         install::register_scheme(&exe);
     }
-    let base = paths::base()?;
-    // local mode (a Clad of this computer's own) is for Linux on x86_64 only
-    let local = shell::LOCAL && chooser::mode() == Some(Mode::Local);
-    let mut ask = ask;
-    if ask == Ask::No && !local {
-        // the server used last is opened directly; without one, the chooser
-        let last = Servers::load(&base).and_then(|s| s.last().cloned());
-        match last.filter(|_| !shell::LOCAL || chooser::mode() == Some(Mode::Web)) {
-            Some(server) => {
-                chooser::remember_server(&server.url)?;
-                browser.open_server(&server)?;
-                if installed {
-                    popup::at_start(&browser);
-                }
-                return Ok(());
-            }
-            None => ask = Ask::Start,
-        }
-    }
-    #[cfg(target_os = "linux")]
-    if local::SUPPORTED {
-        return local::run(&browser, ask, installed);
-    }
-    if chooser::run(&browser, ask)? && installed {
-        popup::at_start(&browser);
-    }
-    Ok(())
+    app::run(&browser, ask, installed)
 }

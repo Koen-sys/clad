@@ -2,8 +2,8 @@
 
 A Clad window of its own that connects to the computer running Clad (everything is computed there; this computer only
 shows it, with your graphics card), or on Linux runs a Clad of its own. One small program that opens an installed Chromium-based browser in app mode with its
-own profile, then exits. Nothing stays running (only while it asks about an update, or while
-its local Clad runs).
+own profile. It stays running (small, idle) as long as that window is open, so that the window can switch servers; closing
+the window ends it.
 
 You need Chrome, Chromium, Brave, Edge or Vivaldi (Windows: Edge is already there) and a network path to the computer
 that runs Clad (same network, or your own VPN or port forward).
@@ -27,9 +27,11 @@ The first start shows one list: **This PC** (Linux x86_64 only) and your saved s
 opens it directly. **Add server** takes an address (and a name, if you like; else it is called after its host) and saves it
 when Clad answers there. The small buttons next to a server rename and remove it. Up to 20 servers; each keeps its own login.
 
-To switch, open **Settings** in the Clad window and click another entry under "Server"; **Manage** there opens the list itself.
+To switch, open **Settings** in the Clad window and click another entry under "Server": the same window loads it.
+**Manage** there shows the list itself, also in that window.
 From the app, whatever the server's pages show: Linux: right-click the Clad icon (dash or taskbar) > **Switch server** (or
-`clad-desktop --switch-server`); Windows: Start menu > "Clad - change address".
+`clad-desktop --switch-server`); Windows: Start menu > "Clad - change address". The app cannot steer a window from
+outside, so on Linux this one replaces the window (on Windows it opens another).
 
 - **Web** connects to a computer that runs Clad, as described below.
 - **Local** runs Clad on this computer. The first time, the app downloads it from its own release (a few hundred MB, checked
@@ -44,11 +46,14 @@ and for every saved server. Your normal browser is unchanged.
 Windows has no Local mode yet: it connects to a server.
 
 The "Server" list is there when the app is 1.1.2 or newer and the Clad server is new enough to show it: the app hands the
-page its saved names and addresses in the address's fragment (not sent to the server), so only open servers you trust. On
-Windows a picked server opens in another window (close the old one yourself).
+page its saved names and addresses in the address's fragment (not sent to the server), so only open servers you trust.
+With them goes the address of a page the launcher serves to this computer only (127.0.0.1, a random path). Picking an entry
+sends the window there, and the launcher sends it on: it checks that the server answers, or starts Local first. Another
+site can send a window there too, but cannot read anything from it, so it never sees Local's one-time login link.
+A server added while Clad is open may ask before it opens Bambu Studio, until Clad is started again.
 
-The page's links are `clad-desktop://switch-server` and `clad-desktop://open?server=<saved address, or local>`, which the app
-registers for your user (Linux: the hidden `clad-desktop-url.desktop`; Windows: `HKCU\Software\Classes\clad-desktop`). It
+A Clad server with older pages uses links instead, `clad-desktop://switch-server` and
+`clad-desktop://open?server=<saved address, or local>` (these replace the window), which the app registers for your user (Linux: the hidden `clad-desktop-url.desktop`; Windows: `HKCU\Software\Classes\clad-desktop`). It
 answers to nothing else, and to no address that is not in the list.
 
 ## Use (Web)

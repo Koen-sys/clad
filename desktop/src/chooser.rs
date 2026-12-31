@@ -1,20 +1,19 @@
-//! The chooser: one list of This PC (Linux x86_64) and the saved servers, in a window of its own (contract 46). The page is
-//! served by the program (shell.rs), which stays until something is picked or the window is closed.
+//! The chooser: one list of This PC (Linux x86_64) and the saved servers (contract 46), and the app's window as the launcher
+//! (app.rs) sees it.
 use std::fs::{self, File};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(target_os = "linux")]
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::browser::Browser;
-use crate::servers::{self, Server, Servers};
-use crate::shell::{self, Choice, Shell, View};
+use crate::servers::Servers;
+use crate::shell::{self, Shell, View};
 use crate::{paths, prefs};
 
 const MODE: &str = "mode";
-/// Held while a switch's chooser is open: two clicks show one.
-const SWITCHING: &str = "switch.lock";
 pub const STEP: Duration = Duration::from_millis(100);
 
 /// SIGTERM or SIGINT arrived (local mode catches them): stop the server and end.
@@ -45,29 +44,20 @@ pub fn remember(mode: Mode) {
 #[derive(Clone, Copy, PartialEq)]
 pub enum Ask {
     /// open what was used last
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     No,
-    /// nothing to open directly
-    Start,
     /// the user asked for the chooser
     Switch,
 }
 
-pub enum Picked {
-    Local,
-    Server(Server),
-    Closed,
-}
-
 /// An earlier app kept its one address in the connect page's storage, in the web profile: only a window of that profile can
 /// read it. True while that has not been taken over.
-fn must_migrate(browser: &Browser, base: &Path) -> Result<bool, String> {
+pub fn must_migrate(browser: &Browser, base: &Path) -> Result<bool, String> {
     Ok(Servers::load(base).is_none() && browser.dir()?.join(prefs::WEB).join("Default").is_dir())
 }
 
 /// At a start, an earlier app's user goes on to the server without seeing the list.
-fn goes_on(ask: Ask) -> bool {
-    ask == Ask::Start && (!shell::LOCAL || mode() == Some(Mode::Web))
+pub fn goes_on(ask: Ask) -> bool {
+    ask == Ask::No && (!shell::LOCAL || mode() == Some(Mode::Web))
 }
 
 pub fn first_view(browser: &Browser, base: &Path, ask: Ask) -> Result<View, String> {
@@ -78,43 +68,31 @@ pub fn first_view(browser: &Browser, base: &Path, ask: Ask) -> Result<View, Stri
     })
 }
 
-/// A window showing our own page or a local server.
+/// The app's window.
 pub struct Window {
     child: Child,
-    pub profile: PathBuf,
+    profile: std::path::PathBuf,
+    /// it has only shown our own page so far: the page no longer asking means it is closed
+    pub fresh: bool,
     checked: Instant,
     gone_since: Option<Instant>,
 }
 
 impl Window {
-    fn of(child: Child, profile: PathBuf) -> Window {
-        Window {
+    pub fn of(browser: &Browser, child: Child, fresh: bool) -> Result<Window, String> {
+        Ok(Window {
             child,
-            profile,
+            profile: browser.dir()?.join(prefs::WEB),
+            fresh,
             checked: Instant::now(),
             gone_since: None,
-        }
+        })
     }
 
-    pub fn open(browser: &Browser, go: &str) -> Result<Window, String> {
-        let child = browser.open_local(go)?;
-        Ok(Window::of(child, browser.dir()?.join(prefs::LOCAL)))
-    }
-
-    /// The window of the chooser.
-    pub fn chooser(browser: &Browser, base: &Path, shell: &Shell) -> Result<Window, String> {
-        if !must_migrate(browser, base)? {
-            return Window::open(browser, shell.url());
-        }
-        shell.expect_migration();
-        let child = browser.open_migrating(shell.url())?;
-        Ok(Window::of(child, browser.dir()?.join(prefs::WEB)))
-    }
-
-    /// Has the user closed it? While it shows our own page, that page stops asking. Afterwards, the browser ends: the
-    /// process that was started, and no other one has this profile (it may have handed the window to a running one).
+    /// Has the user closed it? The browser that was started has ended, and no other one has this profile (it may have handed
+    /// the window to a running one).
     pub fn closed(&mut self, shell: &Shell) -> bool {
-        if STOP.load(Ordering::Relaxed) || shell.silent() {
+        if STOP.load(Ordering::Relaxed) || (self.fresh && shell.silent()) {
             return true;
         }
         if matches!(self.child.try_wait(), Ok(None)) {
@@ -129,99 +107,42 @@ impl Window {
             }
         }
         // a browser that only hands over may take a moment to be there
-        let grace = if shell.seen() { 1 } else { 10 };
-        self.gone_since
-            .is_some_and(|since| since.elapsed() >= Duration::from_secs(grace))
+        let grace = paths::test_env("CLAD_DESKTOP_TEST_GRACE_MS")
+            .and_then(|v| v.to_str()?.parse().ok())
+            .map_or(
+                Duration::from_secs(if shell.seen() { 1 } else { 10 }),
+                Duration::from_millis,
+            );
+        self.gone_since.is_some_and(|since| since.elapsed() >= grace)
     }
 
-    /// Ends the browser that was started for this window (its profile holds nothing else).
+    /// Ends the app's browser: a window that another start, or a server that is gone, has to replace.
     #[cfg(target_os = "linux")]
     pub fn end(&mut self) {
-        if !matches!(self.child.try_wait(), Ok(None)) {
-            return;
-        }
-        // SAFETY: the child is not reaped yet, so its process group is still its own
-        unsafe { libc::kill(-(self.child.id() as libc::pid_t), libc::SIGTERM) };
-        let start = Instant::now();
-        while matches!(self.child.try_wait(), Ok(None)) && start.elapsed() < Duration::from_secs(3) {
-            thread::sleep(STEP);
-        }
-    }
-}
-
-/// Waits for a button of the page; None: the window was closed.
-pub fn choice(shell: &Shell, window: &mut Window) -> Option<Choice> {
-    loop {
-        if let Some(choice) = shell.take_choice(STEP) {
-            return Some(choice);
-        }
-        if window.closed(shell) {
-            return None;
-        }
-    }
-}
-
-/// Waits until something of the list is picked.
-pub fn choose(shell: &Shell, window: &mut Window, base: &Path, ask: Ask) -> Picked {
-    loop {
-        match choice(shell, window) {
-            None => return Picked::Closed,
-            Some(Choice::Local) => return Picked::Local,
-            Some(Choice::Server(url)) => {
-                if let Some(server) = Servers::load(base).and_then(|s| s.get(&url).cloned()) {
-                    return Picked::Server(server);
-                }
+        if matches!(self.child.try_wait(), Ok(None)) {
+            // SAFETY: the child is not reaped yet, so its process group is still its own
+            unsafe { libc::kill(-(self.child.id() as libc::pid_t), libc::SIGTERM) };
+            let start = Instant::now();
+            while matches!(self.child.try_wait(), Ok(None)) && start.elapsed() < Duration::from_secs(3) {
+                thread::sleep(STEP);
             }
-            Some(Choice::Migrated) => {
-                let last = Servers::load(base).and_then(|s| s.last().cloned());
-                let mut note = String::new();
-                if let Some(server) = last.filter(|_| goes_on(ask)) {
-                    if servers::probe(vec![server.url.clone()]).is_some() {
-                        return Picked::Server(server);
-                    }
-                    note = format!("Can't reach {}.", server.title());
-                }
-                shell.show(View::Choose(note));
-            }
-            Some(Choice::Retry) => {}
         }
+        prefs::end(&self.profile);
     }
+
+    /// (Windows: it stays, and the new one opens next to it.)
+    #[cfg(not(target_os = "linux"))]
+    pub fn end(&mut self) {}
 }
 
 /// Lets the page take the last thing it was told.
+#[cfg(target_os = "linux")]
 pub fn settle(shell: &Shell) {
     let start = Instant::now();
     while !shell.delivered() && !STOP.load(Ordering::Relaxed) && start.elapsed() < Duration::from_secs(20) {
         thread::sleep(STEP);
     }
     thread::sleep(Duration::from_millis(200));
-}
-
-/// The connect page takes the chooser's place. `switching`: a window of the server used before makes way.
-pub fn open_server(
-    browser: &Browser,
-    shell: &Shell,
-    window: &mut Window,
-    server: &Server,
-    switching: bool,
-) -> Result<(), String> {
-    remember_server(&server.url)?;
-    let web = browser.dir()?.join(prefs::WEB);
-    let ours = window.profile == web;
-    // the profile's settings can only be written while its browser is not running (Windows: at a later start)
-    #[cfg(target_os = "linux")]
-    if switching || ours {
-        prefs::end(&web);
-    }
-    #[cfg(not(target_os = "linux"))]
-    let _ = switching;
-    browser.open_server(server)?;
-    shell.show(View::Close);
-    // (on Linux our own page went with that browser)
-    if !(ours && cfg!(target_os = "linux")) {
-        settle(shell);
-    }
-    Ok(())
 }
 
 pub fn remember_server(url: &str) -> Result<(), String> {
@@ -243,29 +164,4 @@ pub fn held(file: &Path) -> Result<Option<File>, String> {
         .open(file)
         .map_err(|e| format!("could not lock: {e}"))?;
     Ok(file.try_lock().is_ok().then_some(file))
-}
-
-pub fn hold_switch(base: &Path) -> Result<Option<File>, String> {
-    held(&base.join(SWITCHING))
-}
-
-/// The chooser where there is no local mode. True: a server was opened.
-pub fn run(browser: &Browser, ask: Ask) -> Result<bool, String> {
-    let base = paths::base()?;
-    let _switching = match ask {
-        Ask::Switch => match hold_switch(&base)? {
-            Some(lock) => Some(lock),
-            None => return Ok(false),
-        },
-        _ => None,
-    };
-    let shell = Shell::start(first_view(browser, &base, ask)?, &base)?;
-    let mut window = Window::chooser(browser, &base, &shell)?;
-    match choose(&shell, &mut window, &base, ask) {
-        Picked::Server(server) => {
-            open_server(browser, &shell, &mut window, &server, ask == Ask::Switch)?;
-            Ok(true)
-        }
-        _ => Ok(false),
-    }
 }

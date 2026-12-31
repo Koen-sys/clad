@@ -9,7 +9,7 @@ use std::io::{ErrorKind, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
-/// The profile of the window on another computer's Clad.
+/// The profile of the app's window.
 pub const WEB: &str = "profile";
 /// The update window's profile, next to "profile".
 pub const POPUP: &str = "popup-profile";
@@ -26,10 +26,7 @@ use crate::{popup, ui};
 /// system's title bar. It is done once (and again when the look changes), so that a choice made later stays.
 #[cfg(unix)]
 const DONE: &str = "gtk-look";
-/// The same for the local mode profile.
-#[cfg(unix)]
-const DONE_LOCAL: &str = "gtk-look-local";
-/// The profile of the chooser and of local mode's window, next to "profile".
+/// Apps before 1.1.2 kept a second profile for the chooser and local mode, next to "profile".
 pub const LOCAL: &str = "local-profile";
 /// Next to it: when the user was last asked to start Clad again.
 #[cfg(unix)]
@@ -48,10 +45,21 @@ pub fn apply(profile: &Path, system_frame: bool) {
             clad.push(server.url);
         }
     }
+    // this computer's own Clad: any port, it changes with every start and is not known before the browser is started
+    let own = "http://127.0.0.1".to_string();
+    if crate::shell::LOCAL && !clad.contains(&own) {
+        clad.push(own);
+    }
+    // (an old second profile goes once nothing runs in it)
+    if let Some(old) = profile.parent().map(|d| d.join(LOCAL)).filter(|old| !in_use(old)) {
+        let _ = fs::remove_dir_all(old);
+    }
     #[cfg(unix)]
     apply_noting(profile, system_frame, DONE, &clad);
     #[cfg(windows)]
     apply_noting(profile, system_frame, "", &clad);
+    // the browser ends with its last window: the launcher stops then, and a local server with it
+    keep_no_background(profile);
 }
 
 /// The addresses of the Clad servers this profile has been to: connect.html goes to `<origin>/?app=1`, and the browser's
@@ -89,13 +97,7 @@ fn visited(profile: &Path) -> Vec<String> {
     found
 }
 
-/// The profile of our own pages and local mode: the same settings, and the browser ends with its last window (the server
-/// stops then).
-pub fn apply_local(profile: &Path, system_frame: bool) {
-    // any port of this computer: it changes with every start, and is not known before the browser is started
-    #[cfg(windows)]
-    const DONE_LOCAL: &str = "";
-    apply_noting(profile, system_frame, DONE_LOCAL, &["http://127.0.0.1".to_string()]);
+fn keep_no_background(profile: &Path) {
     if in_use(profile) {
         return;
     }

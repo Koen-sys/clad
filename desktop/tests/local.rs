@@ -42,7 +42,7 @@ fn setup(name: &str, version: &str) -> Setup {
         format!(
             "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 'Chromium 161.0'; exit; }}\n\
              printf '%s\\n' \"$*\" >> \"{root}/starts.log\"\n\
-             case \"$*\" in *local-profile*) while [ -e \"{root}/window\" ]; do /bin/sleep 0.05; done;; esac\n"
+             case \"$*\" in */profile\\ *) while [ -e \"{root}/window\" ]; do /bin/sleep 0.05; done;; esac\n"
         ),
     )
     .unwrap();
@@ -171,7 +171,7 @@ impl App {
     /// The page the next window shows.
     fn page(&mut self, user: &User) -> Page {
         let line = self.browser(user);
-        assert!(line.contains("/local-profile "), "{line}");
+        assert!(line.contains("/profile "), "{line}");
         self.page_of(&line, user)
     }
 
@@ -299,14 +299,14 @@ fn local_is_chosen_downloaded_started_and_stopped_with_the_window() {
     assert_eq!(served.trim(), want);
     assert_eq!(s.data().metadata().unwrap().permissions().mode() & 0o777, 0o700);
     // the window's profile: Bambu Studio and the app's own link open from this computer's server without a question
-    let preferences = read(s.user.base().join("local-profile/Default/Preferences"));
+    let preferences = read(s.user.base().join("profile/Default/Preferences"));
     assert_eq!(
         preferences["protocol_handler"],
         serde_json::json!({"allowed_origin_protocol_pairs": {}, "policy": {"auto_launch_protocols_from_origins":
             [{"protocol": "bambustudio", "allowed_origins": ["http://127.0.0.1"]},
              {"protocol": "clad-desktop", "allowed_origins": ["http://127.0.0.1"]}]}})
     );
-    let state = read(s.user.base().join("local-profile/Local State"));
+    let state = read(s.user.base().join("profile/Local State"));
     assert_eq!(state["background_mode"]["enabled"], false);
     // open for longer than the page was silent: the window is what counts now
     std::thread::sleep(Duration::from_millis(2500));
@@ -343,6 +343,45 @@ fn enc(text: &str) -> String {
     text.replace(':', "%3A").replace('/', "%2F").replace(' ', "%20")
 }
 
+/// Where the page is told to go.
+fn goes(page: &Page) -> String {
+    let state: serde_json::Value = serde_json::from_str(&page.until("go")).unwrap();
+    state["url"].as_str().unwrap().to_string()
+}
+
+/// The window went on to `server` in place.
+fn went(s: &Setup, url: &str, server: &str) {
+    let want = format!("{server}/?app=1&appv=1.2.0&appname=");
+    assert!(url.starts_with(&want), "{url}");
+    let list = handed_over(url);
+    assert_eq!(list["on"], server);
+    assert!(
+        list["door"].as_str().unwrap().starts_with("http://127.0.0.1:"),
+        "{list}"
+    );
+    assert_eq!(saved(s)["last"], server);
+    assert_eq!(std::fs::read_to_string(s.user.base().join("mode")).unwrap(), "web");
+}
+
+/// The launcher's page, as Clad's Settings page gets it with the list.
+fn door(line: &str) -> Page {
+    let url = handed_over(line)["door"].as_str().unwrap().to_string();
+    let (host, path) = url.strip_prefix("http://").unwrap().split_once('/').unwrap();
+    Page {
+        host: host.to_string(),
+        path: format!("/{path}"),
+    }
+}
+
+/// The window arrives there for `server`.
+fn arrive(page: &Page, server: &str) {
+    assert_eq!(page.post(&format!("to?url={}", enc(server))), 204);
+}
+
+fn starts(s: &Setup) -> usize {
+    s.user.starts().lines().count()
+}
+
 /// Adds the fake Clad in the chooser and clicks it.
 fn open_web(s: &Setup, page: &Page) {
     healthy(s);
@@ -367,15 +406,19 @@ fn a_server_of_the_list_is_opened_and_opens_directly_the_next_time() {
     let page = app.page(&s.user);
     page.until("choose");
     open_web(&s, &page);
-    opened(&s, &app.browser(&s.user));
-    page.until("close");
+    went(&s, &goes(&page), &s.server.url);
+    assert_eq!(starts(&s), 1, "the chooser's window goes on: {}", s.user.starts());
+    assert!(app.running(), "the launcher stays with the window");
+    s.close_window();
     app.ends();
-    assert_eq!(std::fs::read_to_string(s.user.base().join("mode")).unwrap(), "web");
-    assert_eq!(saved(&s)["last"], s.server.url.as_str());
+    assert!(!s.user.base().join("local-control").exists());
+    std::fs::write(s.user.root.join("window"), "").unwrap();
     let mut app = s.start(&[]);
     opened(&s, &app.browser(&s.user));
+    s.close_window();
     app.ends();
     // "Switch server" asks again; closing the window changes nothing
+    std::fs::write(s.user.root.join("window"), "").unwrap();
     let mut app = s.start(&["--switch-server"]);
     app.page(&s.user).until("choose");
     s.close_window();
@@ -432,9 +475,14 @@ fn servers_are_added_renamed_and_removed_in_the_chooser() {
     page.until("choose");
     // every saved server may open the app's links without a question, also one that was never visited
     assert_eq!(page.post(&format!("open?url={}", enc(&other))), 204);
-    let line = app.browser(&s.user);
-    assert!(line.contains("connect.html#open=http%3A%2F%2Flocalhost%3A"), "{line}");
-    page.until("close");
+    assert!(goes(&page).starts_with(&format!("{other}/?app=1&")));
+    s.close_window();
+    app.ends();
+    // (the running browser's settings are not rewritten: a server added in the window gets them at the next start)
+    std::fs::write(s.user.root.join("window"), "").unwrap();
+    let mut app = s.start(&[]);
+    app.browser(&s.user);
+    s.close_window();
     app.ends();
     let preferences = read(s.user.base().join("profile/Default/Preferences"));
     let handler = &preferences["protocol_handler"];
@@ -442,12 +490,17 @@ fn servers_are_added_renamed_and_removed_in_the_chooser() {
         .as_array()
         .unwrap()
     {
-        assert_eq!(entry["allowed_origins"], serde_json::json!([url, other]), "{entry}");
+        assert_eq!(
+            entry["allowed_origins"],
+            serde_json::json!([url, other, "http://127.0.0.1"]),
+            "{entry}"
+        );
     }
     for origin in [&url, &other] {
         assert_eq!(handler["allowed_origin_protocol_pairs"][origin]["clad-desktop"], true);
         assert_eq!(handler["allowed_origin_protocol_pairs"][origin]["bambustudio"], true);
     }
+    std::fs::write(s.user.root.join("window"), "").unwrap();
     let mut app = s.start(&["--switch-server"]);
     let page = app.page(&s.user);
     page.until("choose");
@@ -482,12 +535,13 @@ fn the_address_of_an_earlier_app_becomes_the_first_server() {
         page.until("wait");
         assert_eq!(page.post(&format!("migrate?url={}", enc(&s.server.url))), 204);
         if up {
-            opened(&s, &app.browser(&s.user));
+            went(&s, &goes(&page), &s.server.url);
+            assert_eq!(starts(&s), 1);
         } else {
             let state = page.until("choose");
             assert!(state.contains("\"note\":\"Can't reach 127.0.0.1.\""), "{state}");
-            s.close_window();
         }
+        s.close_window();
         app.ends();
         assert_eq!(
             saved(&s),
@@ -505,7 +559,7 @@ fn the_address_of_an_earlier_app_becomes_the_first_server() {
 }
 
 #[test]
-fn this_pc_picked_while_taking_over_the_old_address_gets_its_own_window() {
+fn this_pc_picked_while_taking_over_the_old_address_stays_in_the_window() {
     let s = setup("migrate-local", "1.2.0");
     std::fs::write(s.user.base().join("mode"), "web").unwrap();
     std::fs::create_dir_all(s.user.base().join("profile/Default")).unwrap();
@@ -516,10 +570,9 @@ fn this_pc_picked_while_taking_over_the_old_address_gets_its_own_window() {
     assert_eq!(page.post(&format!("migrate?url={}", enc(&s.server.url))), 204);
     page.until("choose");
     assert_eq!(page.post("local"), 204);
-    // the next window is of the local profile
-    app.page(&s.user).until("go");
+    page.until("go");
     std::thread::sleep(Duration::from_millis(2500));
-    assert!(app.running() && alive(&s.pid()), "the server went with the web window");
+    assert!(app.running() && alive(&s.pid()) && starts(&s) == 1);
     assert_eq!(saved(&s)["servers"][0]["url"], s.server.url.as_str());
     s.close_window();
     app.ends();
@@ -635,11 +688,10 @@ fn a_second_start_opens_a_window_on_the_running_server() {
     let mut second = s.start(&[]);
     let line = second.browser(&s.user);
     assert!(
-        line.contains("connect.html#go=http://127.0.0.1:4567/#appv=1.2.0&servers=%7B")
-            && line.contains("/local-profile "),
+        line.contains("connect.html#go=http://127.0.0.1:4567/#appv=1.2.0&servers=%7B") && line.contains("/profile "),
         "{line}"
     );
-    second.ends();
+    assert!(handed_over(&line)["door"].is_string(), "{line}");
     assert_eq!(s.served().lines().count(), 1, "one server only");
     let out = run(s.user.command(&s.user.installed()).arg("--uninstall"));
     assert!(
@@ -650,6 +702,7 @@ fn a_second_start_opens_a_window_on_the_running_server() {
     assert!(first.running());
     s.close_window();
     first.ends();
+    second.ends();
 }
 
 #[test]
@@ -701,7 +754,7 @@ fn ending_the_launcher_stops_the_server() {
 
 /// The list handed to the Settings page, out of a browser start's address.
 fn handed_over(line: &str) -> serde_json::Value {
-    let url = line.split(' ').next().unwrap();
+    let url = line.split(' ').find(|a| a.contains("servers=")).expect(line);
     let mut rest = url.split("servers=").nth(1).expect(line).bytes();
     let mut bytes = Vec::new();
     while let Some(b) = rest.next() {
@@ -749,56 +802,185 @@ fn an_entry_of_the_list_opens_only_a_saved_server() {
     }
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(s.user.starts(), "");
-    open_url(&s, &entry("http://attic:8801"));
-    assert!(wait_for(|| s.user.starts().lines().count() == 1));
-    let line = s.user.starts();
+    // no launcher runs: this start becomes it
+    let mut app = s.start(&["--open-url", &entry("http://attic:8801")]);
+    let line = app.browser(&s.user);
     assert!(
         line.contains("/profile ") && line.contains("#open=http%3A%2F%2Fattic%3A8801&name=attic&servers="),
         "{line}"
     );
+    let mut list = handed_over(&line);
+    let link = list.as_object_mut().unwrap().remove("door").unwrap();
+    assert!(link.as_str().unwrap().starts_with("http://127.0.0.1:"), "{link}");
     assert_eq!(
-        handed_over(&line),
+        list,
         serde_json::json!({"local": true, "on": "http://attic:8801", "servers":
             [{"name": "Work shop", "url": s.server.url}, {"name": "attic", "url": "http://attic:8801"}]})
     );
     assert_eq!(saved(&s)["last"], "http://attic:8801");
+    s.close_window();
+    app.ends();
 }
 
+/// A link of an earlier server's page, which cannot send its window to the launcher's page: the launcher replaces it.
 #[test]
-fn an_entry_of_the_list_leaves_and_enters_this_pc() {
+fn a_link_to_a_running_launcher_replaces_the_window() {
     let s = setup("entry-local", "1.2.0");
     std::fs::write(s.user.base().join("mode"), "local").unwrap();
     two_saved(&s);
     let mut app = s.start(&[]);
     let line = app.browser(&s.user);
     app.page_of(&line, &s.user).until("go");
-    let go = app.page_of(&line, &s.user).get("state?seen=0").1;
-    assert!(go.contains("gone"), "{go}");
     let pid = s.pid();
-    // straight to the server: the launcher that runs stops its own, once, and asks nothing
     open_url(&s, &entry(&s.server.url));
     let web = app.browser(&s.user);
-    assert!(web.contains("/profile "), "{web}");
     assert_eq!(handed_over(&web)["on"], s.server.url.as_str());
-    app.ends();
-    assert!(!alive(&pid));
+    assert!(wait_for(|| !alive(&pid)));
     assert_eq!(s.served().matches("stopped").count(), 1, "{}", s.served());
     assert_eq!(std::fs::read_to_string(s.user.base().join("mode")).unwrap(), "web");
     assert_eq!(saved(&s)["last"], s.server.url.as_str());
-    // and back: "This PC" from a server's page, whose window makes way
-    let mut window = Command::new("/bin/sh")
-        .args(["-c", "read line", "sh"])
-        .arg(format!("--user-data-dir={}", s.user.base().join("profile").display()))
-        .stdin(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut app = s.start(&["--open-url", &entry("local")]);
+    open_url(&s, &entry("local"));
     app.page(&s.user).until("go");
-    assert!(wait_for_exit(&mut window), "the web window stayed open");
     assert_eq!(std::fs::read_to_string(s.user.base().join("mode")).unwrap(), "local");
     s.close_window();
     app.ends();
     assert_eq!(s.served().matches("serve --data").count(), 2, "{}", s.served());
+}
+
+#[test]
+fn the_window_goes_from_web_to_web_in_place() {
+    let s = setup("inplace-web", "1.2.0");
+    std::fs::write(s.user.base().join("mode"), "web").unwrap();
+    healthy(&s);
+    let port = s.server.url.rsplit(':').next().unwrap();
+    let other = format!("http://localhost:{port}");
+    let text = serde_json::json!({"servers": [{"url": s.server.url}, {"url": other}], "last": s.server.url});
+    std::fs::write(s.user.base().join("servers.json"), text.to_string()).unwrap();
+    let mut app = s.start(&[]);
+    let line = app.browser(&s.user);
+    opened(&s, &line);
+    let page = door(&line);
+    for server in [&other, &s.server.url] {
+        arrive(&page, server);
+        let url = goes(&page);
+        went(&s, &url, server);
+        let list = handed_over(&url);
+        assert_eq!(list["servers"].as_array().unwrap().len(), 2, "{list}");
+        assert!(page.get("state?seen=0").1.contains("\"state\":\"gone\""));
+    }
+    // a server that is not in the list: the list. One that does not answer: the list, saying so
+    arrive(&page, "http://evil.example");
+    assert!(page.until("choose").contains("\"note\":\"\""));
+    s.server.served.lock().unwrap().files.remove("/healthz");
+    arrive(&page, &other);
+    assert!(wait_for(|| page
+        .get("state?seen=0")
+        .1
+        .contains("Can't reach localhost.")));
+    assert_eq!(saved(&s)["last"], s.server.url.as_str());
+    // one window all along, and the launcher stays with it
+    assert_eq!(starts(&s), 1, "{}", s.user.starts());
+    assert!(app.running());
+    s.close_window();
+    app.ends();
+}
+
+#[test]
+fn the_window_goes_to_this_pc_and_away_again_in_place() {
+    let s = setup("inplace-local", "1.2.0");
+    std::fs::write(s.user.base().join("mode"), "web").unwrap();
+    two_saved(&s);
+    healthy(&s);
+    let mut saved_list = saved(&s);
+    saved_list["last"] = s.server.url.clone().into();
+    std::fs::write(s.user.base().join("servers.json"), saved_list.to_string()).unwrap();
+    let mut app = s.start(&[]);
+    let line = app.browser(&s.user);
+    let page = door(&line);
+    assert!(s.served().is_empty());
+    arrive(&page, "local");
+    let url = goes(&page);
+    assert!(
+        url.starts_with("http://127.0.0.1:4567/login/once?t=key") && url.contains("#appv=1.2.0&servers="),
+        "{url}"
+    );
+    assert_eq!(handed_over(&url)["on"], "local");
+    assert_eq!(std::fs::read_to_string(s.user.base().join("mode")).unwrap(), "local");
+    let pid = s.pid();
+    // the list from This PC's page, and This PC again: the same server, and no login link that was used already
+    arrive(&page, "");
+    page.until("choose");
+    assert!(alive(&pid));
+    assert_eq!(page.post("local"), 204);
+    let again = goes(&page);
+    assert!(
+        again.starts_with("http://127.0.0.1:4567/#appv=1.2.0&servers="),
+        "{again}"
+    );
+    assert_eq!(s.served().matches("serve --data").count(), 1, "{}", s.served());
+    // away: it is stopped, once
+    arrive(&page, &s.server.url);
+    went(&s, &goes(&page), &s.server.url);
+    assert!(!alive(&pid));
+    assert!(!s.user.base().join("local-ready.json").exists());
+    s.close_window();
+    app.ends();
+    let served = s.served();
+    assert_eq!(served.matches("serve --data").count(), 1, "{served}");
+    assert_eq!(served.matches("stopped").count(), 1, "{served}");
+    assert_eq!(starts(&s), 1, "{}", s.user.starts());
+}
+
+#[test]
+fn another_origin_cannot_get_the_login_link_of_this_pc() {
+    let s = setup("inplace-guard", "1.2.0");
+    std::fs::write(s.user.base().join("mode"), "web").unwrap();
+    two_saved(&s);
+    let mut app = s.start(&["--open-url", &entry("http://attic:8801")]);
+    let line = app.browser(&s.user);
+    let page = door(&line);
+    let host = page.host.as_str();
+    // what a server's page can send: a POST with its own origin, refused; a GET with a query, which does nothing
+    for what in ["to?url=local", "local", "switch?url=local", "retry"] {
+        let headers = [("Host", host), ("Origin", "http://attic:8801")];
+        assert_eq!(
+            page.request("POST", &format!("{}{what}", page.path), &headers).0,
+            403,
+            "{what}"
+        );
+        assert_eq!(
+            page.request("POST", &format!("{}{what}", page.path), &[("Host", host)])
+                .0,
+            403,
+            "{what}"
+        );
+    }
+    let (status, body) = page.get("?to=local");
+    assert!(status == 200 && !body.contains("login/once"), "{body}");
+    assert_eq!(
+        page.request("GET", &format!("{}state", page.path), &[("Host", "attic:8801")])
+            .0,
+        403
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(s.served().is_empty() && !s.user.base().join("local-ready.json").exists());
+    // and nothing it can read is let through to another origin, or into a frame
+    let mut stream = std::net::TcpStream::connect(host).unwrap();
+    write!(
+        stream,
+        "GET {}state HTTP/1.1\r\nHost: {host}\r\nOrigin: http://attic:8801\r\n\r\n",
+        page.path
+    )
+    .unwrap();
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).unwrap();
+    assert!(!reply.to_lowercase().contains("access-control-"), "{reply}");
+    assert!(
+        reply.contains("frame-ancestors 'none'") && reply.contains("Cross-Origin-Opener-Policy: same-origin"),
+        "{reply}"
+    );
+    s.close_window();
+    app.ends();
 }
 
 const SWITCH: &str = "clad-desktop://switch-server";
@@ -841,7 +1023,7 @@ fn a_switch_stops_the_running_server_once_and_asks() {
     let pid = s.pid();
     let control = s.user.base().join("local-control");
     assert_eq!(control.metadata().unwrap().permissions().mode() & 0o777, 0o600);
-    // the button: the launcher that runs does it, this start only tells it
+    // the link: the launcher that runs does it, this start only tells it
     open_url(&s, SWITCH);
     let page = app.page(&s.user);
     page.until("choose");
@@ -858,19 +1040,19 @@ fn a_switch_stops_the_running_server_once_and_asks() {
     let page = app.page(&s.user);
     page.until("choose");
     open_web(&s, &page);
-    opened(&s, &app.browser(&s.user));
-    page.until("close");
-    app.ends();
+    went(&s, &goes(&page), &s.server.url);
     assert!(!alive(&pid));
+    s.close_window();
+    app.ends();
     let served = s.served();
     assert_eq!(served.matches("serve --data").count(), 2, "{served}");
     assert_eq!(served.matches("stopped").count(), 2, "{served}");
-    assert_eq!(std::fs::read_to_string(s.user.base().join("mode")).unwrap(), "web");
     assert!(!control.exists());
 }
 
+/// A window without a launcher (an earlier app's) makes way for the chooser: there is never a second one.
 #[test]
-fn a_switch_from_a_web_window_replaces_it_after_the_choice() {
+fn a_window_without_a_launcher_makes_way_for_the_chooser() {
     let s = setup("switch-web", "1.2.0");
     std::fs::write(s.user.base().join("mode"), "web").unwrap();
     // the open window, as its browser appears to the system
@@ -881,27 +1063,16 @@ fn a_switch_from_a_web_window_replaces_it_after_the_choice() {
         .stdin(Stdio::piped())
         .spawn()
         .unwrap();
-    // closing the question changes nothing
-    let mut app = s.start(&["--open-url", SWITCH]);
-    app.page(&s.user).until("choose");
-    // a second click while it is open does nothing
-    open_url(&s, SWITCH);
-    assert_eq!(s.user.starts().lines().count(), 1, "{}", s.user.starts());
-    s.close_window();
-    app.ends();
-    assert!(window.try_wait().unwrap().is_none(), "the window was closed");
-
-    std::fs::write(s.user.root.join("window"), "").unwrap();
     let mut app = s.start(&["--open-url", SWITCH]);
     let page = app.page(&s.user);
-    page.until("choose");
-    open_web(&s, &page);
-    opened(&s, &app.browser(&s.user));
     assert!(
         wait_for_exit(&mut window),
-        "the old window stayed open next to the new one"
+        "the old window stayed open next to the chooser"
     );
-    page.until("close");
+    page.until("choose");
+    // a second click while it is open does nothing new
+    open_url(&s, SWITCH);
+    s.close_window();
     app.ends();
     assert!(s.served().is_empty());
 }
@@ -932,6 +1103,8 @@ fn uninstall_removes_the_server_and_keeps_projects_unless_asked() {
         app.page(&s.user).until("go");
         s.close_window();
         app.ends();
+        // (an earlier app's second profile)
+        std::fs::create_dir_all(s.user.base().join("local-profile")).unwrap();
         let mut c = s.user.command(&s.user.installed());
         c.arg("--uninstall").stdout(Stdio::piped()).stderr(Stdio::piped());
         if answers.is_some() {
@@ -974,6 +1147,7 @@ fn bambu_studio_is_allowed_for_the_servers_visited() {
     std::fs::write(profile.join("Preferences"), before).unwrap();
     let mut app = s.start(&[]);
     app.browser(&s.user);
+    s.close_window();
     app.ends();
     let handler = read(profile.join("Preferences"))["protocol_handler"].clone();
     let origins = [
@@ -981,6 +1155,8 @@ fn bambu_studio_is_allowed_for_the_servers_visited() {
         "http://[fd00::2]:8801",
         "https://clad.example.org",
     ];
+    // This PC's own Clad is in the same profile
+    let with_own: Vec<&str> = origins.iter().copied().chain(["http://127.0.0.1"]).collect();
     let mut pairs = serde_json::json!({"https://other.example": {"mailto": true}});
     for origin in origins {
         pairs[origin] = serde_json::json!({"bambustudio": true, "clad-desktop": true});
@@ -989,8 +1165,8 @@ fn bambu_studio_is_allowed_for_the_servers_visited() {
     assert_eq!(
         handler["policy"]["auto_launch_protocols_from_origins"],
         serde_json::json!([{"protocol": "zoom", "allowed_origins": ["x"]},
-            {"protocol": "bambustudio", "allowed_origins": origins},
-            {"protocol": "clad-desktop", "allowed_origins": origins}])
+            {"protocol": "bambustudio", "allowed_origins": with_own},
+            {"protocol": "clad-desktop", "allowed_origins": with_own}])
     );
 }
 

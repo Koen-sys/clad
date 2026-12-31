@@ -109,6 +109,25 @@ with sync_playwright() as p:
             pg.wait_for_selector("#settings #s-name")
             check("an older app in the same window takes the list away", pg.locator("#s-server").count() == 0)
         ctx.close()
+    # a launcher that hands over its page (contract 48): the same window goes there, no link to the desktop
+    door = "http://127.0.0.1:1/" + "0123456789abcdef" * 2 + "/"
+    with_door = lambda d: "?app=1#servers=" + quote(json.dumps(
+        {"local": True, "on": BASE, "door": d, "servers": SERVERS}), safe="")
+    for server, click in (("http://attic:8801", '[data-server="http://attic:8801"]'), ("local", '[data-server="local"]'),
+                          ("", "#s-manage")):
+        ctx, pg, address = open_settings(b, with_door(door))
+        ctx.route("http://127.0.0.1:1/**", lambda r: r.fulfill(body="<p>launcher</p>", content_type="text/html"))
+        pg.click(click)
+        pg.wait_for_url(door + "**")
+        check(f"'{server or 'Manage'}': the window itself goes to the app's page",
+              pg.url == door + "?to=" + quote(server, safe="") and len(ctx.pages) == 1, pg.url)
+        ctx.close()
+    ctx, pg, address = open_settings(b, with_door("http://evil.example/0123456789abcdef0123456789abcdef/"))
+    asked = watch_links(ctx, pg)
+    pg.click('[data-server="local"]')
+    pg.wait_for_timeout(300)
+    check("an address that is not the launcher's is not gone to", asked == ["clad-desktop://open?server=local"], asked)
+    ctx.close()
     # without Local (Windows)
     ctx, pg, address = open_settings(b, "?app=1#" + handed(SERVERS[:1], local=False))
     check("no This PC where there is no Local", [r[0] for r in rows(pg)] == [BASE], rows(pg))

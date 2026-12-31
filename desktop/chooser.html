@@ -59,6 +59,7 @@ input:focus{border-color:var(--acc);outline:none}
   <div class="buttons">
     <button id="add" type="button" hidden>Add server</button>
     <button id="retry" class="primary" type="button" hidden></button>
+    <button id="servers" type="button" hidden>Servers</button>
   </div>
 </main>
 <script>
@@ -80,6 +81,17 @@ async function post(what, values) {
     const r = await fetch(q ? `${what}?${q}` : what, { method: 'POST' });
     return r.status === 204 ? '' : (await r.json()).error;
   } catch { return 'Something went wrong.'; }
+}
+
+// Clad's Settings page sent the window here: "?to=<a saved server, or local>" goes there, "?to=" shows the list. (The query
+// leaves the address first: a reload must not switch again.)
+async function arrive() {
+  if (query.has('to')) {
+    const url = query.get('to');
+    history.replaceState(null, '', location.pathname);
+    await post('to', url ? { url } : {});
+  }
+  poll();
 }
 
 function el(tag, props, ...children) {
@@ -126,7 +138,6 @@ function form(open) {
 function show(s) {
   rev = s.rev;
   if (s.state === 'go') { over = true; location.replace(s.url); return; }
-  if (s.state === 'close') { over = true; window.close(); return; }
   if (s.state === 'gone') { over = true; return; }
   const choose = s.state === 'choose', wait = s.state === 'wait', error = s.state === 'error';
   $('retry').hidden = !(error && s.button);
@@ -150,6 +161,7 @@ function show(s) {
     $('list').hidden = $('form').hidden = $('add').hidden = true;
     if (error && s.button) $('retry').focus();
   }
+  $('servers').hidden = !(error && s.button);
 }
 
 // Asking again as soon as an answer is in (no timer): browsers slow timers down in covered windows.
@@ -162,12 +174,13 @@ async function poll() {
       if (over) return;
       over = true;
       $('text').textContent = ''; $('msg').textContent = 'Close this window and open Clad again.';
-      $('bar').hidden = $('list').hidden = $('form').hidden = $('add').hidden = $('retry').hidden = true;
+      $('bar').hidden = $('list').hidden = $('form').hidden = $('add').hidden = $('retry').hidden = $('servers').hidden = true;
     }
   }
 }
 
 $('retry').addEventListener('click', () => post('retry'));
+$('servers').addEventListener('click', () => post('to'));
 $('add').addEventListener('click', () => form(true));
 $('cancel').addEventListener('click', () => { form(false); $('msg').textContent = ''; });
 $('form').addEventListener('submit', async e => {
@@ -179,7 +192,7 @@ $('form').addEventListener('submit', async e => {
   if (error) $('msg').textContent = error;
   else form(false);
 });
-poll();
+arrive();
 </script>
 </body>
 </html>

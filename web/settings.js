@@ -3,12 +3,21 @@ import { icon } from './icons.js';
 
 const A = window.CladAccount, { jfetch, esc } = A;
 
-// The desktop app (1.1.2+) hands over its server list (appmark.js). Picking another entry asks the app to open it.
-function serverCard() {
-  if (!document.documentElement.classList.contains('app')) return '';
-  let d;
-  try { d = JSON.parse(sessionStorage.getItem('clad.servers')); } catch { return ''; }
-  if (!Array.isArray(d?.servers)) return '';
+// The desktop app (1.1.2+) hands over its server list (appmark.js).
+function serverList() {
+  if (!document.documentElement.classList.contains('app')) return null;
+  try { const d = JSON.parse(sessionStorage.getItem('clad.servers')); return Array.isArray(d?.servers) ? d : null; } catch { return null; }
+}
+
+// Picking another entry ('' for the app's own list) sends this window to the app's page on this computer, which goes on from
+// there. Without one (no 'door') the app is asked by its link, and opens a window of its own.
+function switchTo(d, server) {
+  if (/^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{32}\/$/.test(d.door)) location.href = d.door + '?to=' + encodeURIComponent(server);
+  else location.href = server ? 'clad-desktop://open?server=' + encodeURIComponent(server) : 'clad-desktop://switch-server';
+}
+
+function serverCard(d) {
+  if (!d) return '';
   const list = d.local ? [{ url: 'local', name: 'This PC' }, ...d.servers] : d.servers;
   const row = s => `<li><button type="button" data-server="${esc(s.url)}"${s.url === d.on ? ' aria-current="true"' : ''}>
     <span><b>${esc(s.name)}</b>${s.url === 'local' ? '' : `<small>${esc(s.url)}</small>`}</span>${s.url === d.on ? icon('check') : ''}</button></li>`;
@@ -18,12 +27,12 @@ function serverCard() {
 }
 
 A.pages.settings = async root => {
-  const u = A.user;
+  const u = A.user, servers = serverList();
   root.innerHTML = `<h1>Settings</h1>
   <section class="acct-card"><h3>Profile</h3>
     <form id="s-name" class="acct-row"><input name="name" value="${esc(u.name)}" maxlength="40" aria-label="Name"><button>Save name</button></form>
     ${u.is_admin ? '<div class="mute">admin</div>' : ''}</section>
-  ${serverCard()}
+  ${serverCard(servers)}
   <section class="acct-card" id="s-own"><h3>Connect the Designer</h3>
     <p class="mute">The Designer is your own Claude, on your own Claude plan (Claude Code or claude.ai). It works on all your projects. You sign in to Clad in the browser; Clad never sees your Claude login.</p>
     ${u.is_admin ? '<p class="mute">As an admin you can also use Claude Code on this server: ask it to watch Clad (it runs <code>clad wait</code>). It handles the projects of admins and those without an owner.</p>' : ''}
@@ -38,10 +47,8 @@ A.pages.settings = async root => {
   <p class="mute"><a href="https://github.com/Koen-sys/clad" target="_blank" rel="noopener">AGPL-3.0 · source</a></p>`;
   const $ = s => root.querySelector(s);
   loadMcp($);
-  $('#s-manage')?.addEventListener('click', () => { location.href = 'clad-desktop://switch-server'; });
-  root.querySelectorAll('[data-server]:not([aria-current])').forEach(b => b.onclick = () => {
-    location.href = 'clad-desktop://open?server=' + encodeURIComponent(b.dataset.server);
-  });
+  $('#s-manage')?.addEventListener('click', () => switchTo(servers, ''));
+  root.querySelectorAll('[data-server]:not([aria-current])').forEach(b => b.onclick = () => switchTo(servers, b.dataset.server));
   if (u.is_admin) import('./printer.js').then(m => m.card($('#s-printer')));
 
   $('#s-name').onsubmit = async e => {
