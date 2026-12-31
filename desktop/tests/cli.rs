@@ -579,7 +579,10 @@ fn a_download_installs_itself_opens_and_is_removed_again() {
     assert!(wait_for(|| user.starts().lines().count() == 1));
     let (base, starts) = (user.base(), user.starts());
     let url = url_path(&base.join("connect.html"));
-    assert!(starts.starts_with(&format!("--app=file://{url}{OPENED} ")), "{starts}");
+    assert!(
+        starts.starts_with(&format!("--app=file://{url}{OPENED}&servers=%7B")),
+        "{starts}"
+    );
     assert!(starts.contains(" --start-maximized"), "{starts}");
     assert!(
         starts.contains(&format!("--user-data-dir={}/profile", base.display())),

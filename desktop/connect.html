@@ -71,7 +71,7 @@ const TIMEOUT = 5000;
 const ICON = 64;                                            // size of Clad's /favicon.png (pinned by tests/test_desktop_favicon.py)
 const $ = id => document.getElementById(id);
 const field = $('addr');
-// a server picked in the program's list: #open=<origin>&name=<its name>
+// a server picked in the program's list: #open=<origin>&name=<its name>&servers=<the list, for Clad's Settings page>
 const picked = () => new URLSearchParams(location.hash.slice(1));
 let stop = null, last = '';
 
@@ -165,8 +165,9 @@ function connect(text) {
     stop = null;
     if (!origin) { idle(true); show(`Can't reach Clad at ${last}.` + (picked().get('open') ? '' : ' Check that Clad is running there, or change the address.'), true); field.focus(); return; }
     localStorage.setItem(KEY, origin);
-    const name = picked().get('name');
-    location.replace(origin + '/?app=1' + (APPV && `&appv=${APPV}`) + (name ? `&appname=${encodeURIComponent(name)}` : ''));      // tells Clad that it is in the app (web/appmark.js)
+    const name = picked().get('name'), list = picked().get('servers');
+    location.replace(origin + '/?app=1' + (APPV && `&appv=${APPV}`) + (name ? `&appname=${encodeURIComponent(name)}` : '')      // tells Clad that it is in the app (web/appmark.js)
+      + (list ? `#servers=${encodeURIComponent(list)}` : ''));      // a fragment: not sent to the server
   });
 }
 

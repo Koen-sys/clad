@@ -73,10 +73,11 @@ impl Browser {
         let dir = self.dir()?;
         std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create {}: {e}", dir.display()))?;
         let url = format!(
-            "{}#open={}&name={}",
+            "{}#open={}&name={}&{}",
             file_url(&write_page(&dir)?),
             encode(&server.url),
-            encode(server.title())
+            encode(server.title()),
+            handover(&server.url)?
         );
         let system = self.system_frame();
         crate::prefs::apply(&dir.join(crate::prefs::WEB), system);
@@ -212,6 +213,14 @@ impl Browser {
             _ => false,
         }
     }
+}
+
+/// What an address's fragment carries for the Settings page (web/appmark.js): the list, and which entry this window is.
+pub fn handover(on: &str) -> Result<String, String> {
+    Ok(format!(
+        "servers={}",
+        encode(&crate::servers::handover(&paths::base()?, on))
+    ))
 }
 
 /// The connect page in `dir`, written again when an update brought a new one.

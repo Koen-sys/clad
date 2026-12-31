@@ -27,8 +27,9 @@ The first start shows one list: **This PC** (Linux x86_64 only) and your saved s
 opens it directly. **Add server** takes an address (and a name, if you like; else it is called after its host) and saves it
 when Clad answers there. The small buttons next to a server rename and remove it. Up to 20 servers; each keeps its own login.
 
-To get the list back, open **Settings** in the Clad window and press **Switch** in the "Server" row (or right-click the Clad
-icon > Switch server, or `clad-desktop --switch-server`).
+To switch, open **Settings** in the Clad window and click another entry under "Server"; **Manage** there opens the list itself.
+From the app, whatever the server's pages show: Linux: right-click the Clad icon (dash or taskbar) > **Switch server** (or
+`clad-desktop --switch-server`); Windows: Start menu > "Clad - change address".
 
 - **Web** connects to a computer that runs Clad, as described below.
 - **Local** runs Clad on this computer. The first time, the app downloads it from its own release (a few hundred MB, checked
@@ -42,11 +43,13 @@ and for every saved server. Your normal browser is unchanged.
 
 Windows has no Local mode yet: it connects to a server.
 
-The "Server" row is there when the app is 1.1.1 or newer and the Clad server is new enough to show it. On Windows,
-**Switch** opens the list in a new window and the picked server in another (close the old one yourself).
+The "Server" list is there when the app is 1.1.2 or newer and the Clad server is new enough to show it: the app hands the
+page its saved names and addresses in the address's fragment (not sent to the server), so only open servers you trust. On
+Windows a picked server opens in another window (close the old one yourself).
 
-The button opens the link `clad-desktop://switch-server`, which the app registers for your user (Linux: the hidden
-`clad-desktop-url.desktop`; Windows: `HKCU\Software\Classes\clad-desktop`). It is the only link the app answers to.
+The page's links are `clad-desktop://switch-server` and `clad-desktop://open?server=<saved address, or local>`, which the app
+registers for your user (Linux: the hidden `clad-desktop-url.desktop`; Windows: `HKCU\Software\Classes\clad-desktop`). It
+answers to nothing else, and to no address that is not in the list.
 
 ## Use (Web)
 
