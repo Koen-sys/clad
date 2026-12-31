@@ -150,6 +150,13 @@ def test_new_revision_is_appended(admin, source, target):
     assert part["library"]["rev"] == 1 and part["library"]["outdated"]
 
 
+def test_older_file_is_skipped(source, whole, target):
+    """The target is ahead (it has the newer revision): an older export changes nothing and makes no copy."""
+    res = ok(send(target.cl, whole))
+    assert res["imported"] == 0 and {"slug": source["one"], "reason": "newer here"} in res["items"]["skipped"], res
+    assert item(target, source["one"])["rev"] == 2
+
+
 def test_diverged_history_is_a_new_item(admin, source, target):
     revise(target.cl, source["loose"], source["steps"][5], "theirs")
     revise(admin, source["loose"], source["steps"][6], "ours")

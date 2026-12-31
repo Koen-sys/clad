@@ -77,6 +77,12 @@ class Matcher:
         return len(mine) <= len(seq) and all((s, f) == w[:2] and self._hash(iid, rev) == w[2]
                                              for (rev, s, f), w in zip(mine, seq))
 
+    def behind(self, iid, seq):
+        """seq is the first len(seq) revisions of the item's history (this server is ahead)."""
+        mine = self.history[iid]
+        return len(seq) <= len(mine) and all((s, f) == w[:2] and self._hash(iid, rev) == w[2]
+                                             for (rev, s, f), w in zip(mine, seq))
+
     def identical(self, seq, slug=None):
         """An item with exactly this history (the one called `slug` first) -> id or None."""
         ids = [iid for iid, _ in self.shapes.get(seq[0][:2], ())]
@@ -303,6 +309,9 @@ def _write(m, items, seqs, stage, made):
                     done["skipped"].append({"slug": c["slug"], "reason": "already here"})
                     continue
                 iid = here.slugs.get(c["slug"])
+                if iid is not None and here.behind(iid, seq):
+                    done["skipped"].append({"slug": c["slug"], "reason": "newer here"})
+                    continue
                 if iid is None or not here.starts(iid, seq):
                     _, slug = new_item(con, c, dirs, uid, folder(c["folder"]), made, created=c["created"], generator=c["generator"])
                     done["imported"].append(slug)
