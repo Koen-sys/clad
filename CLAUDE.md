@@ -205,7 +205,8 @@ tests `tests/test_project_transfer.py`. **A new table or column that belongs to 
 `clad library export out.cladlib [--folder PATH] [--items a,b]`. Import (`clad library import file.cladlib --user NAME`) is a
 user action: the service token gets 403, so **leave importing to the user**. Code: `server/libtransfer.py` (also the library
 matching of project import), zip writing/reading shared with contract 44 in `server/archive.py`, tests
-`tests/test_library_transfer.py`, `tests/browser_library_transfer.py`. A new column of `library_items`/`library_revisions`
+`tests/test_library_transfer.py`, `tests/browser_library_transfer.py`. Matching is by geometry (BREP hash), never by name: a project import reuses
+an identical component or adds it to "Imported"; a library import finds such copies (any slug) and only adds the revisions they lack. A new column of `library_items`/`library_revisions`
 that should travel must be added to `libtransfer`. The designer token has no access.
 
 ## The Designer (contracts 17 and 26)

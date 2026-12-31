@@ -220,13 +220,13 @@ def test_not_your_item(admin, source, target):
     data = export(admin, f"?items={source['three']}")
     before = snapshot(target)
     res = ok(send(other, data))
-    assert (res["imported"], res["updated"], res["skipped"]) == (0, 0, 1) and "admin" in res["items"]["skipped"][0]["reason"]
+    assert (res["imported"], res["updated"], res["skipped"]) == (0, 0, 1), res
+    assert "admin" in res["items"]["skipped"][0]["reason"]
     assert snapshot(target) == before
-    # a new item belongs to whoever imports it, the old name of its creator stays
+    # under another slug it is still a copy of the same component: no second item, and still not theirs to extend
     res = ok(send(other, rezip(data, edit_json("data.json", lambda d: d["items"][0].update(slug="tl-copy")))))
-    assert res["skipped"] == 0 and res["imported"] == 1
-    mine = ok(other.get("/api/library/tl-copy"))
-    assert mine["can_edit"] and mine["creator"] == "Ada" and mine["rev"] == 4
+    assert (res["imported"], res["updated"], res["skipped"]) == (0, 0, 1), res
+    assert other.get("/api/library/tl-copy").status_code == 404 and snapshot(target) == before
     other.close()
 
 
@@ -338,3 +338,30 @@ def test_cli(admin, source, target, tmp_path):
     assert r.returncode != 0 and "--user" in r.stderr, r.stdout + r.stderr
     r = clad("library", "import", str(out), "--user", "New")
     assert r.returncode == 0 and "Imported 0, updated 0, skipped 1" in r.stdout, r.stdout + r.stderr
+
+
+def test_project_import_then_library_import_makes_no_copy(admin, source, tmp_path_factory):
+    """A project brings the components it uses; a later library import finds those copies (whatever their slug) and only
+    adds the revisions they lack. The other way round, a project import reuses what a library import brought."""
+    project = ok(admin.post("/api/projects", json={"name": "Uses three"}))["slug"]
+    ok(admin.post(f"/api/projects/{project}/library", json={"slug": source["three"], "name": "three-part"}))
+    cladproj = ok(admin.get(f"/api/projects/{project}/export")).content
+    other = Fresh(tmp_path_factory.mktemp("libboth"))
+    try:
+        ok(other.cl.post("/api/projects/import", content=cladproj, headers={"content-type": "application/zip"}))
+        n = ok(admin.get(f"/api/library/{source['three']}"))["rev"]
+        have = item(other, source["three"])
+        assert have["rev"] == n and have["folder_path"] == "Imported"
+        res = ok(send(other.cl, export(admin, f"?items={source['three']}")))
+        assert res["imported"] == 0 and res["items"]["skipped"] == [{"slug": source["three"], "reason": "already here"}], res
+        revise(admin, source["three"], source["steps"][6], "fourth")
+        res = ok(send(other.cl, export(admin, f"?items={source['three']}")))
+        assert res["items"]["updated"] == [source["three"]] and res["imported"] == 0, res
+        assert item(other, source["three"])["rev"] == n + 1
+        assert not ok(other.cl.get("/api/library", params={"q": "TL three"}))["items"][1:]   # still one
+        # and the other way: a second project import attaches to that component instead of adding one
+        ok(other.cl.post("/api/projects/import", content=cladproj, headers={"content-type": "application/zip"}))
+        assert len(ok(other.cl.get("/api/library", params={"q": "TL three"}))["items"]) == 1
+    finally:
+        other.stop()
+        ok(admin.delete(f"/api/projects/{project}"), code=(204,))

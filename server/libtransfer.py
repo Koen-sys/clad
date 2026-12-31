@@ -83,6 +83,20 @@ class Matcher:
         return len(seq) <= len(mine) and all((s, f) == w[:2] and self._hash(iid, rev) == w[2]
                                              for (rev, s, f), w in zip(mine, seq))
 
+    def part_of(self, seq):
+        """An item every revision of which is in seq, in the same order (e.g. one a project import brought with only the
+        revisions that project used) -> (item id, index in seq of its last revision), or None."""
+        ids = dict.fromkeys(iid for w in seq for iid, _ in self.shapes.get(w[:2], ()))
+        for iid in ids:
+            at = -1
+            for rev, s, f in self.history[iid]:
+                at = next((i for i in range(at + 1, len(seq)) if seq[i][:2] == (s, f) and self._hash(iid, rev) == seq[i][2]), None)
+                if at is None:
+                    break
+            else:
+                return iid, at
+        return None
+
     def identical(self, seq, slug=None):
         """An item with exactly this history (the one called `slug` first) -> id or None."""
         ids = [iid for iid, _ in self.shapes.get(seq[0][:2], ())]
@@ -313,6 +327,23 @@ def _write(m, items, seqs, stage, made):
                     done["skipped"].append({"slug": c["slug"], "reason": "newer here"})
                     continue
                 if iid is None or not here.starts(iid, seq):
+                    part = here.part_of(seq)
+                    if part:                    # a copy of this component is here already: add only what it lacks, no second copy
+                        iid, at = part
+                        item = con.execute("SELECT * FROM library_items WHERE id=?", (iid,)).fetchone()
+                        tail = c["revisions"][at + 1:]
+                        if not tail:
+                            done["skipped"].append({"slug": item["slug"], "reason": "already here"})
+                        elif not library.can_edit(item):
+                            done["skipped"].append({"slug": item["slug"], "reason": "newer revisions: only the creator or an admin can add them"})
+                        else:
+                            last = here.history[iid][-1][0]
+                            for r in tail:
+                                last += 1
+                                add_revision(con, iid, last, r, dirs[r["rev"]], uid, r.get("created") or time.time(), made)
+                            con.execute("UPDATE library_items SET current_rev=?, updated=? WHERE id=?", (last, time.time(), iid))
+                            done["updated"].append(item["slug"])
+                        continue
                     _, slug = new_item(con, c, dirs, uid, folder(c["folder"]), made, created=c["created"], generator=c["generator"])
                     done["imported"].append(slug)
                     continue
