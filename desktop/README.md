@@ -155,7 +155,7 @@ public: no token is built in. The `test-server` feature (other server, key, fold
 - `clad-local-<version>-linux-x86_64.tar.zst` and `clad-pack-{sim,render,print}-…`: Local mode. CI builds them with
   `tools/build_local_bundle.sh`; CalculiX is the conda-forge build pinned in `tools/local/ccx-lock.txt`.
 - `clad-desktop.manifest` and `.sig`: sizes and hashes of the files above, signed.
-- `clad-sources-<version>-<group>.tar`: the source of the AGPL, GPL and LGPL parts of those archives (Clad itself, core,
+- `clad-sources-<version>-<group>.tar`, in a release of their own (tag `sources-<version>`, prerelease, never latest; the app release notes link to it): the source of the AGPL, GPL and LGPL parts of those archives (Clad itself, core,
   wheels, sim, render, print, ubuntu). Each archive's `SOURCES.txt` says which file holds what. `tools/local/sources.py`
   collects them and pins the versions: after updating gmsh, nanocct, imageio-ffmpeg, Bambu Studio or a wheel with system
   libraries, update it too, or the release stops with a message.

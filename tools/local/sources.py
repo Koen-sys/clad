@@ -174,13 +174,18 @@ def plan(rows, wheel_libs, copyright_of, version, lock=HERE / "ccx-lock.txt"):
     return list(unique.values())
 
 
+def release_url(version, repo="Koen-sys/clad"):
+    """The source archives have a release of their own (tag sources-<version>), next to the app release v<version>."""
+    return f"https://github.com/{repo}/releases/tag/sources-{version}"
+
+
 def asset(version, group):
     return f"clad-sources-{version}-{group}.tar"
 
 
 def sources_txt(items, version, repo="Koen-sys/clad"):
     lines = [f"Where the source of the copyleft (AGPL, GPL, LGPL) parts of this archive is. The files are assets of the release",
-             f"https://github.com/{repo}/releases/tag/v{version}", "",
+             release_url(version, repo), "",
              f"Clad {version} (AGPL-3.0-or-later), with the scripts that built this archive:",
              f"  {asset(version, 'clad')}", f"  https://github.com/{repo}/tree/v{version}"]
     for i in sorted(items, key=lambda i: (i["group"], i["name"].lower())):

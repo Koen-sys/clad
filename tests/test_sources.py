@@ -33,6 +33,7 @@ def test_plan_takes_the_copyleft_parts():
     text = sources.sources_txt(items, "9.0.0")
     assert "clad-sources-9.0.0-clad.tar" in text and "clad-sources-9.0.0-ubuntu.tar" in text
     assert "https://gmsh.info/src/gmsh-5.0.0-source.tgz" in text
+    assert "/releases/tag/sources-9.0.0" in text and "/releases/tag/v9.0.0" not in text
 
 
 @pytest.mark.parametrize("index, libs, said", [

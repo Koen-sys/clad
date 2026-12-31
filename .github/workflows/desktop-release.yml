@@ -165,4 +165,11 @@ jobs:
           flags=()
           [[ $TAG == *-* ]] && flags+=(--prerelease)
           # with files given, gh keeps the release a draft until every one is uploaded
-          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${flags[@]}"
+          # the source archives (AGPL/GPL/LGPL duty) get a release of their own, never "latest", so the app release only lists
+          # what the app needs; SOURCES.txt in every archive and the app release notes point to it (tools/local/sources.py)
+          src="sources-${TAG#v}"
+          mkdir -p sources && mv dist/clad-sources-*.tar sources/
+          gh release create "$src" sources/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "Sources ${TAG#v}" --notes "Source code of Clad ${TAG#v} and of the copyleft parts bundled in its local mode archives (see SOURCES.txt in each archive). The apps are in release $TAG."
+          notes="Source code (Clad and bundled third-party parts): https://github.com/$GITHUB_REPOSITORY/releases/tag/$src"
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --notes "$notes" "${flags[@]}"
