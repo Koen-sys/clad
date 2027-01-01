@@ -6,6 +6,8 @@ own on the bed (min Z = 0, centred in XY); an instance places it in the assembly
 Library part (no FastAPI) at the top, the routes are added by register(app, m) at the bottom, where `m` is the
 server.app module (db, project_row, ...). Every route lives under /api/projects/{ref}/assembly.
 """
+import ctypes
+import gc
 import io
 import json
 import math
@@ -470,6 +472,15 @@ def write_stl(bodies_):
     return b"\0" * 80 + struct.pack("<I", len(t)) + rec.tobytes()
 
 
+def release_memory():
+    """Give freed heap back to the system: glibc keeps hundreds of MB after writing a large export."""
+    gc.collect()                               # meshes dropped from the caches sit in reference cycles
+    try:
+        ctypes.CDLL(None).malloc_trim(0)
+    except (AttributeError, OSError):          # not glibc
+        pass
+
+
 def step_spec(con, p):
     spec = []
     for r in inst_rows(con, p["id"]):
@@ -765,6 +776,8 @@ def register(app, m):
             data, mt = write_3mf(spec), "model/3mf"
         else:
             data, mt = write_stl(spec), "model/stl"
+        del spec                                    # the meshes; `data` is mapped on its own and goes with the response
+        release_memory()
         return Response(data, media_type=mt, headers={"Content-Disposition": f'attachment; filename="{p["slug"]}-assembly.{kind}"'})
 
     @app.get("/api/projects/{ref}/assembly/export.step")
