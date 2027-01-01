@@ -17,7 +17,7 @@ css.textContent = `#toolsbtn{white-space:nowrap}
 .toolsback{position:fixed;inset:0;z-index:59}.toolsback[hidden]{display:none}
 .toolsmenu{position:fixed;z-index:60;width:min(290px,calc(100vw - 16px));overflow-y:auto;border:1px solid var(--line);border-radius:8px;padding:4px;box-shadow:0 6px 24px #0005}
 .toolsmenu[hidden]{display:none}
-.toolsmenu .th{padding:6px 10px 3px;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.14em;color:var(--mute)}
+.toolsmenu .tmh{padding:6px 10px 3px;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.14em;color:var(--mute)}
 .toolsmenu [role=group]+[role=group]{border-top:1px solid var(--line);margin-top:4px}
 .toolsmenu button{display:block;width:100%;text-align:left;border:0;background:none;padding:5px 10px;border-radius:5px}
 .toolsmenu button:hover,.toolsmenu button:focus-visible{background:var(--chip)}
@@ -33,9 +33,9 @@ const btn = $('#toolsbtn');
 const back = document.createElement('div'); back.className = 'toolsback'; back.hidden = true;
 const menu = document.createElement('div'); menu.className = 'toolsmenu'; menu.id = 'toolsmenu'; menu.hidden = true;
 menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', 'Tools');
-menu.innerHTML = `<div role="group" aria-label="Simulations"><div class="th" aria-hidden="true">Simulations</div>${SIMS.map(s => item(...s)).join('')}</div>
-  <div role="group" aria-label="Check"><div class="th" aria-hidden="true">Check</div>${item('check', 'Interference check', '')}</div>
-  <div role="group" aria-label="Images"><div class="th" aria-hidden="true">Images</div>${item('render', 'Render', 'Realistic images and videos')}</div>`;
+menu.innerHTML = `<div role="group" aria-label="Simulations"><div class="tmh" aria-hidden="true">Simulations</div>${SIMS.map(s => item(...s)).join('')}</div>
+  <div role="group" aria-label="Check"><div class="tmh" aria-hidden="true">Check</div>${item('check', 'Interference check', '')}</div>
+  <div role="group" aria-label="Images"><div class="tmh" aria-hidden="true">Images</div>${item('render', 'Render', 'Realistic images and videos')}</div>`;
 document.body.append(back, menu);
 const checkItem = menu.querySelector('[data-t=check]');
 

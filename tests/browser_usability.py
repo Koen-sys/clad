@@ -143,7 +143,13 @@ def changes(pg, slug):
     check("the code is one click away", "Box(64" in pg.inner_text("#diffpanel"), pg.inner_text("#diffpanel"))
 
 
-CHECKS = [layout, sims, words, quiet, facts, changes]
+def menus(pg, slug):
+    pg.click("#toolsbtn")
+    heads = pg.evaluate("[...document.querySelectorAll('#toolsmenu [role=group] > div')].map(e => [e.textContent, e.scrollWidth <= e.clientWidth, Math.round(e.getBoundingClientRect().height)])")
+    check("the Tools headings are whole (not squeezed into a picture box)", [h[0] for h in heads] == ["Simulations", "Check", "Images"] and all(h[1] and h[2] < 30 for h in heads), heads)
+
+
+CHECKS = [layout, sims, words, quiet, facts, changes, menus]
 
 proc, tmp = start_server()
 try:
