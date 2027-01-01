@@ -10,7 +10,7 @@
 .libbar h1{margin:0}
 .libbar input[type=search]{width:min(320px,40vw);padding:6px 10px}
 .libsub{margin:6px 0 4px;flex:none;font-size:13px}
-.libcards{flex:1;min-height:0;overflow-y:auto;align-content:start;padding:2px 4px 20px 0;grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}
+.libcards{flex:1;min-height:0;overflow-y:auto;align-content:start;grid-auto-rows:max-content;padding:2px 4px 20px 0;grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}
 .libcards>p{grid-column:1/-1}
 .libcard{padding:0;overflow:hidden;display:flex;flex-direction:column;position:relative;text-decoration:none;color:inherit}
 .lth{position:relative;height:150px;background:color-mix(in srgb,var(--mute) 10%,var(--panel));display:flex;align-items:center;justify-content:center;border-bottom:1px solid var(--line)}
