@@ -9,7 +9,7 @@ dialog.cdlg p{margin:0 0 14px;white-space:pre-line;overflow-wrap:anywhere}
 dialog.cdlg label{display:block;margin:0 0 14px}
 dialog.cdlg input{display:block;width:100%;margin-top:6px}
 dialog.cdlg .row{justify-content:flex-end;gap:8px}
-dialog.cdlg button.danger{background:var(--err);border-color:var(--err);color:#fff}`;
+dialog.cdlg button.danger{background:var(--err);border-color:var(--err);color:var(--on-acc)}`;
 document.head.appendChild(style);
 
 function show(html, { ok, danger }, value) {
