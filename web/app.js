@@ -449,6 +449,15 @@ function anchorPoint(sel) {
   }
   return null;
 }
+// assembly: a comment's pin goes with its component: the picked point (part coordinates), else the top of the component, on the
+// instance as it is drawn now (also while it is dragged)
+function asmPin(c) {
+  const r = instRec(c.instance_id); if (!r) return null;
+  const local = c.selections.find(s => s.point && (s.instance ?? c.instance_id) === c.instance_id)?.point;
+  const top = !local && topCentre(r.inst);
+  const p = local ? new THREE.Vector3(...local) : top ? new THREE.Vector3(...top).applyMatrix4(r.M.clone().invert()) : null;
+  return p ? p.applyMatrix4(r.group.matrixWorld).toArray() : c.world_point;
+}
 function updatePins() {
   const box = $('#pins'), asm = S.view === 'asm';
   if (!(asm || (S.mesh && S.view === 'part'))) { box.innerHTML = ''; return; }
@@ -456,7 +465,7 @@ function updatePins() {
   const want = visibleComments().filter(c => asm ? c.world_point && instRec(c.instance_id)?.group.visible : c.selections.length && c.match !== 'lost' && c.match !== 'not-yet');
   const have = new Map([...box.children].map(el => [+el.dataset.id, el]));
   for (const c of want) {
-    const p = asm ? c.world_point : anchorPoint(c.selections.filter(s => !s.part || s.part === c.part)); if (!p) continue;   // other parts' ids belong to other meshes
+    const p = asm ? asmPin(c) : anchorPoint(c.selections.filter(s => !s.part || s.part === c.part)); if (!p) continue;   // other parts' ids belong to other meshes
     let el = have.get(c.id);
     if (!el) { el = document.createElement('div'); el.dataset.id = c.id; el.onclick = () => clickComment(c.id); box.appendChild(el); }
     have.delete(c.id);
@@ -756,6 +765,7 @@ function releaseProject() {
   asmMove.setTriad(false); showCheckBox(null); hlClear();
   for (const r of [...asmRecs]) removeRec(r);
   pruneGeo([]); clearWorld();
+  $('#icheck').innerHTML = '<li class="mute">Not run yet</li>';
   Object.assign(S, { mesh: null, meshVid: null, version: null, versionId: null, comments: [], lastSig: '', psig: '', check: null, checkSel: null,
     selInst: null, selection: [], hover: null, focusComment: null, highlightCheck: null });
   renderer.renderLists.dispose();
@@ -999,6 +1009,13 @@ function updateLabels() {
   }
 }
 function fade(items) { for (const d of items) { d.group.traverse(o => { if (o.material) o.material.opacity = 0.3; }); d.label?.el.classList.add('faint'); } }
+const placeKey = id => { const r = instRec(id); return r && `${r.vid} ${r.M.elements.join()}`; };
+// a measurement is in world coordinates: once one of its components moved, changed or went, it is wrong
+function dropStaleMeasures() {
+  const stale = d => d.of?.some(([id, key]) => placeKey(id) !== key);
+  M.old = M.old.filter(d => !stale(d) || (d.forEach(disposeDraw), false));
+  if (stale(M.cur)) { M.cur.forEach(disposeDraw); M.cur = []; M.picks = []; M.text = ''; $('#measpanel').hidden = true; }
+}
 function newMeasure() {
   if (M.cur.length) { fade(M.cur); M.old.push(M.cur); while (M.old.length > 5) M.old.shift().forEach(disposeDraw); }
   M.cur = []; M.picks = []; M.text = '';
@@ -1081,6 +1098,7 @@ async function measureClick(p) {
   if (M.picks.length === 1 && M.picks[0].kind === p.kind && M.picks[0].id === p.id && M.picks[0].inst === p.inst && p.kind !== 'point') return;
   const picks = M.picks; picks.push(p);
   const pt = ptOf(p); if (pt) M.cur.push(dotAt(pt));
+  M.cur.of = picks.filter(q => q.inst).map(q => [q.inst, placeKey(q.inst)]);      // where the measured components were
   if (picks.length === 1) {
     const rows = props(p);
     return showPanel(pname(p), kvHtml(rows) + '<div class="mute" style="margin-top:6px">Click a second entity to measure</div>',
@@ -1294,12 +1312,25 @@ async function renderAsm() {
     const r = instRec(i.id) || makeRec(i, geos[k], part);
     r.inst = i; r.base.setHex(colorOf(part));
   });
-  placeAll(); asmDecor(); applySection(); paint(); hlSync(); asmMove.placeTriad();
+  placeAll(); asmDecor(); followPlacement(); applySection(); paint(); hlSync(); asmMove.placeTriad();
+  if (S.check && S.checkAt !== checkSig()) runCheck();      // something was moved, rebuilt, added or removed since
   if (!document.activeElement?.closest?.('#xform')) renderXform();
   renderPartsList(); renderAsmExport(); renderCheck();
   if (S.dims) rebuildDims();
   need.forEach((i, k) => { const part = P.parts.find(x => x.id === i.part_id); if (part && !part.thumbnail && part.latest?.id === i.version_id && !i.flex?.compression_mm) plateThumb(part, geos[k]); });
   pruneGeo(need);      // older versions, other spring lengths, removed instances
+}
+
+// what is kept in world coordinates follows the components: the picked points (chips, a new comment's pin) and measurements
+function followPlacement() {
+  let changed = false;
+  for (const s of S.selection) {
+    const r = s.local && s.point && instRec(s.inst); if (!r) continue;
+    const p = new THREE.Vector3(...s.local).applyMatrix4(r.M).toArray().map(v => +v.toFixed(4));
+    if (p.join() !== s.point.join()) { s.point = p; changed = true; }
+  }
+  if (changed) renderChips();
+  dropStaleMeasures();
 }
 
 // ---- painting
@@ -1426,7 +1457,7 @@ async function patchInst(id, body) {
     S.project.assembly.bbox = unionBBox(list);
     await renderAsm();
     if (list.some(i => i.flex?.mode === 'between')) await reloadProject();      // springs follow their seats
-    if (!('visible' in body) || S.check) runCheck();
+    if (!('visible' in body) && !S.check) runCheck();      // a check on screen: renderAsm has renewed it
   } catch (e) { toast(e.message, true); placeAll(); }      // refused (e.g. a spring between seats): back to where it is
   finally { xformBusy = false; }
 }
@@ -1524,11 +1555,12 @@ function renderAsmExport() {
 }
 
 // ---- interference check
+const checkSig = () => JSON.stringify(S.project.assembly.instances.map(i => [i.id, geoKey(i), ...i.at, ...i.rot]));
 async function runCheck() {
-  const slug = S.project.slug;
+  const slug = S.project.slug, at = checkSig();
   let c; try { c = await api(`/api/projects/${slug}/assembly/check`); } catch (e) { $('#icheck').innerHTML = `<li class="mute">Check failed: ${esc(e.message)}</li>`; return; }
   if (S.view !== 'asm' || S.project?.slug !== slug) return;
-  S.check = c; S.checkSel = null; showCheckBox(null); renderCheck(); paint();
+  S.check = c; S.checkAt = at; S.checkSel = null; showCheckBox(null); renderCheck(); paint();
 }
 function showCheckBox(bb) {
   if (checkBox) { asmDeco.remove(checkBox); checkBox.geometry.dispose(); checkBox = null; }
