@@ -33,8 +33,7 @@ const api = async (path, opt = {}) => {
 const fmt = (n, d = 2) => (+n).toFixed(d).replace(/\.?0+$/, '');
 const ago = t => { const s = Date.now() / 1000 - t; return s < 60 ? 'just now' : s < 3600 ? `${Math.floor(s / 60)}m ago` : s < 86400 ? `${Math.floor(s / 3600)}h ago` : new Date(t * 1000).toLocaleDateString(); };
 
-const HINT_PART = 'Click selects · Shift+click adds · drag or L: lasso · 5: whole part · middle-drag rotates · wheel zooms · Space: views · ? help';
-const HINT_ASM = 'Click selects · drag empty space or L: lasso · 5: whole part · drag a part to move it · T: triad · Ctrl+Z undo · middle-drag rotates · double-click opens the part · ? help';
+const HINT = '';      // no standing hint line: the mouse and keys are listed under the ? button (nav.js)
 const COL = { base: new THREE.Color(0xcfc8bf), hover: new THREE.Color(0xf0e9e0), sel: new THREE.Color(0xf4a27c),
   comment: new THREE.Color(0xff6b3d), check: new THREE.Color(0xdc2626) };
 
@@ -507,7 +506,7 @@ function renderChips() {
   if (S.view === 'asm' && listSig() !== gSig) renderPartsList();
   const box = $('#selchips');
   if (S.selection.length <= CHIPS) chipsOpen = false;
-  if (!S.selection.length) { box.innerHTML = '<span class="mute">Nothing selected: comment applies to the whole part</span>'; return; }
+  if (!S.selection.length) { box.innerHTML = '<span class="mute">Whole part</span>'; return; }
   // long selections (lasso) are folded; the section chip always shows
   const list = S.selection.map((s, i) => [s, i]), shown = chipsOpen ? list : list.filter(([s], n) => n < CHIPS || s.kind === 'section'), more = list.length - shown.length;
   box.innerHTML = shown.map(([s, i]) => `<span class="chip">${esc(describe(s))}<b data-i="${i}" title="Remove">${icon('x')}</b></span>`).join('')
@@ -736,7 +735,7 @@ async function showPart(ps, vparam, sameProject) {
   $('#pins').style.display = ''; $('#dims').style.display = '';
   world.visible = true; markerGroup.visible = true; dimScene.visible = true; asmGroup.visible = false; asmDeco.visible = false;
   $('#tab-comments').hidden = C.tab !== 'comments'; $('[data-tab=comments]').hidden = false;
-  $('#hint').textContent = HINT_PART;
+  $('#hint').textContent = HINT;
   const samePart = S.part?.slug === ps.slug && sameProject;
   const tok = ++partTok, stale = () => tok !== partTok || S.view !== 'part';      // left, or another part was asked for
   const part = await api(`/api/projects/${S.project.slug}/parts/${ps.slug}`);
@@ -1070,7 +1069,7 @@ function setMeasure(on) {
   S.measure = on; $('#measbtn').classList.toggle('on', on); canvas.style.cursor = on ? 'crosshair' : '';
   if (!on) clearMeasures(); else if (M.text) $('#measpanel').hidden = false;
   S.hover = null; paint();
-  $('#hint').textContent = on ? 'Measure: click a vertex, edge or face, then a second one · 3rd click starts over · Esc clears' : S.view === 'asm' ? HINT_ASM : HINT_PART;
+  $('#hint').textContent = on ? 'Click two things to measure' : HINT;
 }
 $('#measbtn').onclick = () => setMeasure(!S.measure);
 // While measuring, a click on anything but the model (empty viewport, any other page element) turns measure off (and clears it).
@@ -1313,7 +1312,7 @@ async function showAsm(sameProject) {
   world.visible = false; markerGroup.visible = true; dimScene.visible = true; asmGroup.visible = true; asmDeco.visible = true;
   $('[data-tab=comments]').hidden = false; $('#tab-comments').hidden = C.tab !== 'comments';
   $('#banner').hidden = true; $('#measpanel').hidden = true;
-  $('#hint').textContent = HINT_ASM; $('#plseg').hidden = false;
+  $('#hint').textContent = HINT; $('#plseg').hidden = false;
   $('#buildinfo').textContent = '';
   setCrumb(null); renderChips();
   const newCam = S.camAsm !== S.project.slug;
@@ -1515,7 +1514,7 @@ async function reloadProject() {
 }
 
 // ---- printlist (printlist.js): a colour filter over the assembly
-const printlist = createPrintlist({ S, api, recs: asmRecs, instOf: id => instOf(id), hit: ev => hitInstance(ev, S.section.on), overlay, hint: HINT_ASM,
+const printlist = createPrintlist({ S, api, recs: asmRecs, instOf: id => instOf(id), hit: ev => hitInstance(ev, S.section.on), overlay, hint: HINT,
   toast: (m, err) => toast(m, err), paint: () => paint(), checkBox: () => checkBox,
   enter: () => {
     if (S.measure) setMeasure(false);

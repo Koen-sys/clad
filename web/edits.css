@@ -43,7 +43,6 @@
 #edits .ed-sec{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--mute);margin:6px 0 4px;font-weight:600}
 #edits .ed-sec .mute{text-transform:none;letter-spacing:0;font-weight:400}
 #edits .ed-list{overflow:visible;max-height:none}
-#edits .ed-empty{font-size:12px;padding:4px 0}
 #edits .ed-sendbox{display:flex;flex-direction:column;gap:6px;margin-top:6px}
 #edits .ed-why{font-size:12px}
 #edits .ed-card{border:1px solid var(--acc2);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:6px;background:color-mix(in srgb,var(--acc2) 6%,var(--panel))}

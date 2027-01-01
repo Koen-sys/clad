@@ -13,9 +13,8 @@ const tray = document.createElement('section');
 tray.id = 'edits'; tray.hidden = true;
 tray.innerHTML = `<div class="ed-hd"><b>Edits</b><span class="ubadge ed-n">0</span><span class="mute ed-sub"></span></div>
   <div class="ed-scroll">
-    <div class="ed-drafts"><div class="ed-sec">Drafts <span class="mute">collected, not sent yet</span></div>
+    <div class="ed-drafts"><div class="ed-sec">Drafts</div>
       <div class="ed-list"></div>
-      <div class="ed-empty mute">Nothing collected yet. Select something on the model, describe the change above and press Add to edits.</div>
       <div class="ed-sendbox"><input class="ed-note" placeholder="Anything general?">
         <button class="primary ed-send" disabled>Send 0 edits to the Designer</button><div class="ed-why mute"></div></div></div>
     <div class="ed-inprog"></div>
@@ -55,7 +54,6 @@ function draw() {
   badge.hidden = !(n || ob.length); badge.textContent = n + ob.length;
   tray.querySelector('.ed-n').textContent = n;
   tray.querySelector('.ed-sub').textContent = ob.length ? `batch #${ob[0].id} in progress` : '';
-  tray.querySelector('.ed-empty').hidden = !!n;
   drawDrafts(); drawSend(); paintProgress(); drawHist();
 }
 function drawSend() {

@@ -103,7 +103,20 @@ def words(pg, slug):
           and foot.get_attribute("title") == "v1", (foot.inner_text(), foot.get_attribute("title")))
 
 
-CHECKS = [layout, sims, words]
+def quiet(pg, slug):
+    check("no standing hint line under the viewer", pg.inner_text("#hint").strip() == "", pg.inner_text("#hint"))
+    pg.click(".navhelp-btn")
+    help = pg.inner_text(".navhelp")
+    check("what it said is under the ? button", all(w in help for w in ("Lasso", "Double-click", "Drag a part", "Ctrl+Z")), help)
+    pg.click(".navhelp-btn"); pg.click("#measbtn")
+    check("measure keeps one short line", pg.inner_text("#hint") == "Click two things to measure", pg.inner_text("#hint"))
+    pg.click("#measbtn")
+    pg.click("[data-tab=comments]")
+    got = [pg.get_attribute("#ctext", "placeholder"), pg.get_attribute("#mtext", "placeholder"), pg.inner_text("#selchips"), pg.inner_text("#edits .ed-drafts")]
+    check("short labels in the edit and chat boxes", got[:3] == ["What should change?", "Message the Designer…", "Whole part"] and "collected" not in got[3], got)
+
+
+CHECKS = [layout, sims, words, quiet]
 
 proc, tmp = start_server()
 try:
