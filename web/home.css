@@ -37,11 +37,11 @@
 #projlist .card.proj:hover{background:var(--hover)}
 #projlist .card.proj.on{background:var(--chip)}
 #projlist .card.proj:focus-visible,.hsproj:focus-visible,.pimg:focus-visible,.pbtns a:focus-visible,.ghead:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
-.th{flex:none;width:64px;height:48px;background:#1e2127;border-radius:7px;display:flex;align-items:center;justify-content:center;overflow:hidden;color:var(--mute);isolation:isolate}
-.th img{width:100%;height:100%;object-fit:contain}
+span.th{flex:none;width:64px;height:48px;background:#1e2127;border-radius:7px;display:flex;align-items:center;justify-content:center;overflow:hidden;color:var(--mute);isolation:isolate}
+span.th img{width:100%;height:100%;object-fit:contain}
 /* old viewer pictures are blue-grey on dark blue, newer ones beige on transparent: one warm grey, and "lighten" turns
    every dark background into the well's own colour */
-.th img,.tpic>img,.pimg img{mix-blend-mode:lighten;filter:grayscale(1) sepia(.18)}
+span.th img,.tpic>img,.pimg img{mix-blend-mode:lighten;filter:grayscale(1) sepia(.18)}
 .card.proj .bd{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;line-height:1.3}
 .card.proj .bd b{margin:0;font-size:15px;font-weight:600;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
 .card.proj .bd span{font-size:13px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
