@@ -131,7 +131,7 @@ function tileHtml(p, x) {
     + (x.open_edits ? `<span class="mark edits" title="${edits}">${icon('message')}${x.open_edits}</span>` : '')
     + (x.kind === 'library' ? `<span class="mark lib" title="From the component library">${icon('library')}</span>` : '');
   // only what is worth a look is shown: more than one in the assembly, or none (unless the filter already says so)
-  const note = x.instances > 1 ? `×${x.instances}` : !x.instances && !(H.filter === 'loose' && !H.q) ? 'not placed' : '';
+  const note = x.instances > 1 ? `×${x.instances}` : !x.instances && hasAsm(p) && !(H.filter === 'loose' && !H.q) ? 'not placed' : '';
   const inner = `<span class="tpic">${pic(x.thumbnail)}${marks ? `<span class="marks">${marks}</span>` : ''}</span>
       <span class="ttext">${editing ? editInput(H.edit.value, 'Part name') : `<span class="tname">${esc(x.name)}</span>`}
       <span class="tline"><span class="tsize">${esc(size)}</span>${note ? `<span class="tuse">${note}</span>` : ''}</span></span>`;
@@ -156,7 +156,7 @@ function headHtml(p) {
     <a class="pimg" href="${esc(openHref(p))}" aria-label="${openLabel(p)}: ${esc(p.name)}" title="${openLabel(p)}">${pic(p.thumbnail)}</a>
     <div class="pinfo">
       <div class="ptitle" data-key="title">${name || `<h1 title="${esc(p.name)}">${esc(p.name)}</h1>${pen('name', 'Rename project')}`}</div>
-      <div class="pfacts" data-key="facts">${[plural(p.parts.length, 'part'), `${placed} placed`, open ? plural(open, 'open edit') : ''].filter(Boolean).join(' · ')}</div>
+      <div class="pfacts" data-key="facts">${[plural(p.parts.length, 'part'), placed ? `${placed} placed` : '', open ? plural(open, 'open edit') : ''].filter(Boolean).join(' · ')}</div>
       ${p.description ? about : ''}
       <div class="pbtns" data-key="open"><a class="btnlink primary" href="${esc(openHref(p))}">${openLabel(p)}</a></div>
       ${p.description ? '' : about}

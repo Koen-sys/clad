@@ -116,7 +116,23 @@ def quiet(pg, slug):
     check("short labels in the edit and chat boxes", got[:3] == ["What should change?", "Message the Designer…", "Whole part"] and "collected" not in got[3], got)
 
 
-CHECKS = [layout, sims, words, quiet]
+def facts(pg, slug):
+    pg.goto(f"{BASE}/#/{slug}/part/lid"); pg.wait_for_selector("#stats span", timeout=30000)
+    t = pg.inner_text("#stats")
+    check("the part facts name no face and edge counts; they are in the tooltip",
+          "Faces" not in t and "Size" in t and "faces" in pg.get_attribute("#stats", "title"), t)
+    one = api("/api/projects", "POST", {"name": f"single-{int(time.time())}"})["slug"]
+    api(f"/api/projects/{one}/parts", "POST", {"name": "block"})
+    api(f"/api/projects/{one}/parts/block/versions", "POST", {"source": PART, "message": "test"})
+    for i in api(f"/api/projects/{one}")["assembly"]["instances"]:
+        api(f"/api/projects/{one}/assembly/instances/{i['id']}", "DELETE")
+    pg.goto(f"{BASE}/#/"); pg.wait_for_selector(f"#projlist >> text=single-", timeout=30000); pg.click("#projlist >> text=single-")
+    pg.wait_for_selector("#hmain .tile", timeout=15000); pg.wait_for_timeout(300)
+    t = pg.inner_text("#hmain")
+    check("a single part with no assembly is not called 'not placed' or '0 placed'", "placed" not in t, t)
+
+
+CHECKS = [layout, sims, words, quiet, facts]
 
 proc, tmp = start_server()
 try:

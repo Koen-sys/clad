@@ -657,8 +657,8 @@ function renderPart() {
   $('#stats').innerHTML = [
     ['Size', sz.length ? sz.map(v => fmt(v, 1)).join(' × ') + ' mm' : '–'], ['Volume', fmt((st.volume_mm3 || 0) / 1000, 2) + ' cm³'],
     ['Est. mass', `${fmt(st.mass_g || 0, 1)} g ${esc(S.project.printer.material || '')}`],
-    ['Faces / edges', `${st.faces} / ${st.edges}`],
     ...(st.library ? [['Library', st.library.map(u => `${u.slug} r${u.rev}`).join(', ')]] : [])].map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('');
+  $('#stats').title = `${st.faces} faces, ${st.edges} edges`;
   window.CladLibrary?.partExtras(S.part, S.project);      // library parts: read-only note + "Update to revision N"
   const labels = { 'part.stl': 'STL', 'part.step': 'STEP' };
   $('#downloads').innerHTML = (S.version.files.includes('part.stl') ? printLink(`${S.project.slug}/${S.part.slug}`) : '')
