@@ -147,6 +147,8 @@ def menus(pg, slug):
     pg.click("#toolsbtn")
     heads = pg.evaluate("[...document.querySelectorAll('#toolsmenu [role=group] > div')].map(e => [e.textContent, e.scrollWidth <= e.clientWidth, Math.round(e.getBoundingClientRect().height)])")
     check("the Tools headings are whole (not squeezed into a picture box)", [h[0] for h in heads] == ["Simulations", "Check", "Images"] and all(h[1] and h[2] < 30 for h in heads), heads)
+    pg.goto(f"{BASE}/#/library"); pg.wait_for_selector("#libq", timeout=30000); pg.wait_for_timeout(500)
+    check("the library has no explanation paragraph", pg.locator(".libsub").count() == 0)
 
 
 CHECKS = [layout, sims, words, quiet, facts, changes, menus]
