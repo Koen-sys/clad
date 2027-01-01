@@ -487,7 +487,7 @@ const frames = createFrames({ renderer, scene, camera, canvas, plane: clipPlane,
 function loop() {
   requestAnimationFrame(loop);
   controls.update(); hlPulse(); section.tick(); profile.tick(); guide?.tick();
-  if (frames.due()) { const show = hideTiny(asmRecs, camera, canvas.height); renderer.render(scene, camera); show(); updatePins(); updateLabels(); frames.done(); }
+  if (!$('#proj').hidden && frames.due()) { const show = hideTiny(asmRecs, camera, canvas.height); renderer.render(scene, camera); show(); updatePins(); updateLabels(); frames.done(); }
 }
 
 // ---------------------------------------------------------------- comments UI

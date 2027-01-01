@@ -1,5 +1,6 @@
 """Headless check that an open, idle page does no needless work: the assembly view does not ask for the part list again and
-again (for the Generative design section, which only Part view shows), and the section is there again in Part view.
+again (for the Generative design section, which only Part view shows), the start page draws no 3D frames, and both still
+work when they are opened again.
 usage: python tests/browser_idle_requests.py            env: CLAD_URL (default: starts its own server on port 8861)"""
 import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
@@ -69,6 +70,12 @@ try:
         pg.evaluate(f"location.hash = '#/{slug}/part/b'")
         pg.wait_for_function(gensec, timeout=20000)
         check("part view again: Generative design is there", True)
+        pg.evaluate("location.hash = '#/'"); pg.wait_for_timeout(1500)
+        d = pg.evaluate("CLAD_FRAMES.drawn"); pg.wait_for_timeout(4000); n = pg.evaluate("CLAD_FRAMES.drawn") - d
+        check("start page: no 3D frames", n == 0, f"{n} frames in 4 s")
+        d = pg.evaluate("CLAD_FRAMES.drawn")
+        pg.evaluate(f"location.hash = '#/{slug}/assembly'"); pg.wait_for_timeout(3000)
+        check("back in the assembly: drawn again", pg.evaluate("CLAD_FRAMES.drawn") > d and pg.evaluate("CLAD.shownMeshes().length") >= 2)
         b.close()
 finally:
     if proc: proc.terminate(); proc.wait(10)
