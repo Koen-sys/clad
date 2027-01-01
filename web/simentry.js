@@ -19,11 +19,17 @@ function ensure(host, id) {
   if (!el) { el = document.createElement('section'); el.id = id; host.appendChild(el); }
   return el;
 }
-const stat = s => { const r = s.last_run; return !r ? 'never run' : `run ${r.n} ${r.status}` + (r.safety_factor != null ? `, SF ${(+r.safety_factor).toPrecision(3)}` : '') + (r.freq1 != null ? `, ${(+r.freq1).toPrecision(4)} Hz` : ''); };
+// one short line per study: what it says now; bodies, run number and part stay in the tooltip
+const stat = s => { const r = s.last_run; return !r ? 'not run' : r.status !== 'done' ? r.status
+  : [r.safety_factor != null && `SF ${(+r.safety_factor).toPrecision(3)}`, r.freq1 != null && `${(+r.freq1).toPrecision(4)} Hz`].filter(Boolean).join(', ') || 'done'; };
+const detail = s => `${s.bodies.length > 1 ? s.bodies.length + ' bodies' : s.part.name} · ${s.type}${s.last_run ? ` · run ${s.last_run.n} ${s.last_run.status}` : ''}`;
+const SHOWN = 3;                     // the rest wait behind "+N more"
+let allShown = null;                 // the project whose whole list was asked for
 function list(studies, partSlug) {
-  const rows = studies.filter(s => !partSlug || s.part.slug === partSlug);
-  return rows.map(s => `<div class="simrow" data-id="${s.id}" role="button" tabindex="0"><b>${esc(s.name)}</b>
-    <span class="mute">${s.bodies.length > 1 ? s.bodies.length + ' bodies' : esc(s.part.name)} &middot; ${['modal', 'vibration'].includes(s.type) ? s.type + ' &middot; ' : ''}${esc(stat(s))}${s.part_changed ? ' &middot; part changed' : ''}</span></div>`).join('') || '<div class="mute">No simulations yet</div>';
+  const rows = studies.filter(s => !partSlug || s.part.slug === partSlug), all = allShown === route().proj;
+  const html = (all ? rows : rows.slice(0, SHOWN)).map(s => `<div class="simrow" data-id="${s.id}" role="button" tabindex="0" title="${esc(detail(s))}"><b>${esc(s.name)}</b>
+    <span class="mute">${esc(stat(s))}${s.part_changed ? ' &middot; part changed' : ''}</span></div>`).join('');
+  return html + (rows.length > SHOWN ? `<button type="button" class="simmore">${all ? 'Show fewer' : `+${rows.length - SHOWN} more`}</button>` : '');
 }
 // A new study of `type` (on the part `slug`, or with every assembly instance as a body), opened in the sim window.
 export async function simulate(proj, { asm = false, slug = null, type = 'static' } = {}) {
@@ -50,12 +56,13 @@ async function refresh() {
     const el = ensure(host, id);
     if (id === 'simsec-asm') { const ck = $('#checksec'); if (ck && el.nextElementSibling !== ck) el.after(ck); }   // Check sits under Simulations
     el.innerHTML = `<div class="row"><h3 class="grow">Simulations</h3><button class="simnew" title="${slug || id === 'simsec-part' ? 'Stress, deflection and vibration of this part' : 'Stress, deflection and vibration of the whole assembly (bonded parts)'}">Simulate${slug || id === 'simsec-part' ? '' : ' assembly'}</button></div><div class="simlist">${list(studies, slug)}</div>`;
+    el.querySelector('.simmore')?.addEventListener('click', () => { allShown = allShown === proj ? null : proj; refresh(); });
     el.querySelector('.simnew')?.addEventListener('click', () => simulate(proj, { asm: id === 'simsec-asm', slug }));
     el.querySelectorAll('.simrow').forEach(r => { r.onclick = () => open(proj, +r.dataset.id); r.onkeydown = e => { if (e.key === 'Enter') r.click(); }; });
   }
 }
 const st = document.createElement('style');
-st.textContent = '.simrow{padding:5px 8px;border:1px solid var(--line);border-radius:8px;margin-top:6px;cursor:pointer;font-size:12px;display:flex;flex-direction:column}.simrow:hover{border-color:var(--acc)}';
+st.textContent = '.simrow{padding:5px 8px;border:1px solid var(--line);border-radius:8px;margin-top:6px;cursor:pointer;font-size:12px;display:flex;flex-direction:column}.simrow:hover{border-color:var(--acc)}.simmore{margin-top:6px;font-size:12px;padding:2px 8px}';
 document.head.appendChild(st);
 addEventListener('hashchange', () => setTimeout(refresh, 400));
 addEventListener('focus', refresh);

@@ -1,0 +1,98 @@
+"""Headless check of the quiet screens: what a user sees is short and plain, the detail stays reachable, and the 3D view
+stays large in a narrow window.
+usage: python tests/browser_usability.py    env: CLAD_URL (default: starts its own server on port 8860)"""
+import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(os.environ.get("CLAD_ROOT") or Path(__file__).resolve().parents[1])
+BASE = os.environ.get("CLAD_URL", "http://127.0.0.1:8860")
+PART = "from build123d import *\npart = Box(60, 40, 10, align=(Align.CENTER, Align.CENTER, Align.MIN)) - Pos(15, 0, 0) * Cylinder(2.5, 30)\n"
+res, errs = [], []
+
+
+def check(name, ok, extra=""):
+    res.append(bool(ok)); print(("PASS " if ok else "FAIL ") + name + (f"  [{extra}]" if extra != "" and not ok else ""), flush=True)
+
+
+def api(path, method="GET", body=None):
+    r = urllib.request.Request(BASE + path, method=method, data=json.dumps(body).encode() if body is not None else None,
+                               headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(r, timeout=180) as f:
+        d = f.read()
+        return json.loads(d) if d else None
+
+
+def start_server():
+    if "CLAD_URL" in os.environ:
+        return None, None
+    tmp = Path(tempfile.mkdtemp(prefix="clad-usability-"))
+    env = {**os.environ, "CLAD_DATA": str(tmp / "data"), "CLAD_WORK": str(tmp / "work"), "CLAD_BACKUP_DIR": str(tmp / "bk"),
+           "CLAD_LIBRARY_SEED": "0", "LD_LIBRARY_PATH": f"{ROOT / 'syslibs/root/usr/lib/x86_64-linux-gnu'}"}
+    log = open(tmp / "server.log", "w")
+    proc = subprocess.Popen([str(ROOT / ".venv/bin/python"), "-m", "uvicorn", "server.app:app", "--host", "127.0.0.1", "--port",
+                             BASE.rsplit(":", 1)[1]], cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT)
+    for _ in range(150):
+        try:
+            urllib.request.urlopen(BASE + "/healthz", timeout=1)
+            return proc, tmp
+        except Exception:
+            if proc.poll() is not None:
+                break
+            time.sleep(0.2)
+    proc.kill()
+    sys.exit("server did not start:\n" + (tmp / "server.log").read_text()[-2000:])
+
+
+def make():
+    slug = api("/api/projects", "POST", {"name": f"usability-{int(time.time())}"})["slug"]
+    for part in ("plate", "lid"):
+        api(f"/api/projects/{slug}/parts", "POST", {"name": part})
+        v = api(f"/api/projects/{slug}/parts/{part}/versions", "POST", {"source": PART, "message": "test"})
+        if v.get("status") not in (None, "ok"): sys.exit(f"build failed: {json.dumps(v)[:1500]}")
+    for i in api(f"/api/projects/{slug}")["assembly"]["instances"]:      # the first build places its part by itself
+        api(f"/api/projects/{slug}/assembly/instances/{i['id']}", "DELETE")
+    for k, part in enumerate(("plate", "lid")):
+        api(f"/api/projects/{slug}/assembly/instances", "POST", {"part": part, "at": [0, 0, 20 * k]})
+    for i in range(5):
+        api(f"/api/projects/{slug}/sims", "POST", {"part": "plate", "name": f"study {i}", "type": "static"})
+    return slug
+
+
+# ------------------------------------------------------------------ checks (each takes the page, on the assembly)
+def layout(pg, slug):
+    for w, least in ((900, 400), (1300, 680)):
+        pg.set_viewport_size({"width": w, "height": 800}); pg.wait_for_timeout(500)
+        box = pg.evaluate("[document.querySelector('#viewport').clientWidth, document.querySelector('#toolbar').offsetHeight]")
+        check(f"{w} px: the 3D view is at least {least} px wide and the toolbar at most 130 px high", box[0] >= least and box[1] <= 130, box)
+
+
+def sims(pg, slug):
+    pg.wait_for_selector("#simsec-asm .simmore", timeout=30000)
+    rows = pg.locator("#simsec-asm .simrow")
+    check("three studies shown, the rest behind a button", rows.count() == 3 and pg.inner_text("#simsec-asm .simmore") == "+2 more", rows.count())
+    check("a row says only what matters, the rest is in its tooltip",
+          "not run" in rows.first.inner_text() and "static" not in rows.first.inner_text() and "static" in rows.first.get_attribute("title"), rows.first.inner_text())
+    pg.click("#simsec-asm .simmore"); pg.wait_for_timeout(600)
+    check("all studies after the button", rows.count() == 5, rows.count())
+
+
+CHECKS = [layout, sims]
+
+proc, tmp = start_server()
+try:
+    slug = make()
+    with sync_playwright() as p:
+        b = p.chromium.launch(args=["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
+        for fn in CHECKS:
+            pg = b.new_page(viewport={"width": 1300, "height": 800})
+            pg.on("pageerror", lambda e: errs.append("pageerror " + str(e)))
+            pg.goto(f"{BASE}/#/{slug}/assembly")
+            pg.wait_for_function("window.CLAD && CLAD.shownMeshes().length === 2", timeout=40000); pg.wait_for_timeout(700)
+            fn(pg, slug); pg.close()
+        b.close()
+finally:
+    if proc: proc.terminate(); proc.wait(10)
+    if tmp: shutil.rmtree(tmp, ignore_errors=True)
+check("no page errors", not errs, errs)
+print(f"{sum(res)}/{len(res)} passed"); sys.exit(0 if all(res) else 1)

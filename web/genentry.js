@@ -16,7 +16,7 @@ async function api(path, opt = {}) {
 const stat = s => { const r = s.last_run; return !r ? 'never run' : `run ${r.n} ${r.status}` + (r.safety_factor != null ? `, SF ${(+r.safety_factor).toPrecision(3)}` : ''); };
 function list(studies) {
   return studies.map(s => `<div class="simrow" data-id="${s.id}" role="button" tabindex="0"><b>${esc(s.name)}</b>
-    <span class="mute">${esc(s.design_info?.name || s.config.design.part)} &middot; ${esc(stat(s))}${s.part_changed ? ' &middot; part changed' : ''}</span></div>`).join('') || '<div class="mute">No studies yet</div>';
+    <span class="mute">${esc(s.design_info?.name || s.config.design.part)} &middot; ${esc(stat(s))}${s.part_changed ? ' &middot; part changed' : ''}</span></div>`).join('');
 }
 function place(host, el) {                 // under Simulations, whichever of the two sections was added first
   const sim = document.getElementById('simsec-part');

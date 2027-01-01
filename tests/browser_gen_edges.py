@@ -259,7 +259,7 @@ with sync_playwright() as p:
     check("several parts: the design part lists its study", pg.locator("#gensec-part .simrow").count() >= 1)
     pg.goto(f"{BASE}/#/{SLUG}/part/spacer")
     time.sleep(3)
-    check("another part: its own empty list", "No studies yet" in pg.inner_text("#gensec-part"), pg.inner_text("#lp-part"))
+    check("another part: its own empty list", pg.locator("#gensec-part .simrow").count() == 0, pg.inner_text("#lp-part"))
 
     def as_library(route):
         data = route.fetch().json()
