@@ -24,7 +24,9 @@ POLL = 1.0
 MAX_STATES = 16                                                   # sessions kept; the least recently asked for goes first
 MAIN_TAIL = 2 * 1024 * 1024                                       # the main file is huge: start this far before its end
 AGENT_TAIL = 256 * 1024
-VERBS = {"Read": "Reading", "Edit": "Editing", "Write": "Writing"}
+# the user reads these: what is done to the design, never a file name
+VERBS = {"Read": "Looking at", "Edit": "Changing", "Write": "Changing"}
+IMAGES = (".png", ".jpg", ".jpeg", ".webp", ".gif")
 INTERRUPTED = "[Request interrupted by user"
 NOT_A_TURN = ("isMeta", "queueTranscriptOnly", "isCompactSummary")  # user lines the session only records
 LOCAL = ("<command-", "<local-command-", "<bash-")               # slash commands and `!` commands
@@ -91,7 +93,12 @@ def _action(block):
         return _clip(d, 120)
     f = inp.get("file_path")
     if name in VERBS and isinstance(f, str) and os.path.basename(f):
-        return _clip(f"{VERBS[name]} {os.path.basename(f)}", 120)
+        base = os.path.basename(f).lower()
+        if base.endswith(IMAGES):
+            return "Looking at a picture"
+        if base.endswith(".py"):
+            return f"{VERBS[name]} the design"
+        return "Reading notes" if name == "Read" else "Writing notes"
     return None
 
 

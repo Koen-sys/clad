@@ -275,7 +275,7 @@ def test_partial_line_and_only_useful_actions(service, proj, tr):
     tr.user()
     ask(service, slug, "go")
     tr.tool("Read", {"file_path": "/home/x/secretdir/part.py"})
-    assert state(pid)["step"] == "Reading part.py"
+    assert state(pid)["step"] == "Looking at the design"
     tr.tool("Bash", {"command": SECRET_CMD})                   # no description: the previous text stays
     tr.tool("Agent", {"description": "Not a step", "prompt": SECRET_PROMPT, "run_in_background": False})
     line = json.dumps({"type": "assistant", "timestamp": iso(), "message": {"content": [
@@ -411,3 +411,9 @@ def test_agent_launched_within_the_poll_interval_before_the_read_counts(service,
     state(pid)
     time.sleep(1.05)
     assert [a["description"] for a in state(pid)["agents"]] == ["Just started"] and state(pid)["state"] == "working"
+
+
+def test_file_actions_name_no_files():
+    act = lambda tool, f: resident._action({"name": tool, "input": {"file_path": f}})
+    assert [act("Read", "/s/shots/all.png"), act("Edit", "/w/part.py"), act("Read", "/n/Log.md"), act("Write", "/n/plan.txt")] == [
+        "Looking at a picture", "Changing the design", "Reading notes", "Writing notes"]

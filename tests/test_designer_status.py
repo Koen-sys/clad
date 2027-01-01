@@ -153,7 +153,7 @@ def test_reporter_reads_fake_transcripts(appmod, designer, project, tmp_path, mo
         assert rep.tick({project: pid}, now=100) is None
         path, body = sent[0]
         assert path == url(project) and body["turn_open"] and body["action"]["text"] == "Building the lid"
-        assert [(a["description"], a["action"]["text"]) for a in body["agents"]] == [("Make the lid", "Editing part.py")]
+        assert [(a["description"], a["action"]["text"]) for a in body["agents"]] == [("Make the lid", "Changing the design")]
         assert [u[1] for u in body["usage"]] == [100, 200, 7] and "SECRET" not in json.dumps(body)
         rep.tick({project: pid}, now=102)
         assert len(sent) == 1                                   # unchanged: nothing sent until the heartbeat

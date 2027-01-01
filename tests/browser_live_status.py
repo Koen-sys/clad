@@ -163,7 +163,7 @@ try:
         api("/api/projects/live-demo/versions", {"source": BOX.format(40), "message": "bigger board"}, agent=True)
         stage("5 build", lambda s, o: not s["hidden"] and "working" in s["cls"] and s["agents"] == "· 2 agents"
               and "Done" not in s["text"] and (not o or any(r.startswith("v2 built") for r in s["rows"])
-                                               and not any("Running part.py" in r for r in s["rows"])))
+                                               and not any("Building the shape" in r for r in s["rows"])))
         try:
             api("/api/projects/live-demo/versions", {"source": "raise ValueError('bad slot')\n", "message": "x"}, agent=True)
         except urllib.error.HTTPError as e:

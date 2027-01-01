@@ -40,8 +40,8 @@ KEEP_ROWS = 500
 
 STAGES = ["queued", "running", "exporting", "checks", "anchoring"]      # the 5 segments of the build indicator
 STAGE_IDX = {"queued": 0, "running": 1, "exporting": 2, "meshing": 2, "checks": 3, "anchoring": 4}
-STAGE_TEXT = {"queued": "Build queued", "running": "Running part.py", "exporting": "Exporting STEP/STL/3MF",
-              "meshing": "Meshing the faces", "checks": "Running print checks", "anchoring": "Re-anchoring comments"}
+STAGE_TEXT = {"queued": "Build queued", "running": "Building the shape", "exporting": "Saving the files",
+              "meshing": "Preparing the 3D view", "checks": "Checking that it prints", "anchoring": "Keeping your comments in place"}
 
 router = APIRouter()
 SHUTDOWN = threading.Event()     # set by server.serve on SIGTERM/SIGINT: SSE streams end, normal requests keep draining
@@ -1076,12 +1076,6 @@ def _resolve(path):
     return None, None, None
 
 
-def _pick(s):
-    if not isinstance(s, dict):
-        return "?"
-    k = s.get("kind", "?")
-    base = f"{k} {s['id']}" if k in ("face", "edge", "vertex") and s.get("id") is not None else k
-    return (f"#{s['instance']} " if s.get("instance") is not None else "") + base
 
 
 def _json(raw):
@@ -1146,17 +1140,12 @@ def _after(method, path, query, agent, body, resp, pre):
         if seg[1] == "projects" and rest[-1:] == ["comments"] and "all=1" not in query:
             step(pid, "Reading comments", part=part, kind="auto")
         elif seg[1] == "versions" and seg[-2:-1] == ["files"] and seg[-1] == "part.py" and vrow:
-            step(pid, f"Opened {vrow['slug']}/part.py", part=vrow["slug"], kind="auto")
+            step(pid, f"Looking at {vrow['slug']}", part=vrow["slug"], kind="auto")
         elif seg[1] == "projects" and rest[-2:] == ["assembly", "check"]:
             step(pid, "Checking assembly", kind="auto")
         return
     if agent and method == "POST" and (seg[-1] == "measure"):
-        if rest[-2:] == ["assembly", "measure"]:
-            what = "Measuring in the assembly: "
-        else:
-            what = "Measuring "
-        a, bb = (b or {}).get("a"), (b or {}).get("b")
-        step(pid, what + _pick(a) + (f" ↔ {_pick(bb)}" if bb else ""), part=part, kind="auto")
+        step(pid, "Measuring", part=part, kind="auto")
         return
     if agent and seg[1] == "projects" and rest[:1] == ["mates"] and method != "GET":
         step(pid, "Setting mates" if method != "DELETE" else "Removing a mate", kind="auto")

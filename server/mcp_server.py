@@ -309,7 +309,7 @@ def t_get_part(c):
     head = f"part {pt['slug']} (kind {pt['kind']}). Latest build: {summary}"
     if err:
         head += "\nThe last build after that FAILED: " + scrub(_short(err, 3000))
-    activity.step(p["id"], f"Opened {pt['slug']}/part.py", part=pt["slug"], kind="auto")
+    activity.step(p["id"], f"Looking at {pt['slug']}", part=pt["slug"], kind="auto")
     out = [_text(head), _text(chunk or "(no code yet)")]
     if more > 0:
         out.append(_text(f"[{more} more characters: call get_part with offset={offset + len(chunk)}]"))
