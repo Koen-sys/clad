@@ -16,8 +16,10 @@ the travel limits). The solved transforms are written into the instances' tx..rz
 import json
 import logging
 import math
+import threading
 import time
-from collections import deque
+from collections import OrderedDict, deque
+from functools import lru_cache
 
 import numpy as np
 from scipy.optimize import least_squares
@@ -135,14 +137,30 @@ def rel_T(m, q):
 
 
 def conn_matrix(c):
+    """The connector frame as a 4x4 in part coordinates (read only: equal connectors share one array)."""
     f = c["frame"]
-    z = unit(f["z"])
-    x = np.asarray(f["x"], dtype=float)
+    return _conn_matrix(tuple(f["o"]), tuple(f["z"]), tuple(f["x"]), tuple(c.get("off") or (0, 0, 0)), c.get("rot") or 0, bool(c.get("flip")))
+
+
+@lru_cache(maxsize=2048)
+def _conn_matrix(o, z, x, off, rot, flip):
+    z = unit(z)
+    x = np.asarray(x, dtype=float)
     x = unit(x - (x @ z) * z)
     F = np.eye(4)
-    F[:3, 0], F[:3, 1], F[:3, 2], F[:3, 3] = x, np.cross(z, x), z, f["o"]
-    M = F @ hom(None, c.get("off") or [0, 0, 0]) @ hom(Rz(c.get("rot") or 0))
-    return M @ RXPI if c.get("flip") else M
+    F[:3, 0], F[:3, 1], F[:3, 2], F[:3, 3] = x, np.cross(z, x), z, o
+    M = F @ hom(None, off) @ hom(Rz(rot))
+    return _frozen(M @ RXPI if flip else M)
+
+
+def _frozen(a):
+    a.flags.writeable = False
+    return a
+
+
+# analyze() is numeric (one pose pass per free coordinate) and the assembly is asked for far more often than it changes,
+# so its last results are kept, keyed by everything it reads.
+_ANALYZED, _ANALYZED_MAX, _ANALYZED_LOCK = OrderedDict(), 32, threading.Lock()
 
 
 # ---------------------------------------------------------------- the network of one connected group
@@ -296,7 +314,26 @@ class Net:
 
     # ---- degrees of freedom
     def analyze(self, T0, qd):
-        """-> (dof per instance, mechanism dof, nullspace N, var slots, Jp per instance) at the current state."""
+        """-> (dof per instance, mechanism dof, nullspace N, var slots, Jp per instance) at the current state.
+        The result is shared between calls with the same state: read it, don't change it."""
+        key = (tuple(self.ids), self.root, tuple(self.insts[i]["T"].tobytes() for i in (self.root, *self.pinned)),
+               tuple((m["id"], m["type"], m["a"], m["b"], m["Ca"].tobytes(), m["Cb"].tobytes(), m["offset"], m["angle"],
+                      tuple(qd[m["id"]])) for m in self.mates))
+        with _ANALYZED_LOCK:
+            hit = _ANALYZED.get(key)
+            if hit:
+                _ANALYZED.move_to_end(key)
+                return hit
+        out = self._analyze(qd)
+        for a in (out[2], *out[4].values()):
+            _frozen(a)
+        with _ANALYZED_LOCK:
+            _ANALYZED[key] = out
+            while len(_ANALYZED) > _ANALYZED_MAX:
+                _ANALYZED.popitem(last=False)
+        return out
+
+    def _analyze(self, qd):
         var = [m["id"] for m in self.mates if ncoords(m["type"])]
         slots, n = self.slots(var)
         if n == 0:
