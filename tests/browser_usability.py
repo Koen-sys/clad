@@ -64,7 +64,7 @@ def layout(pg, slug):
     for w, least in ((900, 370), (1300, 680)):
         pg.set_viewport_size({"width": w, "height": 800}); pg.wait_for_timeout(500)
         box = pg.evaluate("[document.querySelector('#viewport').clientWidth, document.querySelector('#toolbar').offsetHeight]")
-        check(f"{w} px: the 3D view is at least {least} px wide and the toolbar at most 150 px high", box[0] >= least and box[1] <= 150, box)
+        check(f"{w} px: the 3D view is at least {least} px wide and the toolbar at most 130 px high", box[0] >= least and box[1] <= 130, box)
 
 
 def sims(pg, slug):

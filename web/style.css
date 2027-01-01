@@ -86,10 +86,6 @@ aside section{padding:14px;border-bottom:1px solid var(--line)}
 .seg button:first-child{border-radius:6px 0 0 6px;margin-left:0}.seg button:last-child{border-radius:0 6px 6px 0}.seg button:only-child{border-radius:6px}
 .seg{gap:0}
 #secpos{width:120px}
-/* narrow window: slimmer side panels and tighter buttons, so the 3D view stays the largest thing */
-@media (max-width:1100px){#proj{grid-template-columns:200px minmax(0,1fr) 320px}
-  #toolbar{padding-left:6px;display:flex;flex-wrap:wrap;align-content:flex-start;align-items:center}#toolbar[hidden]{display:none}#toolbar>.seg{margin:4px 6px 4px 0}#asmbar{order:1}#asmbar[hidden]{display:none}#toolbar .seg button{padding:3px 7px}
-  #asmbar{gap:6px;margin:4px 6px 4px 0}#asmbar>.mute{display:none}#asmbar .dl{gap:4px}#left section{padding:10px}#left .row{flex-wrap:wrap}}
 #viewport{position:relative;flex:1;min-height:0;min-width:0;overflow:hidden}
 #c{width:100%;height:100%;display:block;outline:none}
 #pins{position:absolute;inset:0;pointer-events:none}
@@ -309,3 +305,7 @@ html.app .brand .ic{display:block;width:18px;height:18px}
 body.guiding #hint,body.guiding #plseg{display:none}
 .gcard .qhd{display:flex;align-items:center;gap:6px;font-size:11px;font-weight:600;color:var(--acc);text-transform:uppercase;letter-spacing:.04em;margin-bottom:4px}
 .ctxmenu.gmenu{position:fixed;z-index:60}
+/* narrow window: slimmer side panels and tighter buttons, so the 3D view stays the largest thing */
+@media (max-width:1100px){#proj{grid-template-columns:200px minmax(0,1fr) 320px}
+  #toolbar{padding-left:6px;display:flex;flex-wrap:wrap;align-content:flex-start;align-items:center}#toolbar[hidden]{display:none}#toolbar>.seg{margin:4px 6px 4px 0}#asmbar{order:1}#asmbar[hidden]{display:none}#toolbar>.seg:has([data-view]),#snipseg,#toolsseg{order:2}#toolbar .seg button{padding:3px 7px}
+  #asmbar{gap:6px;margin:4px 6px 4px 0}#asmbar>.mute{display:none}#asmbar .dl{gap:4px}#asmbar .dl a{padding:3px 6px}#left section{padding:10px}#left .row{flex-wrap:wrap}}
