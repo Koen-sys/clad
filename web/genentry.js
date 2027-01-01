@@ -5,7 +5,7 @@ import { openWindow } from './appwindow.js';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const route = () => { const s = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean); return { proj: s[0], part: s[1] === 'part' ? s[2] : null }; };
 const open = (proj, id) => openWindow(`/gen.html#/${encodeURIComponent(proj)}/${id}`, `clad-gen-${proj}-${id}`);
-let seq = 0;
+let seq = 0, none = null;      // the address for which there is no such section: do not ask again and again
 
 async function api(path, opt = {}) {
   const r = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opt, body: opt.body ? JSON.stringify(opt.body) : undefined });
@@ -35,6 +35,7 @@ async function refresh() {
   } catch { return; }
   if (my !== seq) return;
   let el = document.getElementById('gensec-part');
+  none = studies ? null : location.hash;
   if (!studies) { el?.remove(); return; }
   if (!el) { el = document.createElement('section'); el.id = 'gensec-part'; }
   place(host, el);
@@ -55,5 +56,5 @@ setTimeout(refresh, 900);
 setInterval(() => {
   if (document.hidden) return;
   const sim = document.getElementById('simsec-part'), gen = document.getElementById('gensec-part');
-  if (sim && gen) place(sim.parentElement, gen); else if (sim && !gen) refresh();
+  if (sim && gen) place(sim.parentElement, gen); else if (sim && !gen && !sim.parentElement.hidden && none !== location.hash) refresh();   // hidden: the assembly view
 }, 3000);
