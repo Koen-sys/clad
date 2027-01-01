@@ -45,7 +45,7 @@ pub fn answer(mut stream: TcpStream, route: impl FnOnce(&str, &str, &[String], &
     let head = format!(
         "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\n\
          X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; \
-         script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'\r\nCross-Origin-Opener-Policy: same-origin\r\n\r\n",
+         script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; font-src data:; connect-src 'self'; frame-ancestors 'none'\r\nCross-Origin-Opener-Policy: same-origin\r\n\r\n",
         body.len()
     );
     stream.write_all(head.as_bytes()).ok()?;
