@@ -612,7 +612,7 @@ async function postComment(now) {        // default: a draft in the Edits tray; 
   const slug = S.project.slug;
   try {
     S.hover = null; paint(); renderer.render(scene, camera);
-    const snapshot = renderer.domElement.toDataURL('image/png');
+    const snapshot = snapshotUrl();
     // in the assembly the picked points are world coordinates: send part-local ones, and the world point on the side
     const sels = S.selection.filter(s => !asm || s.kind !== 'section').map(s => selOut(s, asm, ai?.id));
     const wp = asm ? (S.selection.find(s => s.inst === ai.id && s.point)?.point || topCentre(ai)) : null;
@@ -868,6 +868,16 @@ function refreshQuestions() {      // re-render the cards whose answered state c
     }
   });
 }
+// What the Designer sees with a comment or message: the view as drawn, at most 1280 px on the long side (a dense screen
+// draws several times that, and every picture is stored). Call right after renderer.render.
+function snapshotUrl() {
+  const c = renderer.domElement, k = Math.min(1, 1280 / Math.max(c.width, c.height));
+  if (k === 1) return c.toDataURL('image/png');
+  const o = document.createElement('canvas');
+  o.width = Math.round(c.width * k); o.height = Math.round(c.height * k);
+  o.getContext('2d').drawImage(c, 0, 0, o.width, o.height);
+  return o.toDataURL('image/png');
+}
 async function answerQuestion(qid, text) {
   const btns = () => $$(`#msgs .qcard[data-qid="${qid}"] .qopt`);
   btns().forEach(b => b.disabled = true);
@@ -888,14 +898,14 @@ function msgHtml(m) {
   if (m.batch_id && window.CladEdits) return window.CladEdits.cardHtml(m, clock(m.created));   // edits.js: batch card
   const chips = (m.description || []).map(d => `<span class="chip" title="${esc(d)}">${esc(plainDesc(d))}</span>`).join('');
   return `<div class="msg ${esc(m.author)}" data-id="${m.id}"><div class="mt">${esc(m.text)}</div>${chips ? `<div class="chips">${chips}</div>` : ''}
-    ${m.snapshot ? `<img src="${esc(m.snapshot)}" alt="snapshot" loading="lazy">` : ''}${(m.images || []).map(u => `<img src="${esc(u)}" alt="attachment" loading="lazy">`).join('')}<span class="tm"${m.version_num ? ` title="v${m.version_num}"` : ''}>${m.author === 'system' || m.author === 'user' ? '' : (m.author === 'claude' ? 'Designer' : esc(m.author)) + ' · '}${clock(m.created)}${C.queued.has(m.id) ? '<span class="q" title="Waiting for the Designer to check in">queued</span>' : ''}</span></div>`;
+    ${m.snapshot ? `<img src="${esc(m.snapshot)}?small=1" data-full="${esc(m.snapshot)}" alt="snapshot" loading="lazy">` : ''}${(m.images || []).map(u => `<img src="${esc(u)}" alt="attachment" loading="lazy">`).join('')}<span class="tm"${m.version_num ? ` title="v${m.version_num}"` : ''}>${m.author === 'system' || m.author === 'user' ? '' : (m.author === 'claude' ? 'Designer' : esc(m.author)) + ' · '}${clock(m.created)}${C.queued.has(m.id) ? '<span class="q" title="Waiting for the Designer to check in">queued</span>' : ''}</span></div>`;
 }
 const noteMsgs = list => { for (const m of list) { if (m.kind === 'question') C.questions.set(m.id, m); if (m.reply_to && m.author === 'user') C.answers.set(m.reply_to, m); } };
 function wireMsgs() {
   const box = $('#msgs');
   box.querySelectorAll('.qcard:not([data-b])').forEach(bindQuestion);
   refreshQuestions(); updateStatus();
-  box.querySelectorAll('.msg img:not([data-z])').forEach(i => { i.dataset.z = 1; i.onclick = () => { $('#lightbox img').src = i.src; $('#lightbox').hidden = false; }; });
+  box.querySelectorAll('.msg img:not([data-z])').forEach(i => { i.dataset.z = 1; i.onclick = () => { $('#lightbox img').src = i.dataset.full || i.src; $('#lightbox').hidden = false; }; });
 }
 function addMsgs(list, first) {
   const fresh = list.filter(m => m.id > C.last); if (!fresh.length) return;
@@ -967,7 +977,7 @@ async function sendMsg() {
     if (att && asm) body.version_id = ai.version_id;
     if (att) {
       S.hover = null; paint(); renderer.render(scene, camera);
-      body.snapshot = renderer.domElement.toDataURL('image/png');
+      body.snapshot = snapshotUrl();
       body.selections = S.selection.filter(s => !asm || s.kind !== 'section').map(s => selOut(s, asm, ai?.id));
     }
     imgs = window.CladAccount?.takeImages() || [];

@@ -1915,13 +1915,33 @@ def mark_messages_read(ref: str, body: ReadIn):
         return {"ok": True, "marked": cur.rowcount}
 
 
+SNAPSHOT_SMALL = 800          # px, long side: what the chat shows; the stored picture stays as it is
+
+
+def small_snapshot(path: Path):
+    """The WebP copy of a stored snapshot, made once next to it; the picture itself if that fails."""
+    small = path.with_suffix(".small.webp")
+    try:
+        if not small.exists() or small.stat().st_mtime_ns < path.stat().st_mtime_ns:
+            from PIL import Image
+            with Image.open(path) as im:
+                im.thumbnail((SNAPSHOT_SMALL, SNAPSHOT_SMALL))
+                tmp = small.with_name(f"{small.name}.{threading.get_ident()}")
+                im.save(tmp, "WEBP", quality=80)
+            os.replace(tmp, small)
+        return small, "image/webp"
+    except (OSError, ValueError, SyntaxError):
+        return path, "image/png"
+
+
 @app.get("/api/messages/{mid}/snapshot")
-def get_message_snapshot(mid: int):
+def get_message_snapshot(mid: int, small: bool = False):
     with db() as con:
         m = con.execute("SELECT snapshot FROM messages WHERE id=?", (mid,)).fetchone()
     if not m or not m["snapshot"] or not Path(m["snapshot"]).exists():
         raise HTTPException(404)
-    return FileResponse(m["snapshot"], media_type="image/png")
+    path, kind = small_snapshot(Path(m["snapshot"])) if small else (m["snapshot"], "image/png")
+    return FileResponse(path, media_type=kind)
 
 
 def pending_events(project=None):
