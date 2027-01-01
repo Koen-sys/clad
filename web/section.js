@@ -16,7 +16,7 @@ export function createSection(ctx) {
 
   // plane visual (resized to the model)
   const vis = new THREE.Group(); proxy.add(vis);
-  const fill = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0xf4a27c, transparent: true, opacity: 0.09, side: THREE.DoubleSide, depthWrite: false }));
+  const fill = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0xf4a27c, transparent: true, opacity: 0.09, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false }));
   const frame = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints([V(-.5, -.5), V(.5, -.5), V(.5, .5), V(-.5, .5)]),
     new THREE.LineBasicMaterial({ color: 0xf4a27c, transparent: true, opacity: 0.85 }));
   fill.renderOrder = 3; frame.renderOrder = 3; fill.raycast = frame.raycast = () => {};

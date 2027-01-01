@@ -228,3 +228,27 @@ def test_reanchor_follows_and_breaks(admin, service):
     chat = service.get(f"/api/projects/{slug}/messages").json()
     texts = [m["text"] for m in (chat if isinstance(chat, list) else chat.get("messages", []))]
     assert any("Mates need attention" in t for t in texts)
+
+
+def test_analyze_is_reused_and_follows_the_state():
+    ins = insts(1, 2, 3, ground=(1,))
+    ms = [mate(1, "slider", 1, 2, frame((0, 0, 0), (1, 0, 0)), frame((0, 0, 0), (-1, 0, 0))),
+          mate(2, "revolute", 2, 3, frame((0, 0, 10)), frame((0, 0, 0), (0, 0, -1)))]
+    qd = {m["id"]: m["q"] for m in ms}
+
+    def same(net, q):                       # the kept result equals a fresh computation
+        kept, fresh = net.analyze(None, q), net._analyze(q)
+        assert kept[:2] == fresh[:2] and kept[3] == fresh[3]
+        assert np.array_equal(kept[2], fresh[2]) and all(np.array_equal(kept[4][i], fresh[4][i]) for i in net.ids)
+        return kept
+
+    net = M.nets_of(ins, ms)[0]
+    first = same(net, qd)
+    assert M.nets_of(ins, ms)[0].analyze(None, qd) is first and not first[2].flags.writeable
+    moved = same(net, {**qd, 1: [25.0]})
+    assert moved is not first and not np.array_equal(moved[4][3], first[4][3])
+    ins[1]["T"] = assembly.matrix((5, 0, 0, 0, 0, 90))                   # the grounded root moved
+    assert same(M.nets_of(ins, ms)[0], qd) is not first
+    ms[1] = mate(2, "fastened", 2, 3, frame((0, 0, 10)), frame((0, 0, 0), (0, 0, -1)))
+    net = M.nets_of(ins, ms)[0]
+    assert same(net, {m["id"]: m["q"] for m in ms})[1] == 1
