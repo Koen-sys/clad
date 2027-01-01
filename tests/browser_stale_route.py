@@ -1,6 +1,7 @@
 """Headless check that a page that was asked for and then left cannot come up later: the answer for an older address of the
 same project arrives after the newer one is shown.
 usage: python tests/browser_stale_route.py          env: CLAD_URL (default: starts its own server on port 8856)"""
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 from playwright.sync_api import sync_playwright

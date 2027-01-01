@@ -1,6 +1,7 @@
 """Measuring two holes shows the centre-to-centre distance, with the end dots on the centres. Runs against a test server.
 usage: tests/pw.sh tests/browser_measure_holes.py [shots dir]     env: CLAD_URL (default http://127.0.0.1:8860), CLAD_DATA, CLAD_WORK
 Builds its own small project and library component; the project is deleted at the end."""
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import json, math, os, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 from playwright.sync_api import sync_playwright

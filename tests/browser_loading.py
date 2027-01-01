@@ -2,6 +2,7 @@
 usage: tests/pw.sh tests/browser_loading.py            env: CLAD_URL is ignored: it starts its own server on port 8859
 The server uses a throwaway data dir under TMPDIR, without loopback trust, so the browser is a logged-in user with a cookie.
 Request proofs are read from the server's access log (a cache hit never reaches it)."""
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import json, os, re, shutil, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 from playwright.sync_api import sync_playwright

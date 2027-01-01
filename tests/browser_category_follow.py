@@ -1,6 +1,7 @@
 """Headless check that the parts panel's categories follow the selection (assembly view).
 usage: python tests/browser_category_follow.py [screens dir]     env: CLAD_URL (default http://127.0.0.1:8852), CLAD_DATA, CLAD_WORK
 Builds its own small project and deletes it at the end."""
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import json, os, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 from playwright.sync_api import sync_playwright

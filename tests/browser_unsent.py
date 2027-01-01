@@ -1,6 +1,7 @@
 """Headless check that text and images which are typed but not sent stay with their project: not offered (and so not sent) in
 the next project that is opened, and back when the first one is opened again.
 usage: python tests/browser_unsent.py          env: CLAD_URL (default: starts its own server on port 8857)"""
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import base64, json, os, shutil, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 from playwright.sync_api import sync_playwright

@@ -6,6 +6,7 @@ PC (this checkout's server) and a release server with a throwaway key. The updat
         <python with playwright> tests/browser_update.py
 
 Needs openssl. Screenshots go to .shots/ (CLAD_SHOTS)."""
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import hashlib
 import json
 import os

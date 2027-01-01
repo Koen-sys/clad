@@ -2,6 +2,7 @@
 usage: tests/pw.sh tests/browser_measure_dots.py [shots dir]     env: CLAD_URL (default http://127.0.0.1:8860), CLAD_DATA, CLAD_WORK
 The server's library needs "nema-17" (seeded unless CLAD_LIBRARY_SEED=0). Builds its own small project and deletes it at the end.
 A dot is measured from two screenshots, with and without it (the rest of the scene hidden): width/height of the changed pixels."""
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import base64, os, subprocess, sys, tempfile, time
 from pathlib import Path
 from playwright.sync_api import sync_playwright

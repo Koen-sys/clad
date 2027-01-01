@@ -1,6 +1,7 @@
 """Headless check of the quiet screens: what a user sees is short and plain, the detail stays reachable, and the 3D view
 stays large in a narrow window.
 usage: python tests/browser_usability.py    env: CLAD_URL (default: starts its own server on port 8860)"""
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 from playwright.sync_api import sync_playwright

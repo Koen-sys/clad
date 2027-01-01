@@ -2,13 +2,15 @@
 import os
 import shutil
 import sys
-import tempfile
 from pathlib import Path
 
 import pytest
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import tmproot  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
-TMP = Path(tempfile.mkdtemp(prefix="clad-test-"))
+TMP = Path(tmproot.TMP)
 os.environ.update(CLAD_DATA=str(TMP / "data"), CLAD_WORK=str(TMP / "work"), CLAD_BACKUP_DIR=str(TMP / "bk"),
                   CLAD_SIGNUP="open", CLAD_LIBRARY_SEED="0")
 os.environ.pop("CLAD_TRUST_LOOPBACK", None)

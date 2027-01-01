@@ -1,6 +1,7 @@
 """Contract 32 + amendment 1: select components in the assembly, the right-click menu of the 3D view and the parts list, Print on one bed.
 usage: python tests/browser_asm_menu.py [screens dir]     env: CLAD_URL (default http://127.0.0.1:8871), CLAD_DATA, CLAD_WORK
 Needs a test server with a slicer. Builds its own small project and deletes it at the end. Never point it at the live server."""
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import json, os, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 from playwright.sync_api import expect, sync_playwright

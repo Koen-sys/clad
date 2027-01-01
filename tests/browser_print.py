@@ -8,6 +8,7 @@ and every state the window can be in.
 The mock answers with server/print/sample_*.json and serves web/ itself. The real run builds its own project "print-ui-test"
 (deleted and made again on every run). Screenshots go to .shots/ (PRINT_SHOTS to change). Never point it at the live server.
 """
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import copy
 import json
 import mimetypes

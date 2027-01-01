@@ -4,6 +4,7 @@ long messages. The Designer's presence is faked per page (`pg.designer["on"]`). 
 
     CLAD_PW_PYTHON=... CLAD_BROWSERS=... tests/pw.sh tests/browser_usage_robot.py
 """
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import json
 import os
 import shutil

@@ -6,6 +6,7 @@ render with progress, cancel, finished picture, failed render, missing engine. N
 It builds its own small project "render-ui-test" (deleted and made again on every run), so it is quick and light.
 It also builds "render-ui-rig" (a slider with a spring) for the video tests. Screenshots go to docs/screens/render-*.png.
 Never point it at the live server. On a shared machine give the SERVER CLAD_RENDER_TEST_LOCK and do not hold that lock here."""
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import json
 import os
 import subprocess

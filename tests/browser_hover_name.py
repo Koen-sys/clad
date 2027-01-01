@@ -4,6 +4,7 @@
 
     CLAD_PW_PYTHON=... CLAD_BROWSERS=... tests/pw.sh tests/browser_hover_name.py http://127.0.0.1:8851
 """
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import json
 import sys
 import time

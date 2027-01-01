@@ -2,6 +2,7 @@
 usage: python tests/browser_vibration.py [screens dir]     env: CLAD_URL (default http://127.0.0.1:8842), CLAD_DATA, CLAD_WORK
 Builds its own small project (base, arm, head), and deletes it at the end. With a project "desktop-cnc" present it also looks at a
 60-body study there (the study is added and removed again; parts and assembly are not touched)."""
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 from playwright.sync_api import sync_playwright

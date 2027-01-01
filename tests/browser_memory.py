@@ -1,6 +1,7 @@
 """Headless check of contract 35: the viewer gives geometry back on leaving, and keeps it within a project.
 usage: python tests/browser_memory.py            env: CLAD_URL (default: starts its own server on port 8858)
 Builds two small projects and deletes them at the end. The server it starts uses a throwaway data dir under TMPDIR."""
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import json, os, re, shutil, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 from playwright.sync_api import sync_playwright

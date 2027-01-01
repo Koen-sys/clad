@@ -6,6 +6,7 @@
 
 Needs a server with an EMPTY data dir (it starts with the "no projects" page and signs up the first account).
 Screenshots go to .shots/ (CLAD_SHOTS)."""
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import json
 import os
 import re

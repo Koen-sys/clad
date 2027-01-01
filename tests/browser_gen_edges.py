@@ -2,6 +2,7 @@
 several parts, login required, a 200k-triangle shape. Run after tests/browser_gen.py on the same test server (it rebuilds the part).
 
   CLAD_URL=http://127.0.0.1:8835 CLAD_DATA=<test data dir> tests/pw.sh tests/browser_gen_edges.py [project-slug]"""
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import json
 import os
 import subprocess

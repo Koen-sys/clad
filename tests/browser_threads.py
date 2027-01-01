@@ -3,6 +3,7 @@ creates its own project "Threads browser" there. Screenshots go to CLAD_SHOTS (d
 
     python tests/browser_threads.py http://127.0.0.1:8850
 """
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import json
 import os
 import sys

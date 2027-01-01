@@ -7,6 +7,7 @@ and This PC (this checkout's server). One window and one browser start all along
 
 Headless Chromium has no desktop to hand links to, so this checks the window's own way (the launcher's page), not the
 clad-desktop: links. Screenshots go to .shots/ (CLAD_SHOTS)."""
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import json
 import os
 import re

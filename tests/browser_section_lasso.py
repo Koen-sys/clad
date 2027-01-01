@@ -3,6 +3,7 @@ project: parts "box" (40x30x20, 2.4 mm walls, open top) and "plate", one instanc
 
     python tests/browser_section_lasso.py http://127.0.0.1:8832 [part|asm|input ...]
 """
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import json
 import sys
 import time

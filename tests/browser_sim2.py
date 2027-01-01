@@ -1,3 +1,4 @@
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import json, sys, time, urllib.request
 from playwright.sync_api import sync_playwright
 BASE = "http://127.0.0.1:8826"; OUT = "/home/adminusr/clad/docs/screens"

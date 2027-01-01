@@ -6,6 +6,7 @@ cases, run with live preview, result, STL download, reopen. Needs a running test
 The project must be fresh (one part, no study): the last step adds a second part and verifies it.
 
 Screenshots go to docs/screens/gen-*.png. Never point it at the live server."""
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import json
 import os
 import struct

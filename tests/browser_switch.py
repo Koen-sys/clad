@@ -5,6 +5,7 @@
     CLAD_BROWSERS=<dir> CLAD_PW_PYTHON=<python> CLAD_URL=http://127.0.0.1:8862 tests/pw.sh tests/browser_switch.py
 
 Screenshots go to .shots/ (CLAD_SHOTS)."""
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import json
 import os
 import sys

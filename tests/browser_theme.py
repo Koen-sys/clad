@@ -1,6 +1,7 @@
 """Headless check of the theme rules that broke once: class names that caught other elements (panel headings, Tools menu),
 library cards that were cut off, a checkbox drawn as a bar, text contrast (at least 4.5:1) and the focus ring on links.
 usage: python tests/browser_theme.py [screens dir]     env: CLAD_URL (default: starts its own server on port 8879)"""
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import json, os, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 from playwright.sync_api import sync_playwright

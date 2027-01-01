@@ -1,5 +1,6 @@
 """Headless check of the library's Export / Import buttons (contract 51). Starts two servers of its own.
 usage: tests/pw.sh tests/browser_library_transfer.py [screens dir]     env: CLAD_PYTHON = the project's Python (with the server)"""
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import base64, json, os, shutil, socket, subprocess, sys, tempfile, time, urllib.request, zipfile
 from pathlib import Path
 from playwright.sync_api import expect, sync_playwright

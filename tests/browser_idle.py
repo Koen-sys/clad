@@ -4,6 +4,7 @@ already equal a fresh render.
 usage: python tests/browser_idle.py [gen-project study-id]     env: CLAD_URL (default http://127.0.0.1:8861), CLAD_DATA, CLAD_WORK
 Builds its own small project with a static and a modal study (needs CalculiX) and deletes it at the end. With a generative
 design study that has a result (tests/browser_gen.py leaves one) that window is checked too."""
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import json, os, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 from playwright.sync_api import sync_playwright

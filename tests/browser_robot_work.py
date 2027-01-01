@@ -4,6 +4,7 @@ agent); single stages and the rotation are driven by faking `CladLive.work` and,
 
     CLAD_PW_PYTHON=... CLAD_BROWSERS=... tests/pw.sh tests/browser_robot_work.py
 """
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import json
 import os
 import shutil

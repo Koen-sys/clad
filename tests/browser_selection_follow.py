@@ -1,6 +1,7 @@
 """Headless check that the selection (face, edge, vertex, point, part) moves along with its component: while it is dragged, after the
 drop, along a mate, with the triad and with undo.
 usage: python tests/browser_selection_follow.py [screens dir]     env: CLAD_URL (default: starts its own server on port 8859)"""
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 from playwright.sync_api import sync_playwright

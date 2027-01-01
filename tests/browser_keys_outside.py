@@ -1,6 +1,7 @@
 """The project page's shortcuts do nothing while it is hidden (library), and still work after returning. Runs against a test server.
 usage: tests/pw.sh tests/browser_keys_outside.py     env: CLAD_URL (default http://127.0.0.1:8860), CLAD_DATA, CLAD_WORK
 Builds its own small project and deletes it at the end."""
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import json, os, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 from playwright.sync_api import sync_playwright

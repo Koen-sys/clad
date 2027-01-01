@@ -1,5 +1,6 @@
 """Headless check of sending a chat message: Enter pressed again while it is on its way does not send it twice; attached images are still there when sending failed.
 usage: python tests/browser_chat_send.py          env: CLAD_URL (default: starts its own server on port 8854)"""
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import base64, json, os, shutil, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 from playwright.sync_api import sync_playwright

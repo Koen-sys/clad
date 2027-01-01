@@ -2,6 +2,7 @@
 again (for the Generative design section, which only Part view shows), the start page draws no 3D frames, and both still
 work when they are opened again.
 usage: python tests/browser_idle_requests.py            env: CLAD_URL (default: starts its own server on port 8861)"""
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 from playwright.sync_api import sync_playwright

@@ -3,6 +3,7 @@
 
     CLAD_PW_PYTHON=... CLAD_BROWSERS=... tests/pw.sh tests/browser_printer.py [shots dir]
 """
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import json
 import os
 import shutil

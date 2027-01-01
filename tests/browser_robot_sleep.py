@@ -4,6 +4,7 @@ that minute. Each case can run on its own; screenshots go to CLAD_SHOTS (default
 
     CLAD_PW_PYTHON=... CLAD_BROWSERS=... tests/pw.sh tests/browser_robot_sleep.py [case ...]
 """
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import json
 import os
 import shutil

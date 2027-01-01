@@ -2,6 +2,7 @@
 name), the edit tray's discard guard, and leaving a study with unsaved work.
 usage: CLAD_URL=http://127.0.0.1:8861 CLAD_DATA=<test data dir> tests/pw.sh tests/browser_dialog.py [screens dir]
 The server must be a test server (it needs the solver, CLAD_CCX). Never point it at the live app."""
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import os
 import subprocess
 import sys

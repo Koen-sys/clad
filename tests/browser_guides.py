@@ -1,6 +1,7 @@
 """Headless check of assembly guides (contract 50): the chat card, the step player, Close, reduced motion, delete.
 usage: python tests/browser_guides.py [screens dir]     env: CLAD_URL (default: starts its own server on port 8858)
 Builds its own small project; the server it starts uses a throwaway data dir under TMPDIR."""
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 from playwright.sync_api import sync_playwright

@@ -1,6 +1,7 @@
 """Headless check of the selection drawing costs: nothing is redrawn while nothing changes (also with a selection and with the
 section on), a hover change builds no new shader program, and a selected part's outline is drawn as before.
 usage: python tests/browser_selection_perf.py            env: CLAD_URL (default: starts its own server on port 8860)"""
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 from playwright.sync_api import sync_playwright

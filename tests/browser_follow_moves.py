@@ -2,6 +2,7 @@
 comment pins, the coordinates on a selection chip, measurements, the interference check and its red box; and that the check of one
 project is not shown in another.
 usage: python tests/browser_follow_moves.py          env: CLAD_URL (default: starts its own server on port 8858)"""
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import json, os, shutil, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 from playwright.sync_api import sync_playwright

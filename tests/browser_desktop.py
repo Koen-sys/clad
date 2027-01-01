@@ -5,6 +5,7 @@ default desktop/dist/clad-desktop-linux-x86_64: with it the page is also opened 
 CLAD_DESKTOP_TEST_BIN (a test build with the test-server feature, default desktop/target/debug/clad-desktop: its update window)
 The server must listen on 0.0.0.0: the page connects to this computer's network address, as the app does. Builds its own small
 project and account. Never point it at the live server."""
+import tmproot  # noqa: F401  (temp files are removed on exit)
 import base64, json, os, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
