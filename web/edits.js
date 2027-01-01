@@ -6,7 +6,7 @@ import { icon } from './icons.js';
 const $ = s => document.querySelector(s);
 const A = () => window.CladApp;
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const E = { slug: null, drafts: [], batches: [], older: [], sig: '', note: '', busy: false, timer: 0, hist: new Set(), olderOpen: false, fetched: 0 };
+const E = { slug: null, drafts: [], batches: [], older: [], sig: '', note: '', busy: false, timer: 0, stale: false, hist: new Set(), olderOpen: false };
 
 // ---------------------------------------------------------------- panel
 const tray = document.createElement('section');
@@ -31,7 +31,19 @@ const openBatches = () => E.batches.filter(b => b.status === 'open');
 const liveSt = () => window.CladLive?.state || null;
 const fmtEl = s => { s = Math.max(0, Math.floor(s)); return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : `${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m`; };
 
-async function refresh() {
+// Nothing is polled: the lists are read when something can have changed (a live event, an action here, a new chat card).
+let running = null, again = false;
+function refresh() {
+  if (running) { again = true; return running; }     // one read at a time; a change during it reads once more
+  return running = (async () => { do { again = false; await load(); } while (again); running = null; })();
+}
+// several signals belong to one change (an event, then app.js's own reload): read once, and not in a hidden tab
+function changed(wait = 150) {
+  clearTimeout(E.timer);
+  E.timer = setTimeout(() => { if (document.hidden) E.stale = true; else refresh(); }, wait);
+}
+async function load() {
+  E.stale = false;
   const a = A(); if (!a?.S.project) { tray.hidden = true; return; }
   const slug = a.S.project.slug;
   if (E.slug !== slug) { E.slug = slug; E.drafts = []; E.batches = []; E.older = []; E.sig = ''; E.note = ''; note.value = ''; E.hist.clear(); }
@@ -39,11 +51,11 @@ async function refresh() {
   try {
     [ds, bs, os] = await Promise.all([a.api(`/api/projects/${slug}/comments?all=1&status=draft`), a.api(`/api/projects/${slug}/batches`),
       a.api(`/api/projects/${slug}/comments?all=1&status=open`)]);
-  } catch { return; }
+  } catch { changed(4000); return; }
   if (E.slug !== slug) return;
   const older = os.filter(c => !c.batch_id && c.status === 'open');
   const sig = JSON.stringify([ds.map(d => [d.id, d.text, d.part, d.instance_id, d.images, d.selections.length]),
-    bs.map(b => [b.id, b.status, b.done, b.asked, b.total, (b.comments || []).map(c => [c.id, c.status, c.text, c.seen_by_claude, c.edited, (c.replies || []).length, c.addressed_version])]),
+    bs.map(b => [b.id, b.status, b.done, b.asked, b.total, (b.comments || []).map(c => [c.id, c.status, c.text, c.seen_by_claude, c.edited, (c.replies || []).length, c.addressed_version, c.images, c.part, c.instance_name])]),
     older.map(c => [c.id, c.text, c.edited, c.replies.length])]);
   if (sig === E.sig) return;
   E.sig = sig; E.drafts = ds; E.batches = bs; E.older = older; draw();
@@ -54,7 +66,7 @@ function draw() {
   badge.hidden = !(n || ob.length); badge.textContent = n + ob.length;
   tray.querySelector('.ed-n').textContent = n;
   tray.querySelector('.ed-sub').textContent = ob.length ? `batch #${ob[0].id} in progress` : '';
-  drawDrafts(); drawSend(); paintProgress(); drawHist();
+  drawDrafts(); drawSend(); paintProgress(); drawHist(); paintCards();
 }
 function drawSend() {
   const n = E.drafts.length, ob = openBatches(), b = ob[0];
@@ -225,15 +237,10 @@ function cardHtml(m, clock) {
     <div class="bc-list"></div><div class="bc-prog"><i></i></div><div class="bc-s mute"></div>
     <span class="tm">${esc(m.author)} · ${clock}</span></div>`;
 }
-async function hydrate() {
-  const cards = [...document.querySelectorAll('#msgs .batchcard')];
-  if (!cards.length || !A()?.S.project) return;
-  const slug = A().S.project.slug; let bs;
-  try { bs = await A().api(`/api/projects/${slug}/batches`); } catch { return; }
-  let open = false;
-  for (const b of bs) {
+function paintCards() {
+  if (!document.querySelector('#msgs .batchcard') || E.slug !== A()?.S.project?.slug) return;
+  for (const b of E.batches) {
     const el = document.querySelector(`#msgs .batchcard[data-batch="${b.id}"]`); if (!el) continue;
-    if (b.status === 'open') open = true;
     el.classList.toggle('done', b.status !== 'open');
     el.querySelector('.bc-list').innerHTML = b.comments.map(c => `<div class="bc-row ${esc(c.status)}"><span class="num">${c.id}</span>
       <span class="bc-w">${esc(c.part || '')}${c.instance_name ? ' · ' + esc(c.instance_name) : ''}</span><span class="bc-x">${esc(c.text)}</span>
@@ -244,12 +251,16 @@ async function hydrate() {
     el.querySelector('.bc-s').textContent = b.status === 'done' ? `All ${b.total} addressed` : b.status === 'stopped' ? `Stopped waiting · ${b.done} of ${b.total} addressed` : `${b.done} of ${b.total} addressed`;
   }
   const box = $('#msgs'); if (box && box.scrollHeight - box.scrollTop - box.clientHeight < 120) box.scrollTop = box.scrollHeight;
-  clearTimeout(E.timer);
-  if (open) E.timer = setTimeout(hydrate, 2000);
 }
-new MutationObserver(ms => { if (ms.some(m => [...m.addedNodes].some(n => n.classList?.contains('batchcard')))) hydrate(); })
-  .observe($('#msgs'), { childList: true });
-setInterval(() => { if (!document.hidden) { refresh(); if (document.querySelector('#msgs .batchcard:not(.done)')) hydrate(); } }, 4000);
+new MutationObserver(ms => {
+  const cards = ms.flatMap(m => [...m.addedNodes]).filter(n => n.classList?.contains('batchcard'));
+  if (!cards.length) return;
+  paintCards();
+  if (cards.some(n => !E.batches.some(b => b.id === +n.dataset.batch))) changed();
+}).observe($('#msgs'), { childList: true });
+// without the live stream (down, or not yet up) ask every few seconds, as before
+setInterval(() => { if (!document.hidden && !window.CladLive?.ok) refresh(); }, 4000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && E.stale) refresh(); });
 setInterval(tick, 1000);
 
-window.CladEdits = { render: () => refresh(), cardHtml, refresh, hydrate, live: () => paintProgress(), blocked: () => !!openBatches().length };
+window.CladEdits = { render: () => changed(), changed, cardHtml, refresh, live: () => paintProgress(), blocked: () => !!openBatches().length };

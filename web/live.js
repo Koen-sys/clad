@@ -48,7 +48,7 @@ function connect(slug) {
   L.es = es;
   const on = (t, f) => es.addEventListener(t, e => { L.lastEvt = Date.now(); try { f(JSON.parse(e.data)); } catch (x) { console.warn('live', t, x); } });
   es.onopen = () => { L.lastEvt = Date.now(); };
-  on('hello', d => { setState(d.state, true); L.steps = d.steps || []; fetchSeen(); render(); });
+  on('hello', d => { setState(d.state, true); L.steps = d.steps || []; fetchSeen(); editsChanged(); render(); });
   on('ping', () => {});
   on('activity', d => {
     if (d.step) {
@@ -62,13 +62,14 @@ function connect(slug) {
   });
   on('presence', d => { if (d.state) setState(d.state); render(); });
   on('message', () => { A().pollChat().then(fetchSeen); });
-  on('receipt', () => fetchSeen());
-  on('comments', () => A().pollProject());
-  on('assembly', () => A().pollProject());
-  on('project', () => A().pollProject());
+  on('receipt', () => { fetchSeen(); editsChanged(); });
+  on('comments', () => { A().pollProject(); editsChanged(); });
+  on('assembly', () => { A().pollProject(); editsChanged(); });      // names shown with the edits
+  on('project', () => { A().pollProject(); editsChanged(); });
   on('guides', d => A().guideEvent(d));
   on('version', onVersion);
 }
+const editsChanged = () => window.CladEdits?.changed();
 function setState(s, first) {
   const prev = L.state;
   L.state = s; L.got = Date.now();
@@ -288,6 +289,7 @@ for (const sel of ['#partslist']) new MutationObserver(() => decorateAll()).obse
 
 // ---------------------------------------------------------------- new version: auto-load, toast, diff
 async function onVersion(d) {
+  editsChanged();
   const S = A().S;
   const partNow = S.part?.slug === d.part;
   try { await A().pollProject(); } catch {}
