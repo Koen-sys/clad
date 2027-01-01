@@ -180,6 +180,7 @@ details.est ul{margin:4px 0 0;padding-left:16px}
 .plist label{display:flex;gap:6px;align-items:center}.plist span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .plist em{font-style:normal;font-size:11px}
 .goalform .bd input[type=checkbox]{width:16px}
+.fld input[type=checkbox]{width:16px;padding:0;justify-self:start}
 .goalform .bd>span:not(.full){max-width:130px}
 .rtab{margin-top:8px}
 .rtab td .ic{width:12px;height:12px;vertical-align:-2px;margin-right:2px}
