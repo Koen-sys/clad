@@ -311,7 +311,7 @@ with sync_playwright() as p:
     pg.click("#usermenu .umbtn")
     time.sleep(0.5)
     items = [t.strip() for t in pg.locator("#usermenu .umenu").locator("a, button").all_inner_texts()]
-    check("no Render in the account menu", items == ["Delete project…", "Settings", "Log out"], items)
+    check("no Render in the account menu", items == ["Export project", "Delete project…", "Settings", "Log out"], items)
     pg.evaluate("CLAD.nav.rotateBy(0.5, 0, 0, false)")
     cam = pg.evaluate("CLAD.camera.position.toArray()")
     with ctx.expect_page() as pi:
