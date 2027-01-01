@@ -468,7 +468,8 @@ with sync_playwright() as p:
         mode("face")
         path(everything())
         chips = pg.locator("#edtray .et-sel .chip").all_inner_texts()
-        check("assembly tray: adds faces from every instance", all([c for c in chips if c.startswith(f"#{ids[n]} ")] for n in ("box", "plate")), chips)
+        names = {i["part"]: i["name"] for i in api(f"/api/projects/{SLUG}/assembly")["instances"]}
+        check("assembly tray: adds faces from every instance", all(any(c.startswith(f"{names[n]}: ") for c in chips) for n in ("box", "plate")), chips)
         mode("part")
         path(everything())
         chips = pg.locator("#edtray .et-sel .chip").all_inner_texts()
