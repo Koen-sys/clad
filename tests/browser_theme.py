@@ -84,8 +84,8 @@ try:
         pad, cur = style("#checksec h3", "paddingLeft", "cursor")
         check("a panel heading is not a group row", pad == "0px" and cur != "pointer", (pad, cur))
         pg.click("#toolsbtn")
-        h, bg = style("#toolsmenu .th", "height", "backgroundColor")
-        cut = pg.evaluate("[...document.querySelectorAll('#toolsmenu .th')].some(e => e.scrollWidth > e.clientWidth)")
+        h, bg = style("#toolsmenu .tmh", "height", "backgroundColor")
+        cut = pg.evaluate("[...document.querySelectorAll('#toolsmenu .tmh')].some(e => e.scrollWidth > e.clientWidth)")
         check("Tools menu headings are plain text", bg == "rgba(0, 0, 0, 0)" and not cut and float(h[:-2]) < 40, (h, bg, cut))
         pg.screenshot(path=str(OUT / "theme-tools.png")); pg.keyboard.press("Escape")
 
