@@ -28,7 +28,7 @@ button.on:hover,button.primary:hover,#cpost:hover,#buildbtn:hover{background:var
 button:active{background:var(--acc2);color:var(--on-acc);border-color:var(--acc2)}
 button:disabled{background:var(--raise);color:var(--mute);border-color:var(--line);opacity:.8;cursor:default}
 button:disabled:hover{background:var(--raise);border-color:var(--line)}
-button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid color-mix(in srgb,var(--acc) 70%,transparent);outline-offset:1px}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,:where(a,summary,[tabindex]):focus-visible{outline:2px solid color-mix(in srgb,var(--acc) 70%,transparent);outline-offset:1px}
 input,select,textarea{background:var(--raise);border:1px solid var(--line);border-radius:6px;padding:5px 9px;color:var(--fg)}
 input::placeholder,textarea::placeholder{color:var(--mute)}
 input:focus,select:focus,textarea:focus{border-color:var(--acc);outline:none}
