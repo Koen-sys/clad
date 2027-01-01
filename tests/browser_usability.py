@@ -98,6 +98,9 @@ def words(pg, slug):
     check("the chip in the chat too; the full description is its tooltip", "#" not in chip and "#" in full, (chip, full))
     m = api(f"/api/projects/{slug}/messages")[-1]
     check("the Designer still gets the face number", "face #" in " ".join(m["description"]), m["description"])
+    foot = pg.locator("#msgs .msg.user .tm").last
+    check("own message: just the time, the version in its tooltip", "user" not in foot.inner_text() and " v" not in foot.inner_text()
+          and foot.get_attribute("title") == "v1", (foot.inner_text(), foot.get_attribute("title")))
 
 
 CHECKS = [layout, sims, words]

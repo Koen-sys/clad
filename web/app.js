@@ -889,7 +889,7 @@ function msgHtml(m) {
   if (m.batch_id && window.CladEdits) return window.CladEdits.cardHtml(m, clock(m.created));   // edits.js: batch card
   const chips = (m.description || []).map(d => `<span class="chip" title="${esc(d)}">${esc(plainDesc(d))}</span>`).join('');
   return `<div class="msg ${esc(m.author)}" data-id="${m.id}"><div class="mt">${esc(m.text)}</div>${chips ? `<div class="chips">${chips}</div>` : ''}
-    ${m.snapshot ? `<img src="${esc(m.snapshot)}" alt="snapshot" loading="lazy">` : ''}${(m.images || []).map(u => `<img src="${esc(u)}" alt="attachment" loading="lazy">`).join('')}<span class="tm">${m.author === 'system' ? '' : (m.author === 'claude' ? 'Designer' : esc(m.author)) + ' · '}${clock(m.created)}${m.version_num ? ' · v' + m.version_num : ''}${C.queued.has(m.id) ? '<span class="q" title="Waiting for the Designer to check in">queued</span>' : ''}</span></div>`;
+    ${m.snapshot ? `<img src="${esc(m.snapshot)}" alt="snapshot" loading="lazy">` : ''}${(m.images || []).map(u => `<img src="${esc(u)}" alt="attachment" loading="lazy">`).join('')}<span class="tm"${m.version_num ? ` title="v${m.version_num}"` : ''}>${m.author === 'system' || m.author === 'user' ? '' : (m.author === 'claude' ? 'Designer' : esc(m.author)) + ' · '}${clock(m.created)}${C.queued.has(m.id) ? '<span class="q" title="Waiting for the Designer to check in">queued</span>' : ''}</span></div>`;
 }
 const noteMsgs = list => { for (const m of list) { if (m.kind === 'question') C.questions.set(m.id, m); if (m.reply_to && m.author === 'user') C.answers.set(m.reply_to, m); } };
 function wireMsgs() {
