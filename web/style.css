@@ -11,7 +11,7 @@
 :root{
   /* palette: Graphite / Charcoal / Slate / Peach / Sand / Accent */
   --graphite:#0B0D10;--charcoal:#1A1D22;--slate:#2E3238;--peach:#F4A27C;--sand:#E8E1D9;--accent:#FF6B3D;
-  --bg:#0B0D10;--panel:#1A1D22;--raise:#2E3238;--fg:#E8E1D9;--mute:#9c968f;--line:#3a3f47;--acc:#F4A27C;--acc2:#FF6B3D;--on-acc:#0B0D10;
+  --bg:#0B0D10;--panel:#1A1D22;--raise:#2E3238;--fg:#E8E1D9;--mute:#a29c95;--line:#3a3f47;--acc:#F4A27C;--acc2:#FF6B3D;--on-acc:#0B0D10;
   --ok:#6fcf97;--warn:#f2c14e;--err:#ff6b6b;--info:#7db7e8;--chip:#2a2220;
   --font:'Exo 2',system-ui,-apple-system,"Segoe UI",sans-serif;
   --chev:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23E8E1D9' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
