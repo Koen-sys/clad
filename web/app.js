@@ -686,7 +686,9 @@ async function go(slug, num) {
 }
 const partApi = () => `/api/projects/${S.project.slug}/parts/${S.part.slug}`;
 
+let routeTok = 0;
 async function route() {
+  const tok = ++routeTok;
   if (window.CladAccount?.handleRoute()) return;     // login / signup / settings pages (login.js)
   if (window.CladLibrary?.handleRoute()) return;     // component library pages (library.js)
   const seg = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
@@ -694,7 +696,7 @@ async function route() {
   if (!slug) return showHome();
   $('#home').hidden = true; $('#proj').hidden = false; resize();
   const sameProject = S.project?.slug === slug;
-  const left = () => location.hash.replace(/^#\/?/, '').split('/').filter(Boolean)[0] !== slug;      // went elsewhere meanwhile
+  const left = () => tok !== routeTok || location.hash.replace(/^#\/?/, '').split('/').filter(Boolean)[0] !== slug;      // went elsewhere meanwhile
   let project; try { project = await getProject(slug); } catch { return left() ? undefined : showHome(); }
   if (left()) return;
   if (!sameProject) { releaseProject(); S.part = null; S.asm = null; gUser.clear(); }
