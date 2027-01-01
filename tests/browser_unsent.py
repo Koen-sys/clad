@@ -53,13 +53,20 @@ proc, tmp = start_server()
 try:
     a, b_ = (api("/api/projects", "POST", {"name": f"unsent-{x}-{int(time.time())}"})["slug"] for x in "ab")
     for s in (a, b_):
-        for n in ("one", "two"): api(f"/api/projects/{s}/parts", "POST", {"name": n})
+        for n in ("one", "two"):
+            api(f"/api/projects/{s}/parts", "POST", {"name": n})
+            v = api(f"/api/projects/{s}/parts/{n}/versions", "POST", {"source": "from build123d import *\npart = Box(20, 20, 10)\n", "message": "test"})
+            if v.get("status") not in (None, "ok"): sys.exit(f"build failed: {json.dumps(v)[:1500]}")
+            api(f"/api/projects/{s}/assembly/instances", "POST", {"part": n})
     with sync_playwright() as p:
         br = p.chromium.launch(args=["--no-sandbox", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
         pg = br.new_page(viewport={"width": 1300, "height": 800})
         pg.on("pageerror", lambda e: errs.append("pageerror " + str(e)))
         pg.goto(f"{BASE}/#/{a}/assembly"); pg.wait_for_selector("#attachbtn", state="attached", timeout=30000); pg.wait_for_timeout(500)
-        go = lambda h: (pg.evaluate("h => location.hash = h", h), pg.wait_for_timeout(1200))
+        def go(h):          # until that page is the one on screen
+            pg.evaluate("h => location.hash = h", h)
+            pg.wait_for_function("h => { const p = CLAD.S.project?.slug; return h === '#/' ? !p : p === h.split('/')[1] && CLAD.S.view === 'asm'; }", arg=h, timeout=40000)
+            pg.wait_for_timeout(500)
         pg.fill("#mtext", "for the first")
         pg.set_input_files("#chatimgs input[type=file]", {"name": "m.png", "mimeType": "image/png", "buffer": PNG})
         pg.click("#tabs [data-tab=comments]"); pg.fill("#ctext", "comment of the first")
@@ -74,6 +81,18 @@ try:
         check("also not via the start page", pg.evaluate(STATE) == EMPTY, pg.evaluate(STATE))
         go("#/"); go(f"#/{a}/assembly")
         check("and it comes back after the start page", pg.evaluate(STATE) == FULL, pg.evaluate(STATE))
+        held = []
+        pg.route(f"**/api/projects/{a}/comments", lambda route: held.append(route) if route.request.method == "POST" else route.continue_())
+        pg.click("#tabs [data-tab=comments]"); pg.click("#partslist .grow"); pg.locator("#partslist [data-cmt]").first.click()
+        pg.press("#ctext", "Enter"); pg.wait_for_timeout(1200)
+        go(f"#/{b_}/assembly")
+        pg.click("#tabs [data-tab=comments]"); pg.fill("#ctext", "comment of the second")
+        for r in held: r.continue_()
+        pg.wait_for_timeout(1500)
+        check("a comment saved after leaving does not empty the other project's box",
+              len(held) == 1 and pg.input_value("#ctext") == "comment of the second", [len(held), pg.input_value("#ctext")])
+        go(f"#/{a}/assembly")
+        check("and the saved comment is not offered again", pg.input_value("#ctext") == "", pg.input_value("#ctext"))
         br.close()
 finally:
     if proc: proc.terminate(); proc.wait(10)

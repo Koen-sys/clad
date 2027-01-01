@@ -608,6 +608,7 @@ async function postComment(now) {        // default: a draft in the Edits tray; 
     return;
   }
   $('#cpost').disabled = true;
+  const slug = S.project.slug;
   try {
     S.hover = null; paint(); renderer.render(scene, camera);
     const snapshot = renderer.domElement.toDataURL('image/png');
@@ -618,8 +619,11 @@ async function postComment(now) {        // default: a draft in the Edits tray; 
       version_id: asm ? ai.version_id : S.versionId, text, selections: sels, snapshot, draft: true, images: CIMG.list,
       ...(asm && { instance_id: ai.id, world_point: wp }),
       camera: { position: camera.position.toArray(), target: controls.target.toArray(), up: camera.up.toArray() } } });
-    $('#ctext').value = ''; S.selection = []; CIMG.list = []; renderCImgs(); renderChips(); paint();
-    if (now) await api(`/api/projects/${S.project.slug}/batches/send`, { method: 'POST', body: { comment_ids: [made.id] } });
+    const left = S.project?.slug !== slug;      // meanwhile: what is in the boxes now belongs to another project
+    if (left) { const d = unsent.get(slug); if (d?.comment.trim() === text) { d.comment = ''; d.images = []; } }
+    else { $('#ctext').value = ''; S.selection = []; CIMG.list = []; renderCImgs(); renderChips(); paint(); }
+    if (now) await api(`/api/projects/${slug}/batches/send`, { method: 'POST', body: { comment_ids: [made.id] } });
+    if (left) { $('#cpost').disabled = false; return; }
     await loadComments(true);
     if (now) pollChat();
     else toast('Added to edits');
