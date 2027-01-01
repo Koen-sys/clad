@@ -183,10 +183,10 @@ body.lassoing{user-select:none}
 #partslist{display:flex;flex-direction:column;gap:6px;margin-top:8px}
 .ptools{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px}.ptools button{font-size:12px;padding:4px 6px;white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .ggroup{display:flex;flex-direction:column;gap:4px}
-.grow{display:flex;align-items:center;gap:6px;padding:5px 6px;border:1px solid transparent;border-radius:7px;cursor:pointer;font-weight:600;user-select:none}
-.grow:hover{background:var(--bg)}.grow.sel{border-color:var(--acc);background:var(--chip)}
-.grow .gn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.grow .gc{font-size:11px;font-weight:400;color:var(--mute);background:var(--bg);border-radius:9px;padding:0 7px}
+.ggroup>.grow{display:flex;align-items:center;gap:6px;padding:5px 6px;border:1px solid transparent;border-radius:7px;cursor:pointer;font-weight:600;user-select:none}
+.ggroup>.grow:hover{background:var(--bg)}.ggroup>.grow.sel{border-color:var(--acc);background:var(--chip)}
+.ggroup>.grow .gn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ggroup>.grow .gc{font-size:11px;font-weight:400;color:var(--mute);background:var(--bg);border-radius:9px;padding:0 7px}
 .gbody{display:flex;flex-direction:column;gap:6px;padding-left:10px}
 .pgroup{border:1px solid var(--line);border-radius:8px;overflow:hidden}
 .prow{display:grid;grid-template-columns:36px minmax(0,1fr) auto;grid-template-areas:"th name name" "th meta meta" "th act act";gap:2px 6px;align-items:center;padding:6px;border:1px solid transparent;border-radius:7px}
