@@ -953,6 +953,7 @@ setInterval(() => { if (!document.hidden && !(window.CladLive?.ok && ++liveTickC
 async function sendMsg() {
   const text = $('#mtext').value.trim(); if (!text || !S.project || $('#msend').disabled) return;     // disabled: the last one is still on its way
   $('#msend').disabled = true;
+  let imgs = [];
   try {
     const body = { text, author: 'user', version_id: S.view === 'part' ? S.versionId : null, selections: [], snapshot: null };
     const asm = S.view === 'asm', ai = asm ? instOf(S.selection.find(s => s.inst)?.inst) : null;
@@ -963,14 +964,18 @@ async function sendMsg() {
       body.snapshot = renderer.domElement.toDataURL('image/png');
       body.selections = S.selection.filter(s => !asm || s.kind !== 'section').map(s => selOut(s, asm, ai?.id));
     }
-    const slug = S.project.slug, imgs = window.CladAccount?.takeImages() || [];
+    const slug = S.project.slug;
+    imgs = window.CladAccount?.takeImages() || [];
     const m = imgs.length ? await CladAccount.postMultipart(`/api/projects/${slug}/messages`, body, imgs)
       : await api(`/api/projects/${slug}/messages`, { method: 'POST', body });
     if (S.project?.slug !== slug) { if (unsent.get(slug)?.msg.trim() === text) unsent.get(slug).msg = ''; $('#msend').disabled = false; return; }
     $('#mtext').value = ''; if (att) { S.selection = []; renderChips(); paint(); }
     if (!window.CladLive?.connected()) C.queued.add(m.id);
     addMsgs([m], false); C.ok = true; updateStatus();
-  } catch (e) { toast('Could not send message: ' + e.message, true); }
+  } catch (e) {
+    toast('Could not send message: ' + e.message, true);
+    if (imgs.length) CladAccount.addImages(imgs);      // not sent: they are still attached
+  }
   $('#msend').disabled = false;
 }
 $('#msend').onclick = sendMsg;

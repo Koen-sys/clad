@@ -1,4 +1,4 @@
-"""Headless check of sending a chat message: Enter pressed again while it is on its way does not send it twice.
+"""Headless check of sending a chat message: Enter pressed again while it is on its way does not send it twice; attached images are still there when sending failed.
 usage: python tests/browser_chat_send.py          env: CLAD_URL (default: starts its own server on port 8854)"""
 import base64, json, os, shutil, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
@@ -61,6 +61,13 @@ try:
         pg.wait_for_timeout(1000)
         check("Enter again while sending does not send twice", said() == ["only once"] and pg.input_value("#mtext") == "", [len(held), said()])
         pg.unroute(f"**/api/projects/{slug}/messages")
+        png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+        pg.fill("#mtext", "with a picture")
+        pg.set_input_files("#chatimgs input[type=file]", {"name": "m.png", "mimeType": "image/png", "buffer": png})
+        pg.route(f"**/api/projects/{slug}/messages", lambda route: route.abort() if route.request.method == "POST" else route.continue_())
+        pg.press("#mtext", "Enter"); pg.wait_for_timeout(1500)
+        left = [pg.input_value("#mtext"), pg.locator("#chatimgs img").count()]
+        check("a failed send keeps the text and the picture", left == ["with a picture", 1] and said() == ["only once"], left)
         br.close()
 finally:
     if proc: proc.terminate(); proc.wait(10)
