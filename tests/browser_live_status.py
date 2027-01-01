@@ -116,7 +116,7 @@ try:
               return {hidden: w.hidden, cls: w.className, text: vis(t('.wb-text')), part: vis(t('.wb-part')), agents: vis(t('.wb-ag')),
                 el: vis(t('.wb-el')), req: vis(t('.wb-tl .wb-req')), rows: [...w.querySelectorAll('.wb-tl > div:not(.wb-req):not(.wb-agent):not(.mute) .s')].map(e => e.textContent),
                 arows: [...w.querySelectorAll('.wb-tl:not([hidden]) .wb-agent')].map(e => [...e.children].map(c => c.textContent)),
-                pill: document.querySelector('#pill').textContent.trim(), status: document.querySelector('#cstatus').textContent, typing: [...document.querySelectorAll('.msg.typing:not([hidden]) .tt')].map(e => e.textContent).join('')} }""")
+                pill: document.querySelector('#pill').textContent.trim(), status: document.querySelector('#cstatus').textContent, typing: [...document.querySelectorAll('.msg.typing:not([hidden])')].map(e => e.title).join('')} }""")
 
         def expand(on):
             if pg.evaluate("document.querySelector('#workbanner').classList.contains('open')") != on:
@@ -135,7 +135,7 @@ try:
 
         def working(s, step):
             return (not s["hidden"] and "working" in s["cls"] and s["text"] == step and s["pill"] == "Designer: working"
-                    and s["typing"].endswith(step) and s["status"].endswith(step) and s["el"])
+                    and s["typing"] and s["status"].endswith(step) and s["el"])
 
         # 1. the message is picked up
         user("[wake] new events")

@@ -26,7 +26,7 @@ wb.innerHTML = `<div class="wb-main"><i class="cdot"></i><span class="wb-text"><
 vp.insertBefore(wb, $('#banner'));
 const typing = document.createElement('div');
 typing.className = 'msg typing'; typing.hidden = true;
-typing.innerHTML = '<span class="dots"><i></i><i></i><i></i></span><span class="tt"></span>';
+typing.innerHTML = '<span class="dots"><i></i><i></i><i></i></span>';   // dots only: the banner and the status line say what
 const toastEl = document.createElement('div');
 toastEl.id = 'livetoast'; toastEl.hidden = true; document.body.appendChild(toastEl);
 const diffEl = document.createElement('div');
@@ -257,7 +257,7 @@ function updateChat() {
   const box = $('#msgs'); if (!box) return;
   const s = L.state, on = isWork(s) && !!A()?.S.project;
   if (on) {
-    typing.querySelector('.tt').textContent = `The Designer is ${s.state === 'building' ? 'building' : 'working'}…` + (s.step ? ` · ${s.step}` : '');
+    typing.title = `The Designer is ${s.state === 'building' ? 'building' : 'working'}…`; typing.setAttribute('aria-label', typing.title);
     const near = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
     if (typing.parentNode !== box || box.lastElementChild !== typing) box.appendChild(typing);
     const was = typing.hidden; typing.hidden = false;
