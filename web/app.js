@@ -276,6 +276,9 @@ function selectedFaceInfo() {
   if (r) { c.applyMatrix4(r.group.matrixWorld); n.transformDirection(r.group.matrixWorld); }
   return { center: c, normal: n.normalize() };
 }
+const FACE_NAMES = { PLANE: 'Flat face', CYLINDER: 'Round face', CONE: 'Conical face', SPHERE: 'Ball face', TORUS: 'Rounded face' };
+// the server's descriptions (also read by the Designer) carry numbers: the same words without them
+const plainDesc = d => String(d).replace(/\b(face|edge|vertex) #\d+ /g, '$1 ').replace(/\(instance #\d+ /g, '(').replace(/^#\d+ /, '');
 function describe(s) {
   if (s.kind === 'part') {      // whole part / instance (live selection: inst; stored on a comment: part, partName, instance, instanceName)
     const iid = s.inst ?? s.instance, i = iid != null ? instOf(iid) : null;
@@ -284,16 +287,15 @@ function describe(s) {
     return `Part: ${nm}${iid != null ? ` (instance ${inm || '#' + iid})` : ''}${fl}`;
   }
   const m = meshOf(s);
-  if (s.inst && m && s.kind !== 'section') return `#${s.inst} ${instOf(s.inst)?.name || ''}: ${describe({ ...s, inst: null, _m: m })}`;
+  if (s.inst && m && s.kind !== 'section') return `${instOf(s.inst)?.name || ''}: ${describe({ ...s, inst: null, _m: m })}`;
   if (s.kind === 'face' || s.kind === 'point') {
     const f = m.faces[s.id]; if (!f) return '?';
-    const hole = f.concave && f.full ? ' hole' : '';
-    const r = f.radius != null ? ` ${hole ? 'Ø' + fmt(2 * f.radius) : 'r ' + fmt(f.radius)}` : '';
-    const base = `${f.type.toLowerCase()}${hole}${r} · ${fmt(f.area, 1)} mm²${threadText(f)}`;
-    return s.kind === 'point' ? `point (${s.point.map(v => fmt(v, 1)).join(', ')}) on ${base}` : `face #${s.id} ${base}`;
+    const hole = f.concave && f.full && f.radius != null;      // plain words, no face numbers: the Designer gets those with the pick
+    const base = `${hole ? 'Hole Ø' + fmt(2 * f.radius) : (FACE_NAMES[f.type] || 'Curved face') + (f.radius != null ? ' r ' + fmt(f.radius) : '')} · ${fmt(f.area, 1)} mm²${threadText(f)}`;
+    return s.kind === 'point' ? `Point (${s.point.map(v => fmt(v, 1)).join(', ')}) on ${base}` : base;
   }
-  if (s.kind === 'edge') { const e = m.edges[s.id]; return `edge #${s.id} ${e.type.toLowerCase()}${e.radius != null ? ' r ' + fmt(e.radius) : ''} · ${fmt(e.length)} mm`; }
-  if (s.kind === 'vertex') { const v = m.vertices[s.id]; return `vertex (${v.pos.map(x => fmt(x, 1)).join(', ')})`; }
+  if (s.kind === 'edge') { const e = m.edges[s.id]; return `${e.type === 'LINE' ? 'Straight edge' : e.type === 'CIRCLE' ? 'Round edge' : 'Curved edge'}${e.radius != null ? ' r ' + fmt(e.radius) : ''} · ${fmt(e.length)} mm`; }
+  if (s.kind === 'vertex') { const v = m.vertices[s.id]; return `Corner (${v.pos.map(x => fmt(x, 1)).join(', ')})`; }
   if (s.kind === 'section') return section.describe(s);
   return s.kind;
 }
@@ -518,7 +520,7 @@ let chipsOpen = false;
 function visibleComments() {
   return S.comments.filter(c => c.status === 'draft' || c.status === 'open');     // only open comments (plus Edits-tray drafts) are listed and pinned
 }
-const selTexts = c => c.match === 'lost' ? c.description : c.selections.map((s, i) => s.kind !== 'part' && (s.instance != null || s.part && s.part !== c.part) ? c.description[i]     // another instance: not in S.mesh
+const selTexts = c => c.match === 'lost' ? c.description.map(plainDesc) : c.selections.map((s, i) => s.kind !== 'part' && (s.instance != null || s.part && s.part !== c.part) ? plainDesc(c.description[i])     // another instance: not in S.mesh
   : s.kind === 'part' || S.mesh && (s.id == null || s.kind === 'section' || (s.kind === 'edge' ? S.mesh.edges[s.id] : s.kind === 'vertex' ? S.mesh.vertices[s.id] : S.mesh.faces[s.id])) ? describe(s) : s.kind);
 function renderComments() {
   window.CladEdits?.render();           // edits.js: the Edits panel (drafts, progress, history)
@@ -885,7 +887,7 @@ function msgHtml(m) {
   if (m.kind === 'question') return questionHtml(m);
   if (m.kind === 'guide') return guideCard(m);
   if (m.batch_id && window.CladEdits) return window.CladEdits.cardHtml(m, clock(m.created));   // edits.js: batch card
-  const chips = (m.description || []).map(d => `<span class="chip">${esc(d)}</span>`).join('');
+  const chips = (m.description || []).map(d => `<span class="chip" title="${esc(d)}">${esc(plainDesc(d))}</span>`).join('');
   return `<div class="msg ${esc(m.author)}" data-id="${m.id}"><div class="mt">${esc(m.text)}</div>${chips ? `<div class="chips">${chips}</div>` : ''}
     ${m.snapshot ? `<img src="${esc(m.snapshot)}" alt="snapshot" loading="lazy">` : ''}${(m.images || []).map(u => `<img src="${esc(u)}" alt="attachment" loading="lazy">`).join('')}<span class="tm">${m.author === 'system' ? '' : (m.author === 'claude' ? 'Designer' : esc(m.author)) + ' · '}${clock(m.created)}${m.version_num ? ' · v' + m.version_num : ''}${C.queued.has(m.id) ? '<span class="q" title="Waiting for the Designer to check in">queued</span>' : ''}</span></div>`;
 }
@@ -1090,7 +1092,8 @@ $('#measbtn').onclick = () => setMeasure(!S.measure);
     setMeasure(false);
   }, true);
 }
-const pname = p => `${p.inst ? '#' + p.inst + ' ' : ''}${p.kind} #${p.id}`;
+const pname = p => `${p.inst ? '#' + p.inst + ' ' : ''}${p.kind} #${p.id}`;      // in the copied text, for the Designer
+const ptitle = p => ({ vertex: 'Corner', edge: 'Edge', face: 'Face', point: 'Point' })[p.kind] || p.kind;
 function ptOf(p) { return p.point || (p.kind === 'vertex' ? meshOf(p).vertices[p.id]?.pos : null); }
 function props(p) {
   const out = [], MM = meshOf(p);
@@ -1130,7 +1133,7 @@ async function measureClick(p) {
   M.cur.of = picks.filter(q => q.inst).map(q => [q.inst, placeKey(q.inst)]);      // where the measured components were
   if (picks.length === 1) {
     const rows = props(p);
-    return showPanel(pname(p), kvHtml(rows) + '<div class="mute" style="margin-top:6px">Click a second entity to measure</div>',
+    return showPanel(ptitle(p), kvHtml(rows) + '<div class="mute" style="margin-top:6px">Click a second entity to measure</div>',
       `${pname(p)}: ${rows.map(([k, v]) => `${k.toLowerCase()} ${v}`).join(', ')}`);
   }
   const [a, b] = picks, asm = S.view === 'asm', selOf = q => ({ kind: q.kind, id: q.id, ...(asm && { instance: q.inst, ...(q.kind === 'point' && { point: q.point }) }) });
@@ -1148,7 +1151,7 @@ async function measureClick(p) {
   if (cc) rows.push(['Closest distance', fmt(near, 2) + ' mm']);
   if (angle != null) rows.push(['Angle', fmt(angle, 1) + '°']);
   if (par != null) rows.push(['Parallel', par ? 'yes' : 'no']);
-  showPanel(`${pname(a)} ↔ ${pname(b)}`, kvHtml(rows) + (exact ? '' : '<div class="mute">approx: point to point, server measure unavailable</div>'),
+  showPanel(`${ptitle(a)} ↔ ${ptitle(b)}`, kvHtml(rows) + (exact ? '' : '<div class="mute">approx: point to point, server measure unavailable</div>'),
     `${cc ? 'Center distance' : 'Distance'} ${pname(a)} ↔ ${pname(b)}: ${d.toFixed(2)} mm${exact ? '' : ' (approx)'}${angle != null ? `, angle ${fmt(angle, 1)}°` : ''}`);
 }
 
