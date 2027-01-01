@@ -123,9 +123,10 @@ export class Nav {
   }
 
   // ---- views
+  viewDist() { return this.diag * 1.6 / Math.min(1, (this.camera.aspect || 1) * 1.15); }   // a tall, narrow view steps back so the sides stay in it
   setView(name, { animate = true, center, normal } = {}) {
     const v = VIEWS[name]; if (!v) return;
-    const c = (center || this.center).clone(), d = this.diag * 1.6;
+    const c = (center || this.center).clone(), d = this.viewDist();
     let dir = v.dir ? V(...v.dir).normalize() : (normal ? normal.clone().normalize() : null);
     if (!dir) return false;
     let up = V(...v.up); if (Math.abs(dir.dot(up)) > 0.999) up = V(0, 1, 0);
@@ -137,7 +138,7 @@ export class Nav {
   }
   fit(animate = true) {
     const s = this.state(), back = V(0, 0, 1).applyQuaternion(s.q);
-    s.target.copy(this.center); s.pos.copy(this.center).addScaledVector(back, this.diag * 1.6);
+    s.target.copy(this.center); s.pos.copy(this.center).addScaledVector(back, this.viewDist());
     animate ? this.animateTo(s, 250) : (this.anim = null, this.applyState(s)); this.pivot = null;
   }
   face8() {   // Ctrl+8: normal to the selected face
