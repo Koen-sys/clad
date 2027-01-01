@@ -58,6 +58,7 @@
   background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 6px 28px #0005;font-size:12px;overflow:hidden}
 #diffpanel .dh{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--line)}
 #diffpanel .dp{padding:8px 12px;border-bottom:1px solid var(--line)}#diffpanel .dp h4{margin:0 0 4px;font-size:11px;text-transform:uppercase;color:var(--mute)}
+#diffpanel .dcode{display:flex;flex-direction:column;min-height:0}#diffpanel .dcode summary{cursor:pointer;padding:6px 12px;font-size:12px}#diffpanel .dcode[open] .dd{max-height:36vh}
 #diffpanel .dd{overflow:auto;padding:6px 0;font:11px/1.45 ui-monospace,monospace;white-space:pre}
 #diffpanel .dd>div{padding:0 12px}
 .add{color:var(--ok)}.del{color:var(--err)}

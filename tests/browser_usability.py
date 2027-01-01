@@ -132,7 +132,18 @@ def facts(pg, slug):
     check("a single part with no assembly is not called 'not placed' or '0 placed'", "placed" not in t, t)
 
 
-CHECKS = [layout, sims, words, quiet, facts]
+def changes(pg, slug):
+    pg.goto(f"{BASE}/#/{slug}/part/plate"); pg.wait_for_function("window.CladLive && CladLive.ok", timeout=30000)
+    api(f"/api/projects/{slug}/parts/plate/versions", "POST", {"source": PART.replace("60, 40, 10", "64, 40, 10"), "message": "4 mm wider"})
+    pg.click("#livetoast .wc", timeout=30000); pg.wait_for_selector("#diffpanel summary", timeout=15000)
+    t = pg.inner_text("#diffpanel")
+    check("What changed: the words first, no file name, the code folded",
+          "4 mm wider" in t and "part.py" not in t and "Box(" not in t and "Code" in t, t)
+    pg.click("#diffpanel summary")
+    check("the code is one click away", "Box(64" in pg.inner_text("#diffpanel"), pg.inner_text("#diffpanel"))
+
+
+CHECKS = [layout, sims, words, quiet, facts, changes]
 
 proc, tmp = start_server()
 try:

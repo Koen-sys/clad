@@ -310,8 +310,9 @@ async function openDiff(d) {
     const params = r.params.length ? `<div class="dp"><h4>Parameters</h4>${r.params.map(p =>
       `<div><code>${esc(p.name)}</code> ${p.old == null ? '<span class="add">added</span>' : `<span class="del">${esc(p.old)}</span>`} → ${p.new == null ? '<span class="del">removed</span>' : `<span class="add">${esc(p.new)}</span>`}</div>`).join('')}</div>` : '';
     const lines = (r.diff || '').split('\n').map(l => `<div class="${l.startsWith('+++') || l.startsWith('---') ? 'hd' : l.startsWith('@@') ? 'hk' : l.startsWith('+') ? 'add' : l.startsWith('-') ? 'del' : ''}">${esc(l) || '&nbsp;'}</div>`).join('');
-    diffEl.innerHTML = `<div class="dh"><b>${esc(r.part)}/part.py: v${r.from} → v${r.to}</b><span class="mute">+${r.added} −${r.removed}</span><span class="grow"></span><button class="dx" aria-label="Close">${icon('x')}</button></div>
-      ${params}<div class="dd">${r.diff ? lines : '<span class="mute">No changes in part.py</span>'}</div>`;
+    const note = d.message ? `<div class="dp">${esc(d.message)}</div>` : '';      // what changed in words; the code is a click away
+    diffEl.innerHTML = `<div class="dh"><b>${esc(d.part_name || r.part)}: v${r.from} → v${r.to}</b><span class="grow"></span><button class="dx" aria-label="Close">${icon('x')}</button></div>
+      ${note}${params}${r.diff ? `<details class="dcode"><summary>Code <span class="mute">+${r.added} −${r.removed}</span></summary><div class="dd">${lines}</div></details>` : '<div class="dp mute">The design did not change</div>'}`;
   } catch (e) { diffEl.innerHTML = `<div class="dh"><b>Could not load the diff</b><span class="grow"></span><button class="dx" aria-label="Close">${icon('x')}</button></div><p class="mute">${esc(e.message)}</p>`; }
   diffEl.querySelector('.dx').onclick = () => { diffEl.hidden = true; };
 }
