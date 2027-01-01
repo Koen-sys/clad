@@ -894,7 +894,7 @@ $('#sdel').onclick = async () => {
   await api(`/api/sims/${S.sid}`, { method: 'DELETE' }).catch(e => toast(e.message));
   if (opener && !opener.closed) window.close(); else location.href = `/#/${S.ref}`;
 };
-for (const b of document.querySelectorAll('#smodes button')) b.onclick = () => setMode(b.dataset.mode);
+for (const b of document.querySelectorAll('#smodes button')) b.onclick = () => { if (S.study) setMode(b.dataset.mode); };      // not before the study is there
 for (const b of document.querySelectorAll('[data-view]')) b.onclick = () => b.dataset.view === 'fit' ? nav.fit() : nav.setView(b.dataset.view);
 $('#sfield').onchange = e => { S[S.R?.vib ? 'vibField' : 'field'] = e.target.value; applyResultView(); };
 $('#sscale').oninput = e => { S.scalePct = +e.target.value; applyResultView(); };
