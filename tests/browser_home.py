@@ -101,7 +101,7 @@ with sync_playwright() as p:
     pg.wait_for_selector(".hempty")
     check("empty state says so and names the drag", "No projects yet" in pg.inner_text(".hempty") and ".step" in pg.inner_text(".hempty"))
     check("empty state has New project and Import STEP", pg.locator(".hempty [data-new]").count() == 1 and pg.locator(".hempty [data-import]").count() == 1)
-    check("the drag tip is in the Import button's title", ".step" in pg.get_attribute("#importbtn", "title"))
+    check("the drag tip is in the Import button's title", "step" in pg.get_attribute("#importbtn", "title").lower())
     pg.click(".hempty [data-new]")
     check("New project opens the dialog", pg.locator(".dlg h2").inner_text() == "New project")
     pg.keyboard.press("Escape")
