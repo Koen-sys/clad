@@ -62,6 +62,10 @@ function faceGeometry(geo, mesh, fid) {
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); return g;
 }
 
+// A see-through double sided material is drawn in two passes by default, and three.js raises its version on every draw:
+// ondemand.js then sees a change each time and redraws without end while something is selected. One colour without depth
+// writes looks the same in one pass (forceSinglePass on the fills).
+
 // Draws into `group`. Each target: { geo, mesh, parent? }; `parent` = the instance's own group: what is drawn hangs in it and so
 // moves along with the instance (drag, triad, mates, a guide) without a repaint.
 export class Overlay {
@@ -80,7 +84,7 @@ export class Overlay {
   face(t, fid, style, parent) {
     if (!t.mesh.faceRanges[fid]) return;
     const f = new THREE.Mesh(faceGeometry(t.geo, t.mesh, fid), new THREE.MeshBasicMaterial({ color: style.color, transparent: true, opacity: style.fill,
-      depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, clippingPlanes: this.planes() }));
+      depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, clippingPlanes: this.planes() }));
     f.userData = { ownGeo: true }; f.renderOrder = 4; f.raycast = () => {};
     this.place(f, parent);
     this.lines(faceBoundary(t.geo, t.mesh, fid), style, style.face, parent);
@@ -89,7 +93,7 @@ export class Overlay {
   part(t, style, parent) {
     if (!t.geo) return;
     const f = new THREE.Mesh(t.geo, new THREE.MeshBasicMaterial({ color: style.color, transparent: true, opacity: style.fill * 0.8,
-      depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, clippingPlanes: this.planes() }));
+      depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, clippingPlanes: this.planes() }));
     f.renderOrder = 4; f.raycast = () => {};
     this.place(f, parent);
     const a = [];
