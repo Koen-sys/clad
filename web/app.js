@@ -699,6 +699,7 @@ async function route() {
   if (left()) return;
   if (!sameProject) { releaseProject(); S.part = null; S.asm = null; gUser.clear(); }
   S.project = project;
+  if (!sameProject) backUnsent(slug);
   pollChat();
   const kind = seg[1];
   const legacyV = kind && /^v\d+$/.test(kind) ? kind : null;
@@ -758,9 +759,24 @@ async function showPart(ps, vparam, sameProject) {
   renderVersions(); renderPart(); await loadComments(true);
 }
 
+// What is typed or attached but not sent stays with its project: put aside on leaving it, back on returning to it
+const unsent = new Map();      // project slug -> {msg, comment, images (data URLs), files}
+function keepUnsent() {
+  const slug = S.project?.slug; if (!slug) return;
+  const d = { msg: $('#mtext').value, comment: $('#ctext').value, images: CIMG.list, files: window.CladAccount?.takeImages() || [] };
+  if (d.msg || d.comment || d.images.length || d.files.length) unsent.set(slug, d); else unsent.delete(slug);
+  $('#mtext').value = $('#ctext').value = ''; CIMG.list = []; renderCImgs();
+}
+function backUnsent(slug) {
+  const d = unsent.get(slug); if (!d) return;
+  unsent.delete(slug);
+  $('#mtext').value = d.msg; $('#ctext').value = d.comment; CIMG.list = d.images; renderCImgs();
+  if (d.files.length) window.CladAccount?.addImages(d.files);
+}
 // Leaving for the start page or another project: the viewer lets go of everything of the old one, and loads that are
 // still running find their token stale (nothing of theirs is put back or drawn).
 function releaseProject() {
+  keepUnsent();
   asmTok++; partTok++; guide?.close(false);
   asmMove.setTriad(false); showCheckBox(null); hlClear();
   for (const r of [...asmRecs]) removeRec(r);
@@ -945,9 +961,10 @@ async function sendMsg() {
       body.snapshot = renderer.domElement.toDataURL('image/png');
       body.selections = S.selection.filter(s => !asm || s.kind !== 'section').map(s => selOut(s, asm, ai?.id));
     }
-    const imgs = window.CladAccount?.takeImages() || [];
-    const m = imgs.length ? await CladAccount.postMultipart(`/api/projects/${S.project.slug}/messages`, body, imgs)
-      : await api(`/api/projects/${S.project.slug}/messages`, { method: 'POST', body });
+    const slug = S.project.slug, imgs = window.CladAccount?.takeImages() || [];
+    const m = imgs.length ? await CladAccount.postMultipart(`/api/projects/${slug}/messages`, body, imgs)
+      : await api(`/api/projects/${slug}/messages`, { method: 'POST', body });
+    if (S.project?.slug !== slug) { if (unsent.get(slug)?.msg.trim() === text) unsent.get(slug).msg = ''; $('#msend').disabled = false; return; }
     $('#mtext').value = ''; if (att) { S.selection = []; renderChips(); paint(); }
     if (!window.CladLive?.connected()) C.queued.add(m.id);
     addMsgs([m], false); C.ok = true; updateStatus();
