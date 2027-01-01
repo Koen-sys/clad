@@ -194,7 +194,7 @@ with sync_playwright() as p:
         pg.click("#usermenu .umbtn")
         pg.wait_for_selector("#usermenu .umproj", timeout=5000)
         items = [t.strip() for t in pg.locator("#usermenu .umenu").locator("a, button").all_inner_texts()]
-        check("account menu: project section, no Render", items == ["Delete project…", "Settings", "Log out"] and pg.locator("[data-render]").count() == 0, items)
+        check("account menu: project section, no Render", items == ["Export project", "Delete project…", "Settings", "Log out"] and pg.locator("[data-render]").count() == 0, items)
         pg.screenshot(path=f"{OUT}/account-menu-project.png")
         pg.click("#usermenu .umproj [data-del]")
         check("account menu: Delete asks first", pg.is_visible(".dlg") and pg.is_disabled(".dlg [data-ok]"))
