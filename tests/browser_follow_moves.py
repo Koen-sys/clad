@@ -125,6 +125,16 @@ try:
         box = pg.evaluate("CLAD.scene.children.flatMap(o => o.children).filter(o => o.isLineSegments && o.material.color?.getHex() === 0xdc2626).length")
         check("check is renewed after a move: no stale overlap and no red box", red() == 0 and box == 0, [pg.inner_text("#icheck"), box])
 
+        # a slow check (large assembly): never two at once, and what moved meanwhile is checked once more
+        pg.evaluate("""() => { const f = window.fetch, r = window.RUNS = { now: 0, most: 0, all: 0 };
+            window.fetch = async (u, ...a) => { if (!String(u).includes('/assembly/check')) return f(u, ...a);
+                r.all++; r.most = Math.max(r.most, ++r.now); try { await new Promise(x => setTimeout(x, 4000)); return await f(u, ...a); } finally { r.now--; } }; }""")
+        pg.click("#runcheck"); pg.wait_for_timeout(300)
+        for z in (11, 12, 5): move(-45 if z != 5 else -44); api(f"/api/projects/{slug}/assembly/instances/{sid}", "PATCH", {"tz": z}); pg.wait_for_timeout(300)
+        pg.wait_for_function("RUNS.now === 0 && document.querySelector('#icheck .lvl.error')", timeout=40000); pg.wait_for_timeout(500)
+        runs = pg.evaluate("RUNS")
+        check("slow check: one at a time, ends with the last position", runs["most"] == 1 and runs["now"] == 0 and runs["all"] <= 3 and red() == 1, [runs, red()])
+
         other = api("/api/projects", "POST", {"name": f"follow-other-{int(time.time())}"})["slug"]
         for n in ("a", "b"): api(f"/api/projects/{other}/parts", "POST", {"name": n})
         pg.evaluate("s => location.hash = `#/${s}/assembly`", other); pg.wait_for_timeout(2000)

@@ -957,6 +957,7 @@ setInterval(() => { if (!document.hidden && !(window.CladLive?.ok && ++liveTickC
 async function sendMsg() {
   const text = $('#mtext').value.trim(); if (!text || !S.project || $('#msend').disabled) return;     // disabled: the last one is still on its way
   $('#msend').disabled = true;
+  const slug = S.project.slug;
   let imgs = [];
   try {
     const body = { text, author: 'user', version_id: S.view === 'part' ? S.versionId : null, selections: [], snapshot: null };
@@ -968,7 +969,6 @@ async function sendMsg() {
       body.snapshot = renderer.domElement.toDataURL('image/png');
       body.selections = S.selection.filter(s => !asm || s.kind !== 'section').map(s => selOut(s, asm, ai?.id));
     }
-    const slug = S.project.slug;
     imgs = window.CladAccount?.takeImages() || [];
     const m = imgs.length ? await CladAccount.postMultipart(`/api/projects/${slug}/messages`, body, imgs)
       : await api(`/api/projects/${slug}/messages`, { method: 'POST', body });
@@ -978,7 +978,8 @@ async function sendMsg() {
     addMsgs([m], false); C.ok = true; updateStatus();
   } catch (e) {
     toast('Could not send message: ' + e.message, true);
-    if (imgs.length) CladAccount.addImages(imgs);      // not sent: they are still attached
+    if (imgs.length && S.project?.slug === slug) CladAccount.addImages(imgs);      // not sent: they are still attached
+    else if (imgs.length) { const d = unsent.get(slug); if (d) d.files = [...imgs, ...d.files]; }
   }
   $('#msend').disabled = false;
 }
@@ -1584,11 +1585,24 @@ function renderAsmExport() {
 
 // ---- interference check
 const checkSig = () => JSON.stringify(S.project.assembly.instances.map(i => [i.id, geoKey(i), ...i.at, ...i.rot]));
-async function runCheck() {
-  const slug = S.project.slug, at = checkSig();
-  let c; try { c = await api(`/api/projects/${slug}/assembly/check`); } catch (e) { $('#icheck').innerHTML = `<li class="mute">Check failed: ${esc(e.message)}</li>`; return; }
-  if (S.view !== 'asm' || S.project?.slug !== slug) return;
-  S.check = c; S.checkAt = at; S.checkSel = null; showCheckBox(null); renderCheck(); paint();
+// One at a time per project (a large assembly takes minutes): what moves meanwhile is checked once more at the end.
+let checking = null;      // {slug, done}
+function runCheck() {
+  const slug = S.project.slug;
+  if (S.check && S.checkAt !== checkSig()) { S.checkSel = null; showCheckBox(null); paint(); }      // the marked overlap may be gone
+  if (checking?.slug === slug) return checking.done;
+  const run = checking = { slug };
+  return run.done = checkNow(slug).finally(() => { if (checking === run) checking = null; });
+}
+async function checkNow(slug) {
+  const here = () => S.view === 'asm' && S.project?.slug === slug;
+  for (let at = null; here() && at !== checkSig();) {
+    at = checkSig();
+    let c; try { c = await api(`/api/projects/${slug}/assembly/check`); }
+    catch (e) { if (here()) $('#icheck').innerHTML = `<li class="mute">Check failed: ${esc(e.message)}</li>`; return; }
+    if (!here()) return;
+    S.check = c; S.checkAt = at; S.checkSel = null; showCheckBox(null); renderCheck(); paint();
+  }
 }
 function showCheckBox(bb) {
   if (checkBox) { asmDeco.remove(checkBox); checkBox.geometry.dispose(); checkBox = null; }
