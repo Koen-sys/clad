@@ -64,6 +64,9 @@ def layout(pg, slug):
     for w, least in ((900, 370), (1300, 680)):
         pg.set_viewport_size({"width": w, "height": 800}); pg.wait_for_timeout(500)
         box = pg.evaluate("[document.querySelector('#viewport').clientWidth, document.querySelector('#toolbar').offsetHeight]")
+        pg.evaluate("CLAD.nav.setView('iso', {animate:false})"); pg.wait_for_timeout(200)
+        xs = pg.evaluate("[-30, 30].flatMap(x => [-20, 20].flatMap(y => [0, 30].map(z => { const r = document.querySelector('#c').getBoundingClientRect(); return (CLAD.toScreen(x, y, z)[0] - r.left) / r.width; })))")
+        check(f"{w} px: the model's sides stay in the view", min(xs) >= 0 and max(xs) <= 1, (min(xs), max(xs)))
         check(f"{w} px: the 3D view is at least {least} px wide and the toolbar at most 130 px high", box[0] >= least and box[1] <= 130, box)
 
 
