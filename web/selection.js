@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+import { setPlanes } from './lean.js';
 
 export const STYLE = {
   sel: { color: 0xf4a27c, fill: 0.26, face: 2.2, edge: 3.4, dot: 12 },
@@ -66,25 +67,39 @@ function faceGeometry(geo, mesh, fid) {
 // ondemand.js then sees a change each time and redraws without end while something is selected. One colour without depth
 // writes looks the same in one pass (forceSinglePass on the fills).
 
+// The overlay is built anew on every hover change, but its materials are kept: disposing the last material of a kind also
+// frees its shader program, and the next hover would compile it again. One per kind, colour and size, so only a handful.
+const kept = new Map();
+function keptMaterial(key, planes, make) {
+  let m = kept.get(key);
+  if (!m) kept.set(key, m = make());
+  setPlanes(m, planes);
+  return m;
+}
+
 // Draws into `group`. Each target: { geo, mesh, parent? }; `parent` = the instance's own group: what is drawn hangs in it and so
 // moves along with the instance (drag, triad, mates, a guide) without a repaint.
 export class Overlay {
   constructor(group, planes) { this.group = group; this.planes = planes; this.items = []; }
   clear() {
-    for (const o of this.items) { o.parent?.remove(o); if (o.userData.ownGeo) o.geometry.dispose(); if (o.material) o.userData.line ? disposeLineMat(o.material) : o.material.dispose(); }
+    for (const o of this.items) { o.parent?.remove(o); if (o.userData.ownGeo) o.geometry.dispose(); }
     this.items = []; this.group.clear();
   }
   place(obj, parent) { (parent || this.group).add(obj); this.items.push(obj); return obj; }
   lines(arr, style, width, parent, order = 6) {
     if (!arr.length) return;
-    const o = new LineSegments2(segGeometry(arr), lineMaterial(style.color, width, { clippingPlanes: this.planes(), transparent: true }));
-    o.userData = { ownGeo: true, line: true }; o.renderOrder = order; o.raycast = () => {};
+    const mat = keptMaterial(`line:${style.color}:${width}`, this.planes(), () => lineMaterial(style.color, width, { transparent: true }));
+    const o = new LineSegments2(segGeometry(arr), mat);
+    o.userData = { ownGeo: true }; o.renderOrder = order; o.raycast = () => {};
     this.place(o, parent);
+  }
+  fill(color, opacity) {
+    return keptMaterial(`fill:${color}:${opacity}`, this.planes(), () => new THREE.MeshBasicMaterial({ color, transparent: true, opacity,
+      depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
   }
   face(t, fid, style, parent) {
     if (!t.mesh.faceRanges[fid]) return;
-    const f = new THREE.Mesh(faceGeometry(t.geo, t.mesh, fid), new THREE.MeshBasicMaterial({ color: style.color, transparent: true, opacity: style.fill,
-      depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, clippingPlanes: this.planes() }));
+    const f = new THREE.Mesh(faceGeometry(t.geo, t.mesh, fid), this.fill(style.color, style.fill));
     f.userData = { ownGeo: true }; f.renderOrder = 4; f.raycast = () => {};
     this.place(f, parent);
     this.lines(faceBoundary(t.geo, t.mesh, fid), style, style.face, parent);
@@ -92,8 +107,7 @@ export class Overlay {
   // a whole part / instance: tinted fill over the whole mesh + all its feature edges as outline
   part(t, style, parent) {
     if (!t.geo) return;
-    const f = new THREE.Mesh(t.geo, new THREE.MeshBasicMaterial({ color: style.color, transparent: true, opacity: style.fill * 0.8,
-      depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, clippingPlanes: this.planes() }));
+    const f = new THREE.Mesh(t.geo, this.fill(style.color, style.fill * 0.8));
     f.renderOrder = 4; f.raycast = () => {};
     this.place(f, parent);
     const a = [];
@@ -107,8 +121,8 @@ export class Overlay {
   }
   dot(p, style, parent) {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
-    const o = new THREE.Points(g, new THREE.PointsMaterial({ color: style.color, size: style.dot, sizeAttenuation: false, map: dotTexture(), alphaTest: 0.5,
-      transparent: true, clippingPlanes: this.planes() }));
+    const o = new THREE.Points(g, keptMaterial(`dot:${style.color}:${style.dot}`, this.planes(), () => new THREE.PointsMaterial({ color: style.color, size: style.dot,
+      sizeAttenuation: false, map: dotTexture(), alphaTest: 0.5, transparent: true })));
     o.userData = { ownGeo: true }; o.renderOrder = 8; o.raycast = () => {};
     this.place(o, parent);
   }
