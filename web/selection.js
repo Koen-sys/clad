@@ -77,6 +77,18 @@ function keptMaterial(key, planes, make) {
   return m;
 }
 
+// all feature edges of a mesh as line segments, kept while the mesh is: hovering repaints every selected whole part
+const outlines = new WeakMap();
+function outline(mesh) {
+  let a = outlines.get(mesh);
+  if (!a) {
+    const out = [];
+    for (const e of mesh.edges || []) for (let i = 0; i < e.points.length - 1; i++) out.push(...e.points[i], ...e.points[i + 1]);
+    outlines.set(mesh, a = new Float32Array(out));
+  }
+  return a;
+}
+
 // Draws into `group`. Each target: { geo, mesh, parent? }; `parent` = the instance's own group: what is drawn hangs in it and so
 // moves along with the instance (drag, triad, mates, a guide) without a repaint.
 export class Overlay {
@@ -110,9 +122,7 @@ export class Overlay {
     const f = new THREE.Mesh(t.geo, this.fill(style.color, style.fill * 0.8));
     f.renderOrder = 4; f.raycast = () => {};
     this.place(f, parent);
-    const a = [];
-    for (const e of t.mesh.edges || []) for (let i = 0; i < e.points.length - 1; i++) a.push(...e.points[i], ...e.points[i + 1]);
-    this.lines(new Float32Array(a), style, style.face, parent, 7);
+    this.lines(outline(t.mesh), style, style.face, parent, 7);
   }
   edge(t, id, style, parent) {
     const e = t.mesh.edges[id]; if (!e) return;
