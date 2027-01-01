@@ -1317,7 +1317,7 @@ function paintAsm() {
     r.mesh3.material.emissive.setHex(id === S.selInst ? 0xf4a27c : 0x000000); r.mesh3.material.emissiveIntensity = 0.18;
   }
   guide?.paint();
-  overlayDraw(true, s => { const r = s.inst && instRec(s.inst); return r && { t: { geo: r.geo, mesh: r.mesh }, m: r.group.matrixWorld }; });
+  overlayDraw(true, s => { const r = s.inst && instRec(s.inst); return r && { t: { geo: r.geo, mesh: r.mesh }, m: r.group }; });
 }
 
 // ---- picking (faces/points by ray, edges/vertices by screen distance); points are returned in true world coordinates

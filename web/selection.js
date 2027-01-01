@@ -62,59 +62,60 @@ function faceGeometry(geo, mesh, fid) {
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(p, 3)); return g;
 }
 
-// Draws into `group` (cleared by the caller). Each target: { geo, mesh, matrix }.
+// Draws into `group`. Each target: { geo, mesh, parent? }; `parent` = the instance's own group: what is drawn hangs in it and so
+// moves along with the instance (drag, triad, mates, a guide) without a repaint.
 export class Overlay {
   constructor(group, planes) { this.group = group; this.planes = planes; this.items = []; }
   clear() {
     for (const o of this.items) { o.parent?.remove(o); if (o.userData.ownGeo) o.geometry.dispose(); if (o.material) o.userData.line ? disposeLineMat(o.material) : o.material.dispose(); }
     this.items = []; this.group.clear();
   }
-  place(obj, matrix) { if (matrix) { obj.matrixAutoUpdate = false; obj.matrix.copy(matrix); } this.group.add(obj); this.items.push(obj); return obj; }
-  lines(arr, style, width, matrix, order = 6) {
+  place(obj, parent) { (parent || this.group).add(obj); this.items.push(obj); return obj; }
+  lines(arr, style, width, parent, order = 6) {
     if (!arr.length) return;
     const o = new LineSegments2(segGeometry(arr), lineMaterial(style.color, width, { clippingPlanes: this.planes(), transparent: true }));
     o.userData = { ownGeo: true, line: true }; o.renderOrder = order; o.raycast = () => {};
-    this.place(o, matrix);
+    this.place(o, parent);
   }
-  face(t, fid, style, matrix) {
+  face(t, fid, style, parent) {
     if (!t.mesh.faceRanges[fid]) return;
     const f = new THREE.Mesh(faceGeometry(t.geo, t.mesh, fid), new THREE.MeshBasicMaterial({ color: style.color, transparent: true, opacity: style.fill,
       depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, clippingPlanes: this.planes() }));
     f.userData = { ownGeo: true }; f.renderOrder = 4; f.raycast = () => {};
-    this.place(f, matrix);
-    this.lines(faceBoundary(t.geo, t.mesh, fid), style, style.face, matrix);
+    this.place(f, parent);
+    this.lines(faceBoundary(t.geo, t.mesh, fid), style, style.face, parent);
   }
   // a whole part / instance: tinted fill over the whole mesh + all its feature edges as outline
-  part(t, style, matrix) {
+  part(t, style, parent) {
     if (!t.geo) return;
     const f = new THREE.Mesh(t.geo, new THREE.MeshBasicMaterial({ color: style.color, transparent: true, opacity: style.fill * 0.8,
       depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, clippingPlanes: this.planes() }));
     f.renderOrder = 4; f.raycast = () => {};
-    this.place(f, matrix);
+    this.place(f, parent);
     const a = [];
     for (const e of t.mesh.edges || []) for (let i = 0; i < e.points.length - 1; i++) a.push(...e.points[i], ...e.points[i + 1]);
-    this.lines(new Float32Array(a), style, style.face, matrix, 7);
+    this.lines(new Float32Array(a), style, style.face, parent, 7);
   }
-  edge(t, id, style, matrix) {
+  edge(t, id, style, parent) {
     const e = t.mesh.edges[id]; if (!e) return;
     const a = []; for (let i = 0; i < e.points.length - 1; i++) a.push(...e.points[i], ...e.points[i + 1]);
-    this.lines(new Float32Array(a), style, style.edge, matrix, 7);
+    this.lines(new Float32Array(a), style, style.edge, parent, 7);
   }
-  dot(p, style, matrix) {
+  dot(p, style, parent) {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
     const o = new THREE.Points(g, new THREE.PointsMaterial({ color: style.color, size: style.dot, sizeAttenuation: false, map: dotTexture(), alphaTest: 0.5,
       transparent: true, clippingPlanes: this.planes() }));
     o.userData = { ownGeo: true }; o.renderOrder = 8; o.raycast = () => {};
-    this.place(o, matrix);
+    this.place(o, parent);
   }
-  // s: a selection-like object {kind,id,point,local}; t: target for its mesh; matrix: local->world
-  draw(s, t, style, matrix) {
+  // s: a selection-like object {kind,id,point,local}; t: target for its mesh; parent: see above
+  draw(s, t, style, parent) {
     if (!t) return;
-    if (s.kind === 'part') this.part(t, style, matrix);
-    else if (s.kind === 'face') this.face(t, s.id, style, matrix);
-    else if (s.kind === 'point') { this.face(t, s.id, { ...style, fill: style.fill * 0.5 }, matrix); const p = s.local || s.point; if (p) this.dot(p, style, matrix && matrix); }
-    else if (s.kind === 'edge') this.edge(t, s.id, style, matrix);
-    else if (s.kind === 'vertex') { const p = t.mesh.vertices[s.id]?.pos || s.local; if (p) this.dot(p, style, matrix); }
+    if (s.kind === 'part') this.part(t, style, parent);
+    else if (s.kind === 'face') this.face(t, s.id, style, parent);
+    else if (s.kind === 'point') { this.face(t, s.id, { ...style, fill: style.fill * 0.5 }, parent); const p = s.local || s.point; if (p) this.dot(p, style, parent); }
+    else if (s.kind === 'edge') this.edge(t, s.id, style, parent);
+    else if (s.kind === 'vertex') { const p = t.mesh.vertices[s.id]?.pos || s.local; if (p) this.dot(p, style, parent); }
   }
 }
 
