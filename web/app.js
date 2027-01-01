@@ -951,7 +951,7 @@ async function pollChat() {
 let liveTickC = 0;      // with the live event stream (live.js) up, polling is only a slow safety net
 setInterval(() => { if (!document.hidden && !(window.CladLive?.ok && ++liveTickC % 10)) pollChat(); }, 2500);
 async function sendMsg() {
-  const text = $('#mtext').value.trim(); if (!text || !S.project) return;
+  const text = $('#mtext').value.trim(); if (!text || !S.project || $('#msend').disabled) return;     // disabled: the last one is still on its way
   $('#msend').disabled = true;
   try {
     const body = { text, author: 'user', version_id: S.view === 'part' ? S.versionId : null, selections: [], snapshot: null };
