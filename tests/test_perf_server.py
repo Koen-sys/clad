@@ -126,3 +126,35 @@ def test_same_version_in_two_directories_is_not_one_cached_pair(tmp_path, monkey
     for d, x in (("a", 2), ("b", 3)):
         (tmp_path / d / "mesh.json").write_text(json.dumps({"positions": [0, 0, 0, x, 1, 1]}))
     assert [assembly.world_bbox(tmp_path / d, M)["max"][0] for d in ("a", "b")] == [2.0, 3.0]
+
+
+def test_assembly_exports_give_memory_back(admin, monkeypatch):
+    from server import assembly
+    slug = mk(admin, "perf export", [0, 30])
+    real, calls = assembly.release_memory, []
+    monkeypatch.setattr(assembly, "release_memory", lambda: (calls.append(1), real()))
+    for n, kind in enumerate(("stl", "3mf", "step"), 1):
+        r = admin.get(f"/api/projects/{slug}/assembly/export.{kind}")
+        assert r.status_code == 200 and len(r.content) > 500, (kind, r.text[:200])
+        assert len(calls) == n, kind
+
+
+def test_chat_gets_a_small_copy_of_a_snapshot(admin, appmod):
+    import base64
+    import io
+    from PIL import Image
+    slug = mk(admin, "perf snapshot", [0])
+    buf = io.BytesIO()
+    Image.frombytes("RGB", (1950, 1283), os.urandom(1950 * 1283 * 3)).resize((1950, 1283)).save(buf, "PNG")
+    url = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    m = admin.post(f"/api/projects/{slug}/messages", json={"text": "look", "snapshot": url}).json()
+    full = admin.get(m["snapshot"])
+    assert full.content == buf.getvalue() and full.headers["content-type"] == "image/png"      # stored and served as sent
+    for _ in range(2):                                        # made, then reused
+        small = admin.get(m["snapshot"] + "?small=1")
+        assert small.headers["content-type"] == "image/webp" and len(small.content) < len(full.content) // 3
+        assert Image.open(io.BytesIO(small.content)).size == (800, 526)
+    stored = appmod.Path(m["snapshot_path"])
+    stored.write_bytes(b"not a picture")                      # unreadable: served as it is, never an error
+    os.utime(stored, ns=(2 ** 62, 2 ** 62))
+    assert admin.get(m["snapshot"] + "?small=1").content == b"not a picture"
