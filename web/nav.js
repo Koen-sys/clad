@@ -123,7 +123,7 @@ export class Nav {
   }
 
   // ---- views
-  viewDist() { return this.diag * 1.6 / Math.min(1, (this.camera.aspect || 1) * 1.15); }   // a tall, narrow view steps back so the sides stay in it
+  viewDist() { return this.diag * 1.6 / Math.min(1, (this.camera.aspect || 1) * 1.25); }   // a tall, narrow view steps back so the sides stay in it
   setView(name, { animate = true, center, normal } = {}) {
     const v = VIEWS[name]; if (!v) return;
     const c = (center || this.center).clone(), d = this.viewDist();

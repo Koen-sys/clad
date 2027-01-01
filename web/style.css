@@ -87,9 +87,9 @@ aside section{padding:14px;border-bottom:1px solid var(--line)}
 .seg{gap:0}
 #secpos{width:120px}
 /* narrow window: slimmer side panels and tighter buttons, so the 3D view stays the largest thing */
-@media (max-width:1100px){#proj{grid-template-columns:220px minmax(0,1fr) 260px}
-  #toolbar{padding-left:6px}#toolbar>.seg{margin:4px 6px 4px 0}#toolbar .seg button{padding:3px 7px}
-  #asmbar{gap:6px;margin:4px 6px 4px 0}#asmbar>.mute{display:none}#asmbar .dl{gap:4px}#left section{padding:10px}}
+@media (max-width:1100px){#proj{grid-template-columns:200px minmax(0,1fr) 320px}
+  #toolbar{padding-left:6px;display:flex;flex-wrap:wrap;align-content:flex-start;align-items:center}#toolbar[hidden]{display:none}#toolbar>.seg{margin:4px 6px 4px 0}#asmbar{order:1}#asmbar[hidden]{display:none}#toolbar .seg button{padding:3px 7px}
+  #asmbar{gap:6px;margin:4px 6px 4px 0}#asmbar>.mute{display:none}#asmbar .dl{gap:4px}#left section{padding:10px}#left .row{flex-wrap:wrap}}
 #viewport{position:relative;flex:1;min-height:0;min-width:0;overflow:hidden}
 #c{width:100%;height:100%;display:block;outline:none}
 #pins{position:absolute;inset:0;pointer-events:none}
